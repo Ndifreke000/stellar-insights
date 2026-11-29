@@ -195,38 +195,20 @@ impl TwoFAService {
     pub async fn verify_backup_code(&self, user_id: &str, code: &str) -> Result<bool> {
         let hashed_code = hex::encode(sha2::Sha256::digest(code.as_bytes()));
 
-        let result = sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
-            "SELECT used_at FROM user_2fa_backup_codes WHERE user_id = ? AND hashed_code = ?",
+        // Check-and-consume in one statement. A separate SELECT followed by
+        // an UPDATE let two concurrent requests both see the code as unused
+        // and both succeed, so a single-use backup code could be spent twice.
+        let result = sqlx::query(
+            "UPDATE user_2fa_backup_codes SET used_at = ? \
+             WHERE user_id = ? AND hashed_code = ? AND used_at IS NULL",
         )
+        .bind(Utc::now())
         .bind(user_id)
         .bind(&hashed_code)
-        .fetch_optional(&self.pool)
+        .execute(&self.pool)
         .await?;
 
-        match result {
-            Some(Some(_)) => {
-                // Code already used
-                Ok(false)
-            }
-            Some(None) => {
-                // Valid unused code - mark as used
-                let now = Utc::now();
-                sqlx::query(
-                    "UPDATE user_2fa_backup_codes SET used_at = ? WHERE user_id = ? AND hashed_code = ?",
-                )
-                .bind(now)
-                .bind(user_id)
-                .bind(&hashed_code)
-                .execute(&self.pool)
-                .await?;
-
-                Ok(true)
-            }
-            _ => {
-                // Code not found
-                Ok(false)
-            }
-        }
+        Ok(result.rows_affected() > 0)
     }
 
     /// Verify a code presented mid-login (see AuthService::complete_2fa_login):
