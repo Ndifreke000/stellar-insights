@@ -409,6 +409,36 @@ impl AuthService {
         Ok(claims)
     }
 
+    /// Atomically verify that `token` is the user's current refresh token and
+    /// remove it. Returns `false` if it is not the stored token (already
+    /// rotated/revoked). Fails closed when Redis is unavailable.
+    ///
+    /// Doing GET and DEL as two round trips let two concurrent refreshes with
+    /// the same token both pass the GET before either DEL ran, minting two
+    /// independent token families from one single-use refresh token.
+    async fn consume_refresh_token(&self, token: &str, user_id: &str) -> Result<bool> {
+        const COMPARE_AND_DELETE: &str = r"
+            if redis.call('GET', KEYS[1]) == ARGV[1] then
+                return redis.call('DEL', KEYS[1])
+            end
+            return 0
+        ";
+        let Some(conn) = self.redis_connection.read().await.as_ref().cloned() else {
+            tracing::error!(
+                "Redis not available - refusing refresh token validation (fail closed)"
+            );
+            return Err(anyhow!("Token validation service unavailable"));
+        };
+        let mut conn = conn;
+        let deleted: i64 = redis::Script::new(COMPARE_AND_DELETE)
+            .key(format!("refresh_token:{user_id}"))
+            .arg(token)
+            .invoke_async(&mut conn)
+            .await
+            .map_err(|e| anyhow!("Failed to consume refresh token: {e}"))?;
+        Ok(deleted == 1)
+    }
+
     /// Invalidate refresh token (logout)
     pub async fn invalidate_refresh_token(&self, user_id: &str) -> Result<()> {
         if let Some(conn) = self.redis_connection.read().await.as_ref() {
@@ -593,29 +623,27 @@ impl AuthService {
     /// invalidated, forcing a full re-login (#2796).
     pub async fn refresh(&self, request: RefreshTokenRequest) -> Result<RefreshTokenResponse> {
         // Validate JWT signature and expiry.
-        let claims = self
-            .validate_refresh_token(&request.refresh_token)
-            .await
-            .map_err(|e| {
-                // validate_refresh_token returns "Refresh token not found or invalid" when the
-                // token is not the current one stored in Redis — that is our reuse-detection
-                // signal.  Invalidate the whole family so a stolen token can't be retried.
-                tracing::warn!(
-                    "Refresh token reuse or invalid token detected, invalidating family: {e}"
-                );
-                e
-            })?;
+        let claims = self.validate_token(&request.refresh_token)?;
+        if claims.token_type != "refresh" {
+            return Err(anyhow!("Invalid token type"));
+        }
+
+        // Verify and revoke the presented token in one atomic step so a
+        // concurrent replay of the same token fails rather than minting two
+        // independent sessions.
+        if !self
+            .consume_refresh_token(&request.refresh_token, &claims.sub)
+            .await?
+        {
+            tracing::warn!("Refresh token reuse or invalid token detected");
+            return Err(anyhow!("Refresh token not found or invalid"));
+        }
 
         let user = User {
             id: claims.sub.clone(),
             username: claims.username.clone(),
             is_admin: claims.is_admin,
         };
-
-        // Revoke the consumed token immediately before issuing the rotation
-        // so a concurrent replay of the same token fails rather than minting
-        // two independent sessions.
-        self.invalidate_refresh_token(&user.id).await?;
 
         // Rotate: generate a fresh refresh token so each token is single-use.
         let new_refresh_jti = uuid::Uuid::new_v4().to_string();
