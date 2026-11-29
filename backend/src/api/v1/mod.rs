@@ -249,13 +249,24 @@ pub fn routes(
         )
         .nest(
             "/corridor-alerts",
-            crate::api::corridor_alerts::routes(app_state.clone()),
+            crate::api::corridor_alerts::public_router().with_state(app_state.clone()),
         )
         .nest(
             "/notifications",
             crate::api::device_tokens::routes(pool.clone()),
         )
         .nest("/jobs", job_monitoring_routes(pool.clone()));
+
+    // Per-user corridor alert configs/events. Their handlers extract
+    // AuthUser, which only auth_middleware provides; mounted without it
+    // (as part of service_routes) every one of them returned 401 even for
+    // a valid bearer token.
+    let corridor_alert_routes = Router::new()
+        .nest(
+            "/corridor-alerts",
+            crate::api::corridor_alerts::protected_router().with_state(app_state.clone()),
+        )
+        .layer(middleware::from_fn(auth_middleware));
 
     // Replay control (start/list/inspect/delete replay sessions, cleanup
     // checkpoints) — the handlers existed in crate::api::replay_handlers but
@@ -474,6 +485,7 @@ pub fn routes(
         .merge(audit_log_routes)
         .merge(twofa_routes)
         .merge(replay_routes)
+        .merge(corridor_alert_routes)
         .layer(middleware::from_fn_with_state(
             field_selection.clone(),
             field_selection_middleware,

@@ -28,13 +28,12 @@ pub fn routes(app_state: AppState) -> Router {
 }
 
 pub fn router() -> Router<AppState> {
+    public_router().merge(protected_router())
+}
+
+/// Read-only corridor performance data; no user context required.
+pub fn public_router() -> Router<AppState> {
     Router::new()
-        // Corridor alert config management
-        .route("/configs", get(list_configs).post(create_config))
-        .route(
-            "/configs/{id}",
-            get(get_config).put(update_config).delete(delete_config),
-        )
         // Corridor performance snapshots
         .route("/snapshots", get(list_all_latest_snapshots))
         .route("/snapshots/{corridor_key}", get(get_corridor_snapshots))
@@ -42,12 +41,25 @@ pub fn router() -> Router<AppState> {
             "/snapshots/{corridor_key}/timeline",
             get(get_corridor_timeline),
         )
+        .route("/events/{corridor_key}", get(list_events_for_corridor))
+}
+
+/// Per-user alert configs and events. Every handler here extracts
+/// `AuthUser`, so this router must be mounted behind `auth_middleware`
+/// (which is what puts `AuthUser` into the request extensions).
+pub fn protected_router() -> Router<AppState> {
+    Router::new()
+        // Corridor alert config management
+        .route("/configs", get(list_configs).post(create_config))
+        .route(
+            "/configs/{id}",
+            get(get_config).put(update_config).delete(delete_config),
+        )
         // Corridor performance summary
         .route("/summary", get(get_performance_summary))
         .route("/summary/{corridor_key}", get(get_corridor_summary))
         // Alert events
         .route("/events", get(list_events))
-        .route("/events/{corridor_key}", get(list_events_for_corridor))
         .route("/events/{id}/acknowledge", post(acknowledge_event))
         .route("/unread-count", get(get_unread_count))
         .route("/simulate-status-change", post(simulate_status_change))
