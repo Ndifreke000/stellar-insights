@@ -225,6 +225,31 @@ pub async fn update_anchor_metrics(
     Path(id): Path<Uuid>,
     Json(req): Json<UpdateMetricsRequest>,
 ) -> ApiResult<Json<crate::models::Anchor>> {
+    // Reject impossible counters: negative values or more successes+failures
+    // than transactions produce success/failure rates outside 0..=100% and a
+    // reliability score that is persisted and broadcast to every client.
+    if req.total_transactions < 0
+        || req.successful_transactions < 0
+        || req.failed_transactions < 0
+        || req
+            .successful_transactions
+            .checked_add(req.failed_transactions)
+            .is_none_or(|sum| sum > req.total_transactions)
+    {
+        return Err(ApiError::bad_request(
+            "INVALID_METRICS",
+            "Transaction counts must be non-negative and successful + failed must not exceed total",
+        ));
+    }
+    if req.avg_settlement_time_ms.is_some_and(|ms| ms < 0)
+        || req.volume_usd.is_some_and(|v| !v.is_finite() || v < 0.0)
+    {
+        return Err(ApiError::bad_request(
+            "INVALID_METRICS",
+            "avg_settlement_time_ms and volume_usd must be non-negative",
+        ));
+    }
+
     // Verify anchor exists
     if app_state.db.get_anchor_by_id(id).await?.is_none() {
         let mut details = HashMap::new();
