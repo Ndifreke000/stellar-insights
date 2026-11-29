@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tracing::{error, info};
 
+use crate::auth_middleware::AdminUser;
 use crate::{
     error::ApiError,
     replay::{
@@ -83,6 +84,11 @@ pub struct ListReplaysQuery {
     pub limit: Option<usize>,
 }
 
+/// Page size used when `GET /replay` is called without `limit`.
+const DEFAULT_REPLAY_LIST_LIMIT: usize = 50;
+/// Largest page of replay sessions a single request may fetch.
+const MAX_REPLAY_LIST_LIMIT: usize = 500;
+
 /// Query parameters for checkpoint cleanup.
 ///
 /// `cleanup_checkpoints` used to extract this as a bare `Query<i64>`, which
@@ -95,9 +101,13 @@ pub struct CleanupCheckpointsQuery {
     pub days: i64,
 }
 
+/// Upper bound for `days` in checkpoint cleanup (100 years).
+const MAX_CHECKPOINT_RETENTION_DAYS: i64 = 36_500;
+
 /// Start a new replay
 pub async fn start_replay(
     State(state): State<AppState>,
+    _admin: AdminUser,
     Json(req): Json<StartReplayRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
     info!("Starting replay with request: {:?}", req);
@@ -174,6 +184,7 @@ pub async fn start_replay(
     )));
 
     // Start replay in background
+    let session_id = engine.session_id().to_string();
     let engine_clone = Arc::new(engine);
     tokio::spawn(async move {
         match engine_clone.start().await {
@@ -189,7 +200,7 @@ pub async fn start_replay(
     Ok((
         StatusCode::ACCEPTED,
         Json(ReplayResponse {
-            session_id: "replay-session".to_string(), // Would use actual session ID
+            session_id,
             status: "started".to_string(),
             message: "Replay started successfully".to_string(),
         }),
@@ -224,7 +235,12 @@ pub async fn list_replays(
     let replay_storage = ReplayStorage::new(state.db.pool().clone());
 
     let sessions = replay_storage
-        .list_sessions(query.limit)
+        .list_sessions(Some(
+            query
+                .limit
+                .unwrap_or(DEFAULT_REPLAY_LIST_LIMIT)
+                .clamp(1, MAX_REPLAY_LIST_LIMIT),
+        ))
         .await
         .map_err(|e| ApiError::internal("INTERNAL_ERROR", e.to_string()))?;
 
@@ -251,6 +267,7 @@ pub async fn list_checkpoints(
 /// Delete a replay session
 pub async fn delete_replay(
     State(state): State<AppState>,
+    _admin: AdminUser,
     Path(session_id): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
     info!("Deleting replay session: {}", session_id);
@@ -275,8 +292,19 @@ pub async fn delete_replay(
 /// Cleanup old checkpoints
 pub async fn cleanup_checkpoints(
     State(state): State<AppState>,
+    _admin: AdminUser,
     Query(params): Query<CleanupCheckpointsQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
+    // A zero/negative value puts the cutoff at or after "now" and would wipe
+    // every checkpoint; an enormous one overflows chrono's date arithmetic
+    // and panics the handler.
+    if !(1..=MAX_CHECKPOINT_RETENTION_DAYS).contains(&params.days) {
+        return Err(ApiError::bad_request(
+            "INVALID_DAYS",
+            format!("days must be between 1 and {MAX_CHECKPOINT_RETENTION_DAYS}"),
+        ));
+    }
+
     info!("Cleaning up checkpoints older than {} days", params.days);
 
     let checkpoint_manager = CheckpointManager::new(state.db.pool().clone());

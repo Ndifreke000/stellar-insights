@@ -98,6 +98,13 @@ impl ReplayEngine {
         self
     }
 
+    /// Identifier of the replay session this engine runs; it is the key
+    /// under which status and checkpoints are stored.
+    #[must_use]
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
     /// Start the replay process
     pub async fn start(&self) -> ReplayResult<ReplayMetadata> {
         info!(
