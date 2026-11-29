@@ -139,6 +139,7 @@ fn add_cost_headers(mut headers: HeaderMap, cost_headers: &CostHeaders) -> Heade
 )]
 pub async fn export_corridors(
     State(app_state): State<AppState>,
+    request_headers: HeaderMap,
     Query(params): Query<ExportQuery>,
 ) -> ApiResult<Response> {
     let today = Utc::now().date_naive();
@@ -159,7 +160,10 @@ pub async fn export_corridors(
     );
 
     // Extract client information from headers
-    let client_key = extract_client_key(None, None, None);
+    // Budget per client: with no identifier every caller shared the single
+    // "anonymous" bucket, so one client could exhaust it for everyone.
+    let client_ip = crate::api::auth::client_ip(&request_headers);
+    let client_key = extract_client_key(None, None, Some(&client_ip));
     let tier = get_client_tier(None, None);
 
     // Get the cost rate limiter from AppState
@@ -446,6 +450,7 @@ fn export_corridors_excel(
 )]
 pub async fn export_anchors(
     State(app_state): State<AppState>,
+    request_headers: HeaderMap,
     Query(params): Query<ExportQuery>,
 ) -> ApiResult<Response> {
     // Calculate cost estimate (anchors are simple, use per-request cost)
@@ -453,7 +458,10 @@ pub async fn export_anchors(
     let cost_estimate = config.per_analytics_request * 0.5; // Lower cost for anchors
 
     // Extract client information from headers
-    let client_key = extract_client_key(None, None, None);
+    // Budget per client: with no identifier every caller shared the single
+    // "anonymous" bucket, so one client could exhaust it for everyone.
+    let client_ip = crate::api::auth::client_ip(&request_headers);
+    let client_key = extract_client_key(None, None, Some(&client_ip));
     let tier = get_client_tier(None, None);
 
     // Get the cost rate limiter from AppState
