@@ -50,7 +50,9 @@
       },
       "failedPayments": "失败的付款",
       "settlementDistribution": "结算分布",
-      "status": "系统状态"
+      "status": "系统状态",
+      "anchors": "锚点",
+      "scorecards": "评分卡"
     }
   },
   "navbar": {

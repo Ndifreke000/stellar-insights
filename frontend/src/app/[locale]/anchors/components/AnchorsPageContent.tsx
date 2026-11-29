@@ -2,7 +2,9 @@
 import {
   Search,
   Home as AnchorIcon,
+  Award,
 } from "lucide-react";
+import { Link } from "@/i18n/navigation";
 import { MainLayout } from "@/components/layout";
 import { DataTablePagination } from "@/components/ui/DataTablePagination";
 import { ExportDialog } from "@/components/ExportDialog";
@@ -47,10 +49,19 @@ const AnchorsPageContent = () => {
             <AnchorIcon className="w-8 h-8 text-blue-500" />
             Anchor Analytics
           </h1>
-          <p className="text-gray-600 dark:text-gray-400">
-            Monitor anchor reliability, asset coverage, and transaction success
-            rates
-          </p>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-gray-600 dark:text-gray-400">
+              Monitor anchor reliability, asset coverage, and transaction success
+              rates
+            </p>
+            <Link
+              href="/anchors/scorecards"
+              className="inline-flex items-center gap-1.5 self-start rounded-lg border border-amber-300 px-3 py-1.5 text-sm font-medium text-amber-700 hover:bg-amber-50 dark:border-amber-700 dark:text-amber-400 dark:hover:bg-amber-950/30"
+            >
+              <Award className="h-4 w-4" aria-hidden="true" />
+              Scorecards
+            </Link>
+          </div>
         </div>
 
         {/* Error Message */}

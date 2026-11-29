@@ -50,7 +50,9 @@
       "failedPayments": "Pagos Fallidos",
       "settlementDistribution": "Dist. de Liquidación",
       "status": "Estado del Sistema",
-      "corridorAlerts": "Alertas de Corredores"
+      "corridorAlerts": "Alertas de Corredores",
+      "anchors": "Anclas",
+      "scorecards": "Calificaciones"
     }
   },
   "navbar": {

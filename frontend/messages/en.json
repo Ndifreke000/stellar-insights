@@ -50,7 +50,9 @@
         "monitoring": "Monitoring",
         "developer": "Developer"
       },
-      "chartExport": "Chart Export"
+      "chartExport": "Chart Export",
+      "anchors": "Anchors",
+      "scorecards": "Scorecards"
     }
   },
   "navbar": {
