@@ -21,6 +21,9 @@ export const queryKeys = {
   anchorDetail: (address: string) => ["anchors", "detail", address] as const,
   anchor: (id: string) => ["anchors", id] as const,
   anchorAssets: (id: string) => ["anchors", id, "assets"] as const,
+  anchorScore: (id: string) => ["anchors", id, "score"] as const,
+  anchorSettlementStages: (id: string) =>
+    ["anchors", id, "settlement-stages"] as const,
 
   // Corridors
   corridors: ["corridors"] as const,

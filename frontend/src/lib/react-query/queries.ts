@@ -31,6 +31,11 @@ import {
   type ListAnchorsParams,
 } from "@/lib/api/anchor";
 import {
+  getAnchorScore,
+  getAnchorSettlementStages,
+  type AnchorHealthScoreExplanation,
+} from "@/lib/api/anchor-scorecards";
+import {
   getStreamingTransactions,
   type TransactionFilters,
 } from "@/lib/api/transactions";
@@ -149,6 +154,40 @@ export function useAnchorDetail(address: string | undefined) {
     queryFn: () => getAnchorDetail(address as string),
     enabled: !!address,
     staleTime: METRICS_STALE_TIME,
+  });
+}
+
+/**
+ * Health-score explanations for several anchors at once. Returns one entry per
+ * id (in order) plus whether any is still loading; failures are per anchor so
+ * one missing score never blanks the whole page.
+ */
+export function useAnchorScores(anchorIds: string[]) {
+  return useQueries({
+    queries: anchorIds.map((id) => ({
+      queryKey: queryKeys.anchorScore(id),
+      queryFn: () => getAnchorScore(id),
+      staleTime: METRICS_STALE_TIME,
+      retry: 1,
+    })),
+    combine: (results) => ({
+      scores: results.map((r) => r.data) as (
+        | AnchorHealthScoreExplanation
+        | undefined
+      )[],
+      errors: results.map((r) => r.error),
+      isLoading: results.some((r) => r.isPending && !r.isError),
+    }),
+  });
+}
+
+export function useAnchorSettlementStages(anchorId: string | undefined) {
+  return useQuery({
+    queryKey: queryKeys.anchorSettlementStages(anchorId ?? ""),
+    queryFn: () => getAnchorSettlementStages(anchorId as string),
+    enabled: !!anchorId,
+    staleTime: METRICS_STALE_TIME,
+    retry: 1,
   });
 }
 
