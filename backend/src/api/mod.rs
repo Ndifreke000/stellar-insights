@@ -38,6 +38,7 @@ pub mod governance;
 pub mod liquidity_pools;
 pub mod metrics;
 pub mod twofa;
+pub mod user_preferences;
 
 pub mod network;
 pub mod oauth;

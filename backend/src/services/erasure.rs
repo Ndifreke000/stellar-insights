@@ -98,6 +98,7 @@ const DELETE_TABLES: &[(&str, &str)] = &[
     ("token_revocations", "user_id"),
     ("snapshot_verifications", "user_id"),
     ("user_rewards", "user_id"),
+    ("user_preferences", "user_id"),
     // device_tokens keys on `account`, not `user_id`.
     ("device_tokens", "account"),
 ];

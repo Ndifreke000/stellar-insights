@@ -241,6 +241,9 @@ impl Modify for SecurityAddon {
         crate::api::corridor_insights::get_anomaly_feed,
         crate::api::corridor_insights::get_corridor_health_score,
         crate::api::corridor_report::export_corridor_report,
+        // User preferences
+        crate::api::user_preferences::get_preferences,
+        crate::api::user_preferences::put_preferences,
     ),
     components(
         schemas(
@@ -331,6 +334,9 @@ impl Modify for SecurityAddon {
             crate::api::corridor_insights::AnomalyReport,
             crate::api::corridor_insights::CorridorHealthResponse,
             crate::api::corridor_report::CorridorReport,
+            crate::api::user_preferences::UserPreferences,
+            crate::api::user_preferences::UserPreferencesResponse,
+            crate::api::user_preferences::DashboardWidget,
             crate::services::corridor_anomalies::Anomaly,
             crate::services::corridor_anomalies::AnomalyMetric,
             crate::services::corridor_anomalies::Direction,
