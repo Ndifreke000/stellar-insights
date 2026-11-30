@@ -235,6 +235,11 @@ impl Modify for SecurityAddon {
         crate::api::snapshots::verify_snapshot,
         // Search
         crate::api::search::search,
+        // Corridor insights
+        crate::api::corridor_insights::get_corridor_trends,
+        crate::api::corridor_insights::get_corridor_anomalies,
+        crate::api::corridor_insights::get_anomaly_feed,
+        crate::api::corridor_insights::get_corridor_health_score,
     ),
     components(
         schemas(
@@ -316,6 +321,22 @@ impl Modify for SecurityAddon {
             crate::api::search::SearchResult,
             crate::api::search::SearchResultType,
             crate::api::search::SearchCounts,
+            crate::api::corridor_insights::CorridorTrendsResponse,
+            crate::api::corridor_insights::PeriodChange,
+            crate::services::corridor_series::SeriesPoint,
+            crate::services::corridor_series::PeriodSummary,
+            crate::services::corridor_series::Window,
+            crate::services::corridor_series::Bucket,
+            crate::api::corridor_insights::AnomalyReport,
+            crate::api::corridor_insights::CorridorHealthResponse,
+            crate::services::corridor_anomalies::Anomaly,
+            crate::services::corridor_anomalies::AnomalyMetric,
+            crate::services::corridor_anomalies::Direction,
+            crate::services::corridor_anomalies::Severity,
+            crate::services::corridor_health::HealthScore,
+            crate::services::corridor_health::HealthComponent,
+            crate::services::corridor_health::HealthPenalty,
+            crate::services::corridor_health::HealthStatus,
         )
     ),
     tags(
