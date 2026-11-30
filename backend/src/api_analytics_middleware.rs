@@ -27,20 +27,16 @@ pub async fn api_analytics_middleware(
         .get::<crate::auth_middleware::AuthUser>()
         .map(|u| u.user_id.clone());
 
-    // Extract the API key id if available so request logs can be scoped per key.
-    // Only the key identifier is stored; the raw key/secret is never persisted.
-    let api_key_id = req
+    let response = next.run(req).await;
+
+    // The API key that authenticated this request, as verified by the rate
+    // limiter (it attaches ApiKeyIdentity to the response). Only the key id is
+    // stored, never the secret. A client-supplied header is deliberately not
+    // consulted: it let anyone attribute traffic to (or read) another key.
+    let api_key_id = response
         .extensions()
         .get::<crate::auth_middleware::ApiKeyIdentity>()
-        .map(|k| k.key_id.clone())
-        .or_else(|| {
-            req.headers()
-                .get("x-api-key-id")
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_string)
-        });
-
-    let response = next.run(req).await;
+        .map(|k| k.key_id.clone());
 
     let duration = start.elapsed().as_millis() as i32;
     let status = i32::from(response.status().as_u16());
@@ -74,7 +70,7 @@ pub async fn api_analytics_middleware(
         // headers and bodies are intentionally dropped to avoid leaking secrets.
         if let Some(key_id) = api_key_id {
             let log_result = sqlx::query(
-                "INSERT INTO api_request_logs (id, api_key_id, method, route, status_code, latency_ms, timestamp)
+                "INSERT INTO api_request_logs (id, api_key_id, method, route, status_code, latency_ms, created_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?)"
             )
             .bind(Uuid::new_v4().to_string())
@@ -83,7 +79,7 @@ pub async fn api_analytics_middleware(
             .bind(&path)
             .bind(status)
             .bind(duration)
-            .bind(timestamp)
+            .bind(timestamp.format("%Y-%m-%dT%H:%M:%SZ").to_string())
             .execute(db_clone.pool())
             .await;
 

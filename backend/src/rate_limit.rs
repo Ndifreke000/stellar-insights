@@ -902,7 +902,16 @@ pub async fn rate_limit_middleware(
     req.extensions_mut()
         .insert(OuterRateLimitCharged { endpoint: path });
 
-    let response = next.run(req).await;
+    let mut response = next.run(req).await;
+    // Let the outer analytics middleware attribute this request to the key
+    // without trusting any client-supplied header.
+    if let ClientIdentifier::ApiKey(key_id) = &client {
+        response
+            .extensions_mut()
+            .insert(crate::auth_middleware::ApiKeyIdentity {
+                key_id: key_id.clone(),
+            });
+    }
 
     match add_rate_limit_headers(response, &info) {
         Ok(res) => res,
