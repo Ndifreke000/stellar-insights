@@ -6,6 +6,7 @@ pub mod admin_ip_whitelist;
 pub mod alerts;
 pub mod analytics_dashboard;
 pub mod anchors;
+pub mod api_key_usage;
 pub mod api_keys;
 pub mod asset_verification;
 pub mod audit_log;

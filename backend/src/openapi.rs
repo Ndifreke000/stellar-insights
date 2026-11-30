@@ -244,6 +244,8 @@ impl Modify for SecurityAddon {
         // User preferences
         crate::api::user_preferences::get_preferences,
         crate::api::user_preferences::put_preferences,
+        // API key usage
+        crate::api::api_key_usage::get_api_key_usage,
     ),
     components(
         schemas(
@@ -337,6 +339,11 @@ impl Modify for SecurityAddon {
             crate::api::user_preferences::UserPreferences,
             crate::api::user_preferences::UserPreferencesResponse,
             crate::api::user_preferences::DashboardWidget,
+            crate::api::api_key_usage::ApiKeyUsageResponse,
+            crate::api::api_key_usage::UsageByDay,
+            crate::api::api_key_usage::UsageByRoute,
+            crate::api::api_key_usage::UsageByStatus,
+            crate::api::api_key_usage::RecentRequest,
             crate::services::corridor_anomalies::Anomaly,
             crate::services::corridor_anomalies::AnomalyMetric,
             crate::services::corridor_anomalies::Direction,
