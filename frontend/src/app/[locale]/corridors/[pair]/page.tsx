@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, Suspense } from "react";
 import { useParams } from "next/navigation";
 import {
   TrendingUp,
@@ -35,8 +35,11 @@ import { Skeleton, SkeletonText, SkeletonCard } from "@/components/ui/Skeleton";
 import { BackButton } from "@/components/ui/BackButton";
 import { CorridorRecentFailures } from "@/components/corridors/CorridorRecentFailures";
 import { SubscribeCorridorAlertModal } from "@/components/corridors/SubscribeCorridorAlertModal";
+import { CorridorRangeBar, PeriodComparison } from "@/components/corridors/CorridorRangeExplorer";
+import { useCorridorRangeView } from "@/hooks/useCorridorRangeView";
+import { RANGE_LABEL } from "@/lib/time-series";
 
-export default function CorridorDetailPage() {
+function CorridorDetailContent() {
   const params = useParams();
   const corridorPair = params.pair as string;
 
@@ -47,6 +50,7 @@ export default function CorridorDetailPage() {
   const detailQuery = useCorridorDetail(corridorPair);
   const data = detailQuery.data ?? null;
   const loading = detailQuery.isPending && !detailQuery.isError;
+  const rangeView = useCorridorRangeView(data);
 
   const {
     isConnected,
@@ -331,21 +335,32 @@ export default function CorridorDetailPage() {
           </div>
         </div>
 
+        <CorridorRangeBar
+          range={rangeView.range}
+          compare={rangeView.compare}
+          onRangeChange={rangeView.setRange}
+          onCompareChange={rangeView.setCompare}
+        />
+
+        {rangeView.compare && rangeView.sliced && (
+          <PeriodComparison metrics={rangeView.sliced.metrics} range={rangeView.range} />
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-          <div className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg p-6 shadow-sm">
-            <SuccessRateChart data={data.historical_success_rate} />
+          <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden">
+            <SuccessRateChart data={rangeView.sliced?.successRate ?? []} rangeLabel={RANGE_LABEL[rangeView.range]} />
           </div>
-          <div className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg p-6 shadow-sm">
-            <VolumeTrendChart data={data.historical_volume} />
+          <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden">
+            <VolumeTrendChart data={rangeView.sliced?.volume ?? []} rangeLabel={RANGE_LABEL[rangeView.range]} />
           </div>
-          <div className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg p-6 shadow-sm">
-            <SlippageTrendChart data={data.historical_slippage} />
+          <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden">
+            <SlippageTrendChart data={rangeView.sliced?.slippage ?? []} rangeLabel={RANGE_LABEL[rangeView.range]} />
           </div>
-          <div className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg p-6 shadow-sm">
+          <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden">
             <LatencyDistributionChart data={data.latency_distribution} />
           </div>
-          <div className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg p-6 shadow-sm lg:col-span-2">
-            <LiquidityTrendChart data={data.liquidity_trends} />
+          <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden lg:col-span-2">
+            <LiquidityTrendChart data={rangeView.sliced?.liquidity ?? []} rangeLabel={RANGE_LABEL[rangeView.range]} />
           </div>
         </div>
 
@@ -416,5 +431,14 @@ export default function CorridorDetailPage() {
         />
       </div>
     </MainLayout>
+  );
+}
+export default function CorridorDetailPage() {
+  // The range explorer reads ?range=&compare= through useSearchParams,
+  // which needs a Suspense boundary for static rendering.
+  return (
+    <Suspense fallback={null}>
+      <CorridorDetailContent />
+    </Suspense>
   );
 }
