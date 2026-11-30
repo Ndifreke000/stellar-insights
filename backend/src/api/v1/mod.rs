@@ -486,6 +486,8 @@ pub fn routes(
         .merge(twofa_routes)
         .merge(replay_routes)
         .merge(corridor_alert_routes)
+        // Unified search (public, read-only).
+        .merge(crate::api::search::routes(app_state.clone()))
         .layer(middleware::from_fn_with_state(
             field_selection.clone(),
             field_selection_middleware,

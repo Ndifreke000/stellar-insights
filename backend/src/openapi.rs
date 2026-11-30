@@ -233,6 +233,8 @@ impl Modify for SecurityAddon {
         crate::api::snapshots::contract_health_check,
         crate::api::snapshots::get_snapshot_data,
         crate::api::snapshots::verify_snapshot,
+        // Search
+        crate::api::search::search,
     ),
     components(
         schemas(
@@ -310,6 +312,10 @@ impl Modify for SecurityAddon {
             // Pagination envelope (see crate::pagination)
             crate::pagination::PageMeta,
             crate::pagination::PageLinks,
+            crate::api::search::SearchResponse,
+            crate::api::search::SearchResult,
+            crate::api::search::SearchResultType,
+            crate::api::search::SearchCounts,
         )
     ),
     tags(
@@ -329,6 +335,7 @@ impl Modify for SecurityAddon {
         (name = "Network", description = "Stellar network configuration"),
         (name = "Prices", description = "Real-time asset price feed endpoints"),
         (name = "Cost Calculator", description = "Cross-border payment cost estimation and route comparison"),
+        (name = "Search", description = "Unified search across anchors, assets and corridors"),
         (name = "RPC", description = "Stellar RPC integration endpoints"),
         (name = "SEP-31", description = "SEP-31 cross-border payment endpoints"),
         (name = "Transactions", description = "Transaction management endpoints"),

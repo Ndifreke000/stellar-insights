@@ -43,6 +43,7 @@ pub mod preflight;
 pub mod price_feed;
 pub mod replay_handlers;
 pub mod rpc;
+pub mod search;
 pub mod sep10;
 pub mod sep24_proxy;
 pub mod sep31_proxy;
