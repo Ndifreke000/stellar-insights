@@ -60,6 +60,8 @@ interface AdvancedFilterProps {
   storageKey?: string;
   placeholder?: string;
   className?: string;
+  /** Seed for the search box, e.g. from a `?q=` deep link. Read on mount only. */
+  initialQuery?: string;
 }
 
 // ── Saved-search helpers ──────────────────────────────────────────────────────
@@ -282,8 +284,9 @@ export function AdvancedFilterPanel({
   storageKey = "advanced_filter_saved_searches",
   placeholder = "Search…",
   className = "",
+  initialQuery = "",
 }: AdvancedFilterProps) {
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [activeFilters, setActiveFilters] = useState<ActiveFilter[]>([]);
   const [showFilterRow, setShowFilterRow] = useState(false);
   const [savedSearches, setSavedSearches] = useState<SavedSearch[]>([]);

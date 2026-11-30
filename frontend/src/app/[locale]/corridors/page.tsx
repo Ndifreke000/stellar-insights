@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import {
@@ -81,8 +82,10 @@ function CorridorsPageContent() {
     setPreviousRows([]);
   };
 
+  // `?q=` deep-links a search (used by global search for asset results).
+  const initialQuery = useSearchParams()?.get("q")?.slice(0, 64) ?? "";
   const [filterState, setFilterState] = useState<AdvancedFilterState>({
-    query: "",
+    query: initialQuery,
     filters: [],
   });
 
@@ -345,6 +348,7 @@ function CorridorsPageContent() {
             ]}
             onChange={handleFilterChange}
             storageKey="corridors_advanced_filter"
+            initialQuery={initialQuery}
             placeholder={t("search")}
           />
         </div>
@@ -606,7 +610,10 @@ function CorridorsPageContent() {
 export default function CorridorsPage() {
   return (
     <ErrorBoundary>
-      <CorridorsPageContent />
+      {/* useSearchParams needs a Suspense boundary for static rendering. */}
+      <Suspense fallback={null}>
+        <CorridorsPageContent />
+      </Suspense>
     </ErrorBoundary>
   );
 }
