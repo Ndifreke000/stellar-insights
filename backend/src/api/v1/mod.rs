@@ -490,6 +490,7 @@ pub fn routes(
         .merge(crate::api::search::routes(app_state.clone()))
         // Trends, anomalies and health scores from stored hourly aggregates.
         .merge(crate::api::corridor_insights::routes(app_state.clone()))
+        .merge(crate::api::corridor_report::routes(app_state.clone()))
         .layer(middleware::from_fn_with_state(
             field_selection.clone(),
             field_selection_middleware,

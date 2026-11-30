@@ -13,6 +13,7 @@ pub mod backfill;
 pub mod billing;
 pub mod corridor_alerts;
 pub mod corridor_insights;
+pub mod corridor_report;
 pub mod failed_payments;
 pub mod settlement_distribution;
 

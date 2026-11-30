@@ -42,7 +42,11 @@ async fn app() -> (Router, SqlitePool) {
     let ingestion = Arc::new(DataIngestionService::new(rpc.clone(), Arc::clone(&db)));
     let state = AppState::new(db, cache, Arc::new(WsState::new()), ingestion, rpc);
     (
-        Router::new().nest("/api", payraider_backend::api::corridor_insights::routes(state)),
+        Router::new().nest(
+            "/api",
+            payraider_backend::api::corridor_insights::routes(state.clone())
+                .merge(payraider_backend::api::corridor_report::routes(state)),
+        ),
         pool,
     )
 }
@@ -254,4 +258,50 @@ async fn health_score_explains_degradation() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = get(&app, &format!("/api/corridors/{KEY_PATH}/health-score?window=90d")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn report_downloads_as_json_and_csv() {
+    let (app, pool) = app().await;
+    seed_steady(&pool, KEY, 48).await;
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/export/corridors/{KEY_PATH}/report?window=24h&format=csv"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(resp.headers()["content-type"].to_str().unwrap().starts_with("text/csv"));
+    assert_eq!(
+        resp.headers()["content-disposition"],
+        "attachment; filename=\"corridor-USDC-XLM-24h.csv\""
+    );
+    let body = to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    assert_eq!(text.lines().count(), 25);
+    assert!(text.lines().nth(1).unwrap().starts_with(KEY));
+
+    let (status, json) = get(&app, &format!("/api/export/corridors/{KEY_PATH}/report")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["corridor_key"], KEY);
+    assert_eq!(json["trends"]["window"], "7d");
+    assert!(json["health"]["score"].is_number());
+
+    let (status, json) =
+        get(&app, &format!("/api/export/corridors/{KEY_PATH}/report?window=90d")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(json["health"].is_null());
+
+    assert_eq!(
+        get(&app, &format!("/api/export/corridors/{KEY_PATH}/report?format=xml")).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        get(&app, "/api/export/corridors/EURC:GB-%3EXLM:native/report").await.0,
+        StatusCode::NOT_FOUND
+    );
 }
