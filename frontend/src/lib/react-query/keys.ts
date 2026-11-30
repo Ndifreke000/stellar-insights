@@ -35,6 +35,12 @@ export const queryKeys = {
   corridorDetail: (id: string) => ["corridors", "detail", id] as const,
   corridor: (id: string) => ["corridors", id] as const,
   corridorMetrics: (id: string) => ["corridors", id, "metrics"] as const,
+  corridorHealthScore: (id: string, window: string) =>
+    ["corridors", id, "health-score", window] as const,
+  corridorAnomalies: (id: string, lookback: string) =>
+    ["corridors", id, "anomalies", lookback] as const,
+  networkAnomalies: (opts: Record<string, unknown> = {}) =>
+    ["anomalies", opts] as const,
 
   // Transactions
   transactions: ["transactions"] as const,

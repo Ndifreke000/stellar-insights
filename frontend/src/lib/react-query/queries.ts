@@ -36,6 +36,14 @@ import {
   type AnchorHealthScoreExplanation,
 } from "@/lib/api/anchor-scorecards";
 import {
+  getCorridorAnomalies,
+  getCorridorHealthScore,
+  getNetworkAnomalies,
+  isNoCorridorData,
+  type InsightWindow,
+  type NetworkAnomalyOptions,
+} from "@/lib/api/corridor-insights";
+import {
   getStreamingTransactions,
   type TransactionFilters,
 } from "@/lib/api/transactions";
@@ -134,6 +142,40 @@ export function useCorridorDetails(corridorIds: string[]) {
       staleTime: METRICS_STALE_TIME,
     })),
     combine: combineCorridorDetails,
+  });
+}
+
+// ── Corridor insights ───────────────────────────────────────────────────────
+
+/** Retry transient failures once, but never the "no data stored" 404. */
+const retryUnlessNoData = (count: number, error: unknown) => !isNoCorridorData(error) && count < 1;
+
+export function useCorridorHealthScore(key: string | undefined, window: InsightWindow) {
+  return useQuery({
+    queryKey: queryKeys.corridorHealthScore(key ?? "", window),
+    queryFn: () => getCorridorHealthScore(key as string, window),
+    enabled: !!key,
+    staleTime: METRICS_STALE_TIME,
+    retry: retryUnlessNoData,
+  });
+}
+
+export function useCorridorAnomalies(key: string | undefined, lookback: InsightWindow) {
+  return useQuery({
+    queryKey: queryKeys.corridorAnomalies(key ?? "", lookback),
+    queryFn: () => getCorridorAnomalies(key as string, lookback),
+    enabled: !!key,
+    staleTime: METRICS_STALE_TIME,
+    retry: retryUnlessNoData,
+  });
+}
+
+export function useNetworkAnomalies(opts: NetworkAnomalyOptions = {}) {
+  return useQuery({
+    queryKey: queryKeys.networkAnomalies({ ...opts }),
+    queryFn: () => getNetworkAnomalies(opts),
+    staleTime: METRICS_STALE_TIME,
+    retry: retryUnlessNoData,
   });
 }
 

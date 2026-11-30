@@ -38,6 +38,8 @@ import { SubscribeCorridorAlertModal } from "@/components/corridors/SubscribeCor
 import { CorridorRangeBar, PeriodComparison } from "@/components/corridors/CorridorRangeExplorer";
 import { useCorridorRangeView } from "@/hooks/useCorridorRangeView";
 import { RANGE_LABEL } from "@/lib/time-series";
+import { CorridorInsightsPanel } from "@/components/corridors/CorridorInsightsPanel";
+import { insightWindowFor } from "@/lib/api/corridor-insights";
 
 function CorridorDetailContent() {
   const params = useParams();
@@ -345,6 +347,8 @@ function CorridorDetailContent() {
         {rangeView.compare && rangeView.sliced && (
           <PeriodComparison metrics={rangeView.sliced.metrics} range={rangeView.range} />
         )}
+
+        <CorridorInsightsPanel corridorKey={corridorPair} window={insightWindowFor(rangeView.range)} />
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
           <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden">
