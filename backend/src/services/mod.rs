@@ -12,6 +12,8 @@ pub mod broadcaster_port;
 pub mod contract;
 pub mod contract_listener;
 pub mod corridor_performance_monitor;
+pub mod corridor_anomalies;
+pub mod corridor_series;
 pub mod corridor_series;
 pub mod data_port;
 pub mod envelope_policy;
