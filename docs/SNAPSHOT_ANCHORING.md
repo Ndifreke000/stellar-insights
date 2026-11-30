@@ -79,7 +79,7 @@ sequenceDiagram
     R->>C: invoke
     C->>C: require_auth(caller); check Admin/SnapshotSubmitter role
     C->>C: reject epoch 0, duplicate epoch, epoch ≤ latest, all-zero hash
-    C->>C: Snapshots[N] = { hash, epoch, ledger timestamp }
+    C->>C: Snapshot(N) = { hash, epoch, ledger timestamp, prev_epoch, prev_chain_hash, chain_hash }
     C-->>R: emit SNAP_SUB event; return timestamp
 ```
 
@@ -90,9 +90,9 @@ sequenceDiagram
 | Authorisation | `caller.require_auth()`. The caller must hold the `Admin` or `SnapshotSubmitter` role (granted with `grant_role`) |
 | Pause | Fails with `ContractPaused` (9) while the contract is paused |
 | Validation | `InvalidEpochZero` (5), `EpochOverflow` (23) for `u64::MAX`, `InvalidHashZero` (12), `DuplicateEpoch` (7), `EpochMonotonicityViolated` (8) when `epoch <= latest`, `AdminNotSet` (14), `Unauthorized` (3) |
-| Storage | All snapshots live in **one persistent entry**, `DataKey::Snapshots → Map<u64, Snapshot>`, with `Snapshot { hash, epoch, timestamp }`. `DataKey::LatestEpoch` (instance storage) holds the highest epoch |
-| TTL | The `Snapshots` entry is extended to ~30 days (`518_400` ledgers) on every submit **and** every `get_snapshot` / `latest_snapshot` read |
-| Event | Topics `("SNAP_SUB", "SNAP_LFE")`, data `SnapshotSubmitted { hash, epoch, timestamp, submitter }` |
+| Storage | Storage v2 (#2781): one persistent entry per epoch, `DataKey::Snapshot(epoch) → Snapshot { hash, epoch, timestamp, prev_epoch, prev_chain_hash, chain_hash }`. The tip (`Latest`, `ChainHead`, `LatestEpoch`) is in instance storage. `chain_hash = sha256(prev_chain_hash ‖ epoch_be ‖ hash)` (#2782) |
+| TTL | Each epoch's entry is extended to ~30 days (`518_400` ledgers) when it is written or read. Older epochs may expire and can be restored (see the contract README); the chain head commits to them |
+| Event | Topics `("SNAP_SUB", "SNAP_LFE")`, data `SnapshotSubmitted { hash, epoch, timestamp, submitter, chain_hash }` |
 
 Read-only entrypoints: `get_snapshot(epoch) -> BytesN<32>` (fails with
 `SnapshotNotFound` (13)), `latest_snapshot() -> (hash, epoch, timestamp)` and
@@ -117,8 +117,8 @@ for the same network.
 flowchart LR
     A["GET /api/v1/snapshots/{id}<br/>raw canonical JSON"] --> H["sha256(bytes)"]
     A --> E["read epoch from JSON"]
-    E --> L["Soroban RPC getLedgerEntries<br/>key = Vec[Symbol('Snapshots')]"]
-    L --> M["Map&lt;u64, Snapshot&gt;[epoch].hash"]
+    E --> L["Soroban RPC getLedgerEntries<br/>key = Vec[Symbol('Snapshot'), u64(epoch)]"]
+    L --> M["Snapshot.hash"]
     H --> Q{equal?}
     M --> Q
     Q -- yes --> V["verified"]
