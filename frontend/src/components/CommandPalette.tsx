@@ -17,6 +17,7 @@ import {
   X,
   History,
   Loader2,
+  Coins,
 } from 'lucide-react';
 import { useCommandPalette } from '@/contexts/CommandPaletteContext';
 import { useKeyboardShortcuts } from '@/contexts/KeyboardShortcutsContext';
@@ -30,7 +31,7 @@ import {
   type EntityResult,
 } from '@/lib/global-search';
 
-type Group = 'Recent' | 'Corridors' | 'Anchors' | 'Commands';
+type Group = 'Recent' | 'Corridors' | 'Anchors' | 'Assets' | 'Commands';
 
 interface PaletteItem {
   id: string;
@@ -42,7 +43,7 @@ interface PaletteItem {
   keywords?: string[];
 }
 
-const GROUP_ORDER: Group[] = ['Recent', 'Corridors', 'Anchors', 'Commands'];
+const GROUP_ORDER: Group[] = ['Recent', 'Corridors', 'Anchors', 'Assets', 'Commands'];
 
 /** Group items in display order; the flat index drives keyboard navigation. */
 export function groupItems(items: PaletteItem[]): { group: Group; items: PaletteItem[] }[] {
@@ -59,11 +60,9 @@ export function CommandPalette() {
 }
 
 function entityIcon(kind: EntityResult['kind']) {
-  return kind === 'corridor' ? (
-    <ArrowRightLeft className="w-4 h-4" aria-hidden="true" />
-  ) : (
-    <AnchorIcon className="w-4 h-4" aria-hidden="true" />
-  );
+  if (kind === 'corridor') return <ArrowRightLeft className="w-4 h-4" aria-hidden="true" />;
+  if (kind === 'asset') return <Coins className="w-4 h-4" aria-hidden="true" />;
+  return <AnchorIcon className="w-4 h-4" aria-hidden="true" />;
 }
 
 function CommandPalettePanel() {
@@ -158,8 +157,8 @@ function CommandPalettePanel() {
       .sort((a, b) => b.s - a.s)
       .map((x) => x.c);
 
-    return [...search.corridors.map(toItem('Corridors')), ...search.anchors.map(toItem('Anchors')), ...matchedCommands];
-  }, [query, recent, commands, search.corridors, search.anchors, openEntity]);
+    return [...search.corridors.map(toItem('Corridors')), ...search.anchors.map(toItem('Anchors')), ...search.assets.map(toItem('Assets')), ...matchedCommands];
+  }, [query, recent, commands, search.corridors, search.anchors, search.assets, openEntity]);
 
   const groups = useMemo(() => groupItems(items), [items]);
   // Flat order must match render order for arrow-key navigation.
@@ -294,8 +293,8 @@ function CommandPalettePanel() {
               </div>
             ))
           )}
-          {search.corridorError && (
-            <p className="px-4 py-2 text-xs text-amber-600 dark:text-amber-400">Corridor search is unavailable right now.</p>
+          {search.searchError && (
+            <p className="px-4 py-2 text-xs text-amber-600 dark:text-amber-400">Search is unavailable right now; commands still work.</p>
           )}
         </div>
 

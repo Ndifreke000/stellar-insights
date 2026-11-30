@@ -2,10 +2,11 @@
  * Global search helpers for the Cmd-K palette: fuzzy-ish ranking of local
  * entities and a small "recently opened" list kept in localStorage.
  */
+import { api } from "@/lib/api/api";
 import type { AnchorMetrics } from "@/lib/api/types";
 import type { CorridorMetrics } from "@/lib/api/corridors";
 
-export type SearchResultKind = "corridor" | "anchor";
+export type SearchResultKind = "corridor" | "anchor" | "asset";
 
 export interface EntityResult {
   kind: SearchResultKind;
@@ -98,6 +99,70 @@ export function rankCorridors(
     .map((x) => x.r);
 }
 
+// ── Unified backend search (GET /search) ─────────────────────────────────────
+
+export interface UnifiedSearchResult {
+  type: "anchor" | "asset" | "corridor";
+  id: string;
+  title: string;
+  subtitle: string;
+  href: string;
+  matched_field: string;
+  score: number;
+}
+
+export interface UnifiedSearchResponse {
+  query: string;
+  results: UnifiedSearchResult[];
+  counts: Partial<Record<UnifiedSearchResult["type"], number>>;
+}
+
+export function getUnifiedSearch(
+  q: string,
+  limit = MAX_RESULTS_PER_KIND,
+): Promise<UnifiedSearchResponse> {
+  const params = new URLSearchParams({ q: q.slice(0, 64), limit: String(limit) });
+  return api.get<UnifiedSearchResponse>(`/search?${params.toString()}`);
+}
+
+function isSafeAppPath(href: string): boolean {
+  return href.startsWith("/") && !href.startsWith("//") && !href.includes("\\");
+}
+
+/**
+ * Turn a backend search hit into a palette entity. The app has no asset page,
+ * so assets open the corridor list filtered by their code. Hits with an
+ * unexpected href are dropped rather than followed.
+ */
+export function mapUnifiedResult(r: UnifiedSearchResult): EntityResult | null {
+  if (r.type === "asset") {
+    const code = r.title.split(/[\s:]/)[0] || r.id;
+    return {
+      kind: "asset",
+      id: r.id,
+      label: r.title,
+      sublabel: r.subtitle,
+      href: `/corridors?q=${encodeURIComponent(code)}`,
+    };
+  }
+  if (r.type !== "anchor" && r.type !== "corridor") return null;
+  if (!isSafeAppPath(r.href)) return null;
+  return { kind: r.type, id: r.id, label: r.title, sublabel: r.subtitle, href: r.href };
+}
+
+/** Split mapped hits by kind, keeping the backend's score order. */
+export function groupUnifiedResults(
+  results: UnifiedSearchResult[],
+  limit = MAX_RESULTS_PER_KIND,
+): Record<SearchResultKind, EntityResult[]> {
+  const out: Record<SearchResultKind, EntityResult[]> = { corridor: [], anchor: [], asset: [] };
+  for (const r of [...results].sort((a, b) => b.score - a.score)) {
+    const e = mapUnifiedResult(r);
+    if (e && out[e.kind].length < limit) out[e.kind].push(e);
+  }
+  return out;
+}
+
 // ── Recent items ─────────────────────────────────────────────────────────────
 
 export const RECENT_KEY = "global_search_recent";
@@ -107,7 +172,7 @@ function isEntityResult(v: unknown): v is EntityResult {
   if (!v || typeof v !== "object") return false;
   const o = v as Record<string, unknown>;
   return (
-    (o.kind === "corridor" || o.kind === "anchor") &&
+    (o.kind === "corridor" || o.kind === "anchor" || o.kind === "asset") &&
     typeof o.id === "string" &&
     typeof o.label === "string" &&
     typeof o.href === "string" &&

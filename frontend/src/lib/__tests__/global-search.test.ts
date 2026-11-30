@@ -1,7 +1,10 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearRecent,
+  getUnifiedSearch,
+  groupUnifiedResults,
   loadRecent,
+  mapUnifiedResult,
   matchScore,
   MAX_RECENT,
   pushRecent,
@@ -9,6 +12,7 @@ import {
   RECENT_KEY,
   searchAnchors,
   type EntityResult,
+  type UnifiedSearchResult,
 } from "@/lib/global-search";
 import type { AnchorMetrics } from "@/lib/api/types";
 import type { CorridorMetrics } from "@/lib/api/corridors";
@@ -124,5 +128,54 @@ describe("recent items", () => {
     pushRecent(item("a"));
     clearRecent();
     expect(loadRecent()).toEqual([]);
+  });
+});
+
+describe("unified search mapping", () => {
+  const hit = (over: Partial<UnifiedSearchResult>): UnifiedSearchResult => ({
+    type: "anchor",
+    id: "1",
+    title: "T",
+    subtitle: "S",
+    href: "/anchors/1",
+    matched_field: "name",
+    score: 50,
+    ...over,
+  });
+
+  it("keeps anchor and corridor hrefs and sends assets to a filtered corridor list", () => {
+    expect(mapUnifiedResult(hit({}))).toMatchObject({ kind: "anchor", href: "/anchors/1" });
+    expect(mapUnifiedResult(hit({ type: "corridor", href: "/corridors/USDC%3AG-XLM" }))?.href).toBe("/corridors/USDC%3AG-XLM");
+    expect(mapUnifiedResult(hit({ type: "asset", title: "USDC", href: "/assets/USDC/GA" }))).toMatchObject({
+      kind: "asset",
+      href: "/corridors?q=USDC",
+    });
+  });
+
+  it("drops unsafe or unknown hits", () => {
+    expect(mapUnifiedResult(hit({ href: "https://evil.example" }))).toBeNull();
+    expect(mapUnifiedResult(hit({ href: "//evil.example" }))).toBeNull();
+    expect(mapUnifiedResult(hit({ type: "pool" as UnifiedSearchResult["type"] }))).toBeNull();
+  });
+
+  it("groups by kind in score order with a per-kind cap", () => {
+    const grouped = groupUnifiedResults(
+      [
+        hit({ id: "low", score: 10 }),
+        hit({ id: "high", score: 90 }),
+        hit({ id: "c", type: "corridor", href: "/corridors/c" }),
+      ],
+      1,
+    );
+    expect(grouped.anchor.map((e) => e.id)).toEqual(["high"]);
+    expect(grouped.corridor.map((e) => e.id)).toEqual(["c"]);
+    expect(grouped.asset).toEqual([]);
+  });
+
+  it("calls /search with the query and limit", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ query: "x", results: [], counts: {} })));
+    await getUnifiedSearch("usd c", 3);
+    expect(String(spy.mock.calls[0][0])).toBe("http://localhost:8080/api/search?q=usd+c&limit=3");
+    spy.mockRestore();
   });
 });

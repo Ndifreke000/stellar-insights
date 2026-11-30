@@ -47,6 +47,7 @@ beforeEach(() => {
   localStorage.clear();
   fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
+    if (url.includes("/search?")) return new Response(JSON.stringify({ message: "not found" }), { status: 404 });
     const body = url.includes("/corridors?") ? page([corridor]) : url.includes("/anchors?") ? page([anchor]) : {};
     return new Response(JSON.stringify(body), { status: 200 });
   });
@@ -67,7 +68,43 @@ describe("CommandPalette", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("searches corridors on the backend and anchors locally", async () => {
+  it("uses the unified /search endpoint when the backend has it", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/search?")) {
+        return new Response(
+          JSON.stringify({
+            query: "usdc",
+            counts: { anchor: 1, asset: 1, corridor: 0 },
+            results: [
+              { type: "asset", id: "USDC:GA", title: "USDC", subtitle: "Circle", href: "/assets/USDC/GA", matched_field: "code", score: 100 },
+              { type: "anchor", id: "a9", title: "Circle", subtitle: "circle.com", href: "/anchors/a9", matched_field: "name", score: 60 },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 500 });
+    });
+    renderWithProviders(<CommandPalette />);
+    type("usdc");
+    const asset = await screen.findByRole("option", { name: /USDC/ });
+    expect(screen.getByText("Assets")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /^Circle/ })).toBeInTheDocument();
+    // The legacy endpoints are not touched when /search answers.
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/corridors?"))).toBe(false);
+    fireEvent.click(asset);
+    expect(push).toHaveBeenCalledWith("/en/corridors?q=USDC");
+  });
+
+  it("shows a notice when search fails for another reason", async () => {
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ message: "boom" }), { status: 500 }));
+    renderWithProviders(<CommandPalette />);
+    type("usdc");
+    expect(await screen.findByText(/Search is unavailable right now/)).toBeInTheDocument();
+  });
+
+  it("falls back to corridor search and local anchor search without /search", async () => {
     renderWithProviders(<CommandPalette />);
     type("usdc");
     expect(await screen.findByRole("option", { name: /USDC → XLM/ })).toBeInTheDocument();
@@ -109,7 +146,11 @@ describe("CommandPalette", () => {
   });
 
   it("reports no results", async () => {
-    fetchMock.mockImplementation(async () => new Response(JSON.stringify(page([])), { status: 200 }));
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) =>
+      String(input).includes("/search?")
+        ? new Response(JSON.stringify({ query: "qqqqzz", results: [], counts: {} }), { status: 200 })
+        : new Response(JSON.stringify(page([])), { status: 200 }),
+    );
     renderWithProviders(<CommandPalette />);
     type("qqqqzz");
     expect(await screen.findByText(/No results for/)).toBeInTheDocument();

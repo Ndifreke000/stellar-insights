@@ -74,6 +74,9 @@ export const queryKeys = {
   // Cache stats
   cacheStats: ["cache", "stats"] as const,
 
+  // Global search (GET /search)
+  search: (q: string) => ["search", q] as const,
+
   // Price feeds
   priceFeeds: ["price-feeds"] as const,
   priceFeed: (id: string) => ["price-feeds", id] as const,
