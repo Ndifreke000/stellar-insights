@@ -27,6 +27,8 @@ import {
   CustomiseButton,
   type WidgetDefinition,
 } from "@/components/DashboardWidgets";
+import { LivePaymentsWidget } from "@/components/dashboard/widgets/LivePaymentsWidget";
+import { AnomaliesWidget } from "@/components/dashboard/widgets/AnomaliesWidget";
 import { applyCorridorUpdate } from "@/lib/dashboard-realtime";
 import { useDashboardLayoutSync, type SyncStatus } from "@/hooks/useDashboardLayoutSync";
 
@@ -137,6 +139,7 @@ export default function DashboardPage() {
     isConnecting: corridorsConnecting,
     connectionAttempts: corridorAttempts,
     reconnect: reconnectCorridors,
+    recentPayments,
   } = useRealtimeCorridors({
     enablePaymentStream: true,
     onCorridorUpdate,
@@ -238,6 +241,8 @@ export default function DashboardPage() {
     { id: "assets-table", title: "Top Assets", description: "Top performing assets by volume.", defaultSize: "lg", minH: "min-h-[300px]", defaultVisible: true },
     { id: "corridor-health", title: "Corridor Health", description: "Real-time status for active corridors.", defaultSize: "sm", minH: "min-h-[300px]", defaultVisible: true },
     { id: "settlement-speed", title: "Settlement Speed", description: "Average payment settlement times.", defaultSize: "sm", minH: "min-h-[300px]", defaultVisible: true },
+    { id: "anomalies", title: "Anomalies", description: "Unusual volume, failure and latency moves across corridors.", defaultSize: "md", minH: "min-h-[300px]", defaultVisible: true },
+    { id: "live-payments", title: "Live Payments", description: "Payments streaming in over the WebSocket.", defaultSize: "md", minH: "min-h-[300px]", defaultVisible: true },
   ];
 
   const renderWidget = (id: string) => {
@@ -290,6 +295,10 @@ export default function DashboardPage() {
             )}
           </div>
         );
+      case "anomalies":
+        return <AnomaliesWidget />;
+      case "live-payments":
+        return <LivePaymentsWidget payments={recentPayments} connected={corridorsConnected} />;
       default:
         return null;
     }
