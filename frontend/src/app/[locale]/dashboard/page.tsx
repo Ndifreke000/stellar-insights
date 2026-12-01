@@ -228,10 +228,10 @@ export default function DashboardPage() {
 
   // ── Widget definitions (#2109) ───────────────────────────────────────────
   const WIDGET_DEFS: WidgetDefinition[] = [
-    { id: "liquidity-chart", title: "Liquidity Chart", description: "24-hour liquidity flow across corridors.", colSpan: "lg:col-span-8", minH: "min-h-[300px]", defaultVisible: true },
-    { id: "assets-table", title: "Top Assets", description: "Top performing assets by volume.", colSpan: "lg:col-span-8", minH: "min-h-[300px]", defaultVisible: true },
-    { id: "corridor-health", title: "Corridor Health", description: "Real-time status for active corridors.", colSpan: "lg:col-span-4", minH: "min-h-[300px]", defaultVisible: true },
-    { id: "settlement-speed", title: "Settlement Speed", description: "Average payment settlement times.", colSpan: "lg:col-span-4", minH: "min-h-[300px]", defaultVisible: true },
+    { id: "liquidity-chart", title: "Liquidity Chart", description: "24-hour liquidity flow across corridors.", defaultSize: "lg", minH: "min-h-[300px]", defaultVisible: true },
+    { id: "assets-table", title: "Top Assets", description: "Top performing assets by volume.", defaultSize: "lg", minH: "min-h-[300px]", defaultVisible: true },
+    { id: "corridor-health", title: "Corridor Health", description: "Real-time status for active corridors.", defaultSize: "sm", minH: "min-h-[300px]", defaultVisible: true },
+    { id: "settlement-speed", title: "Settlement Speed", description: "Average payment settlement times.", defaultSize: "sm", minH: "min-h-[300px]", defaultVisible: true },
   ];
 
   const renderWidget = (id: string) => {
@@ -302,11 +302,7 @@ export default function DashboardPage() {
             </h2>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            <CustomiseButton
-              onClick={() => setCustomizerOpen(true)}
-              activeCount={WIDGET_DEFS.length}
-              totalCount={WIDGET_DEFS.length}
-            />
+            <CustomiseButton onClick={() => setCustomizerOpen(true)} totalCount={WIDGET_DEFS.length} />
             <WebSocketStatus
               isConnected={corridorsConnected && anchorsConnected}
               isConnecting={corridorsConnecting}
