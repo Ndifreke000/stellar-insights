@@ -10,6 +10,7 @@ import {
   Shield,
 } from "lucide-react";
 import { useWallet } from "@/components/lib/wallet-context";
+import { ApiKeyUsagePanel } from "@/components/developer/ApiKeyUsagePanel";
 import {
   listApiKeys,
   createApiKey,
@@ -285,6 +286,8 @@ export default function DeveloperKeysPage() {
           </div>
         </div>
       )}
+
+      {authToken && keys.length > 0 && <ApiKeyUsagePanel authToken={authToken} keys={keys} />}
 
       {authToken && address && (
         <UpgradePanel authToken={authToken} address={address} keys={keys} />
