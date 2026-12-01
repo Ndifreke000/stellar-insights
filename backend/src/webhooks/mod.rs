@@ -313,6 +313,8 @@ pub enum WebhookEventType {
     AnchorStatusChanged,
     PaymentCreated,
     CorridorLiquidityDropped,
+    /// One of the webhook owner's own alert rules fired.
+    AlertTriggered,
 }
 
 impl WebhookEventType {
@@ -323,6 +325,7 @@ impl WebhookEventType {
             Self::AnchorStatusChanged => "anchor.status_changed",
             Self::PaymentCreated => "payment.created",
             Self::CorridorLiquidityDropped => "corridor.liquidity_dropped",
+            Self::AlertTriggered => "alert.triggered",
         }
     }
 
@@ -333,6 +336,7 @@ impl WebhookEventType {
             "anchor.status_changed" => Some(Self::AnchorStatusChanged),
             "payment.created" => Some(Self::PaymentCreated),
             "corridor.liquidity_dropped" => Some(Self::CorridorLiquidityDropped),
+            "alert.triggered" => Some(Self::AlertTriggered),
             _ => None,
         }
     }
