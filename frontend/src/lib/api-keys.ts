@@ -1,5 +1,16 @@
 import { config } from '@/config';
-const API_BASE_URL = config.apiUrl;
+
+/**
+ * Endpoints below carry their own `/api` prefix, so strip one from the
+ * configured base. NEXT_PUBLIC_API_URL is set both with and without `/api`
+ * (see .env.example vs. vitest config), and the unnormalised join produced
+ * `/api/api/api-keys` whenever the base already ended in `/api`.
+ */
+export function apiOrigin(base: string): string {
+  return base.trim().replace(/\/+$/, '').replace(/\/api$/, '');
+}
+
+const API_BASE_URL = apiOrigin(config.apiUrl);
 
 export interface ApiKeyInfo {
   id: string;
@@ -105,6 +116,38 @@ export async function revokeApiKey(
     `/api/api-keys/${encodeURIComponent(id)}`,
     authToken,
     { method: "DELETE" },
+  );
+}
+
+// ─── Per-key usage ────────────────────────────────────────────────────────────
+
+export type UsageWindow = "24h" | "7d" | "30d";
+
+export interface ApiKeyUsage {
+  key_id: string;
+  window: UsageWindow;
+  from: string;
+  to: string;
+  total_requests: number;
+  error_requests: number;
+  /** Percent, 0–100. */
+  error_rate: number;
+  rate_limited_requests: number;
+  avg_latency_ms: number | null;
+  p95_latency_ms: number | null;
+  last_used_at: string | null;
+  by_day: { date: string; requests: number; errors: number }[];
+  top_routes: { method: string; route: string; requests: number; errors: number; avg_latency_ms: number }[];
+  status_codes: { status_code: number; requests: number }[];
+  recent: { method: string; route: string; status_code: number; latency_ms: number; created_at: string }[];
+}
+
+/** Usage for one of the signed-in wallet's keys (others' keys answer 404). */
+export async function getApiKeyUsage(authToken: string, id: string, window: UsageWindow): Promise<ApiKeyUsage> {
+  return fetchWithSession<ApiKeyUsage>(
+    `/api/api-keys/${encodeURIComponent(id)}/usage?window=${window}`,
+    authToken,
+    { method: "GET" },
   );
 }
 
