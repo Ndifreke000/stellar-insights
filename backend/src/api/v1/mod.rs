@@ -395,6 +395,10 @@ pub fn routes(
     let preference_routes = crate::api::user_preferences::routes(pool.clone())
         .layer(middleware::from_fn(auth_middleware));
 
+    // 5g. Admin API traffic overview (admin JWT).
+    let api_analytics_routes = crate::api::api_analytics::routes(app_state.db.clone())
+        .layer(middleware::from_fn(auth_middleware));
+
     // 6. OAuth routes
     let oauth_routes = oauth::routes(pool.clone());
 
@@ -483,6 +487,7 @@ pub fn routes(
         .merge(transaction_routes)
         .merge(alert_routes)
         .merge(preference_routes)
+        .merge(api_analytics_routes)
         .merge(oauth_routes)
         .merge(digest_routes)
         .merge(admin_ip_whitelist_routes)

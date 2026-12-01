@@ -9,12 +9,19 @@ use std::sync::Arc;
     path = "/api/admin/analytics/overview",
     responses(
         (status = 200, description = "API analytics overview", body = ApiAnalyticsOverview),
+        (status = 401, description = "Missing or invalid token"),
+        (status = 403, description = "Not an admin"),
         (status = 500, description = "Internal server error")
     ),
     tag = "Analytics"
 )]
 #[allow(clippy::cast_precision_loss)]
-pub async fn get_analytics_overview(State(db): State<Arc<Database>>) -> Json<ApiAnalyticsOverview> {
+pub async fn get_analytics_overview(
+    State(db): State<Arc<Database>>,
+    // Platform-wide traffic (top endpoints, error rates) is operator data;
+    // this route used to be mounted with no authentication at all.
+    _admin: crate::auth_middleware::AdminUser,
+) -> Json<ApiAnalyticsOverview> {
     // 1. Total Requests
     let total_requests: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM api_usage_stats")
         .fetch_one(db.pool())
@@ -91,8 +98,10 @@ pub async fn prune_request_logs(db: &Database, retention_days: i64) -> Result<u6
     Ok(result.rows_affected())
 }
 
+/// Routes relative to the API root (mounted under /api and /api/v1); must
+/// sit behind `auth_middleware`.
 pub fn routes(db: Arc<Database>) -> Router {
     Router::new()
-        .route("/api/admin/analytics/overview", get(get_analytics_overview))
+        .route("/admin/analytics/overview", get(get_analytics_overview))
         .with_state(db)
 }

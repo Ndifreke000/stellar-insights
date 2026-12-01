@@ -606,8 +606,7 @@ async fn main() -> anyhow::Result<()> {
         cors,
         pool.clone(),
         cache.clone(),
-    )
-    .merge(payraider_backend::api::api_analytics::routes(db.clone()));
+    );
 
     // Admin routes (backfill, etc.) — mounted at /admin
     let admin_routes = payraider_backend::api::backfill::routes(backfill_job);
