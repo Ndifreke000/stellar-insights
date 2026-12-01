@@ -27,6 +27,18 @@ import {
   CustomiseButton,
   type WidgetDefinition,
 } from "@/components/DashboardWidgets";
+import { applyCorridorUpdate } from "@/lib/dashboard-realtime";
+import { useDashboardLayoutSync, type SyncStatus } from "@/hooks/useDashboardLayoutSync";
+
+const LAYOUT_STORAGE_KEY = "dashboard_widget_layout";
+
+const SYNC_LABEL: Record<SyncStatus, string> = {
+  local: "Layout saved on this device",
+  loading: "Loading your layout…",
+  synced: "Layout synced to your account",
+  saving: "Saving layout…",
+  error: "Layout sync failed; saved on this device",
+};
 
 interface CorridorData {
   id: string;
@@ -113,14 +125,7 @@ export default function DashboardPage() {
   const onCorridorUpdate = useCallback((update: CorridorUpdate) => {
     logger.debug("Received corridor update:", { update: JSON.stringify(update) });
     markUpdated();
-    setData((prevData) => {
-      if (!prevData) return prevData;
-      const updatedData = { ...prevData };
-      if (update.success_rate !== undefined) {
-        updatedData.kpi.successRate.value = update.success_rate;
-      }
-      return updatedData;
-    });
+    setData((prevData) => applyCorridorUpdate(prevData, update));
   }, [markUpdated]);
 
   const onHealthAlert = useCallback((alert: HealthAlert) => {
@@ -170,6 +175,7 @@ export default function DashboardPage() {
   }, [fetchDashboard]);
 
   const [customizerOpen, setCustomizerOpen] = useState(false);
+  const layoutSync = useDashboardLayoutSync(LAYOUT_STORAGE_KEY);
 
   if (loading) {
     return (
@@ -290,7 +296,12 @@ export default function DashboardPage() {
   };
 
   return (
-    <WidgetProvider definitions={WIDGET_DEFS} storageKey="dashboard_widget_layout">
+    <WidgetProvider
+      definitions={WIDGET_DEFS}
+      storageKey={LAYOUT_STORAGE_KEY}
+      remoteLayout={layoutSync.remoteLayout}
+      onLayoutChange={layoutSync.onLayoutChange}
+    >
       <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border/50 pb-6">
           <div>
@@ -303,6 +314,12 @@ export default function DashboardPage() {
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <CustomiseButton onClick={() => setCustomizerOpen(true)} totalCount={WIDGET_DEFS.length} />
+            <span
+              role="status"
+              className={`font-mono text-[10px] ${layoutSync.status === "error" ? "text-amber-500" : "text-muted-foreground"}`}
+            >
+              {SYNC_LABEL[layoutSync.status]}
+            </span>
             <WebSocketStatus
               isConnected={corridorsConnected && anchorsConnected}
               isConnecting={corridorsConnecting}
