@@ -456,6 +456,31 @@ async fn main() -> anyhow::Result<()> {
         )
     };
 
+    // User alert rules: evaluated against stored hourly aggregates on one
+    // replica; fires into alert_history, the owner's webhooks and the
+    // WebSocket anomaly feed.
+    let alert_rule_engine_handle: JoinHandle<()> = {
+        let engine = Arc::new(
+            payraider_backend::services::alert_rule_engine::AlertRuleEngine::new(
+                db.clone(),
+                Some(Arc::clone(&ws_state)),
+            ),
+        );
+        let interval_secs: u64 = std::env::var("ALERT_RULE_INTERVAL_SECS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(300);
+        spawn_leader_task(
+            Arc::clone(&cluster_lock),
+            "alert-rule-engine",
+            DEFAULT_LEASE_TTL,
+            move || {
+                let engine = Arc::clone(&engine);
+                async move { engine.run(interval_secs).await }
+            },
+        )
+    };
+
     // #2126 — the alert manager is built with the webhook event service so an
     // alert fans out to every registered webhook. `AlertManager::new` leaves
     // that service unset, which left every webhook-emitting branch in alerts.rs
@@ -700,6 +725,7 @@ async fn main() -> anyhow::Result<()> {
         pool_metrics_handle,
         pool_exhaustion_handle,
         webhook_dispatcher_handle,
+        alert_rule_engine_handle,
         corridor_monitor_handle,
     ];
     if let Some(handle) = telegram_handle {
