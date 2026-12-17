@@ -68,6 +68,13 @@ pub enum VersioningRejection {
         sunset_http_date: String,
         successor_uri: Option<String>,
     },
+    /// A version-bearing header is malformed (non-ASCII bytes, missing or
+    /// out-of-range version number). Always a `400`, never a panic or a
+    /// silent fallback to the default version.
+    InvalidVersionHeader {
+        header: &'static str,
+        reason: &'static str,
+    },
 }
 
 impl VersioningRejection {
@@ -136,6 +143,24 @@ impl VersioningRejection {
                     }
                 }
                 response
+            }
+            Self::InvalidVersionHeader { header, reason } => {
+                let mut details = HashMap::new();
+                details.insert(
+                    "header".to_string(),
+                    serde_json::Value::String(header.to_string()),
+                );
+                details.insert(
+                    "reason".to_string(),
+                    serde_json::Value::String(reason.to_string()),
+                );
+                let api_error = ApiError::bad_request_with_details(
+                    "INVALID_API_VERSION_HEADER",
+                    format!("Malformed {header} header: {reason}"),
+                    details,
+                );
+                let body = api_error.to_error_response(request_id);
+                (StatusCode::BAD_REQUEST, Json(body)).into_response()
             }
         }
     }
@@ -274,7 +299,16 @@ impl ApiVersionPolicy {
 
         // 2. Validate vendor `Accept` media type whenever present so clients
         //    requesting an unsupported version always receive a predictable 400.
-        let negotiated_accept_ver = match accept.and_then(extract_accept_version_number) {
+        let accept_ver = match accept.map(extract_accept_version_number).transpose() {
+            Ok(v) => v.flatten(),
+            Err(reason) => {
+                return Err(VersioningRejection::InvalidVersionHeader {
+                    header: "Accept",
+                    reason,
+                })
+            }
+        };
+        let negotiated_accept_ver = match accept_ver {
             Some(ver_num) => {
                 let Some(version_id) = ApiVersionId::from_number(ver_num)
                     .filter(|id| self.config.supported_versions.contains(id))
@@ -460,14 +494,23 @@ fn extract_url_version_number(path: &str) -> Option<u32> {
 }
 
 /// Extract `<N>` from an `Accept` header containing `application/vnd.payraider.v<N>`.
-fn extract_accept_version_number(accept: &str) -> Option<u32> {
-    let pos = accept.find(VENDOR_MEDIA_PREFIX)?;
+///
+/// Returns `Ok(None)` when the vendor media type is absent, and `Err` when it
+/// is present but carries no version number or one that does not fit `u32`,
+/// so malformed client input becomes a `400` instead of being ignored.
+fn extract_accept_version_number(accept: &str) -> Result<Option<u32>, &'static str> {
+    let Some(pos) = accept.find(VENDOR_MEDIA_PREFIX) else {
+        return Ok(None);
+    };
     let rest = &accept[pos + VENDOR_MEDIA_PREFIX.len()..];
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    if digits.is_empty() {
-        return None;
+    let digits_end = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits_end == 0 {
+        return Err("vendor media type is missing a version number");
     }
-    digits.parse::<u32>().ok()
+    rest[..digits_end]
+        .parse::<u32>()
+        .map(Some)
+        .map_err(|_| "version number is out of range")
 }
 
 /// Boundary-aware prefix matching: `"/api/v1"` matches `"/api/v1"` and
@@ -507,15 +550,23 @@ pub async fn api_versioning_middleware(
     next: Next,
 ) -> Response {
     let path = request.uri().path().to_string();
-    let accept = request
-        .headers()
-        .get(header::ACCEPT)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string);
     let request_id = request
         .extensions()
         .get::<crate::request_id::RequestId>()
         .map(|id| id.0.clone());
+    // Header bytes are client-controlled: non-visible-ASCII values are rejected
+    // with a 400 rather than unwrapped or silently treated as "no header".
+    let accept = match request.headers().get(header::ACCEPT).map(HeaderValue::to_str) {
+        None => None,
+        Some(Ok(v)) => Some(v.to_string()),
+        Some(Err(_)) => {
+            return VersioningRejection::InvalidVersionHeader {
+                header: "Accept",
+                reason: "header contains non-ASCII bytes",
+            }
+            .into_http_response(request_id)
+        }
+    };
 
     let resolved = match policy.resolve(&path, accept.as_deref()) {
         Ok(resolved) => resolved,
@@ -908,5 +959,86 @@ mod tests {
             dt.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
             "2026-12-31T00:00:00Z"
         );
+    }
+
+    // ── Malformed header input (#3004) ────────────────────────────────────────
+
+    #[test]
+    fn extract_accept_version_number_rejects_malformed_vendor_versions() {
+        assert_eq!(extract_accept_version_number("application/json"), Ok(None));
+        assert_eq!(
+            extract_accept_version_number("application/vnd.payraider.v2+json"),
+            Ok(Some(2))
+        );
+        assert!(extract_accept_version_number("application/vnd.payraider.v+json").is_err());
+        assert!(
+            extract_accept_version_number("application/vnd.payraider.v99999999999999999999").is_err()
+        );
+    }
+
+    async fn status_and_code(accept: HeaderValue) -> (StatusCode, serde_json::Value) {
+        let app = test_router(Arc::new(ApiVersionPolicy::default()));
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/corridors")
+                    .header(header::ACCEPT, accept)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = res.status();
+        let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let json = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+        (status, json)
+    }
+
+    #[tokio::test]
+    async fn non_ascii_accept_header_returns_400_not_panic() {
+        let (status, json) =
+            status_and_code(HeaderValue::from_bytes(b"application/\xff\xfejson").unwrap()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(json["error"]["code"], "INVALID_API_VERSION_HEADER");
+    }
+
+    #[tokio::test]
+    async fn malformed_vendor_version_returns_400() {
+        for raw in [
+            "application/vnd.payraider.v+json",
+            "application/vnd.payraider.vX",
+            "application/vnd.payraider.v4294967296+json",
+        ] {
+            let (status, json) = status_and_code(HeaderValue::from_static(raw)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{raw}");
+            assert_eq!(json["error"]["code"], "INVALID_API_VERSION_HEADER", "{raw}");
+        }
+    }
+
+    #[tokio::test]
+    async fn fuzzed_accept_bytes_never_panic() {
+        // Deterministic pseudo-random header bytes (every value HeaderValue
+        // accepts): the middleware must answer 200 or 400, never panic.
+        let mut seed: u32 = 0x9e37_79b9;
+        for _ in 0..256 {
+            let mut bytes = Vec::with_capacity(24);
+            for _ in 0..24 {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                let b = (seed & 0xff) as u8;
+                if b == b'\t' || (0x20..=0x7e).contains(&b) || b >= 0x80 {
+                    bytes.push(b);
+                }
+            }
+            let mut value = b"application/vnd.payraider.v".to_vec();
+            value.extend_from_slice(&bytes);
+            let Ok(hv) = HeaderValue::from_bytes(&value) else { continue };
+            let (status, _) = status_and_code(hv).await;
+            assert!(
+                status == StatusCode::OK || status == StatusCode::BAD_REQUEST,
+                "unexpected {status}"
+            );
+        }
     }
 }

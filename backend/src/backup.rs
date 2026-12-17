@@ -8,6 +8,10 @@ use tokio::task::JoinHandle;
 
 use crate::crypto::EncryptionService;
 
+/// A scheduled run that wakes more than this long after its target time is
+/// reported as a missed schedule (host suspended, runtime starved, ...).
+const MISSED_SCHEDULE_GRACE_MINUTES: i64 = 15;
+
 /// Every SQLite database file starts with this 16-byte header.
 const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
 
@@ -513,7 +517,20 @@ impl BackupManager {
             let lock = crate::distributed_lock::DistributedLock::shared().await;
             loop {
                 let wait = duration_until_next_hour(self.config.schedule_hour_utc);
+                let expected = Utc::now() + Duration::from_std(wait).unwrap_or_else(|_| Duration::zero());
                 tokio::time::sleep(wait).await;
+
+                let now = Utc::now();
+                if schedule_missed(expected, now) {
+                    crate::observability::metrics::record_backup_missed_schedule();
+                    send_backup_alert(
+                        "missed_schedule",
+                        &format!(
+                            "Backup schedule missed: run due at {expected} started at {now}"
+                        ),
+                    )
+                    .await;
+                }
 
                 // Every replica wakes at the same time; only the one that wins
                 // the lock backs up. The lock is left to expire (not released)
@@ -526,13 +543,32 @@ impl BackupManager {
                     continue;
                 };
 
-                if let Err(error) = self.run_once().await {
-                    tracing::error!(error = %error, "Scheduled backup failed");
-                    // Alert on backup failure
-                    Self::alert_backup_failure(&error);
-                }
+                // Failures (and panics) are recorded and alerted inside
+                // run_scheduled; the loop always continues to the next run.
+                let _ = self.run_scheduled().await;
             }
         })
+    }
+
+    /// Runs one scheduled backup with panic isolation, recording the outcome
+    /// metric and alerting on failure. Never panics; the caller's loop keeps
+    /// going whatever happens here.
+    pub async fn run_scheduled(self: &Arc<Self>) -> Result<()> {
+        let this = Arc::clone(self);
+        let (result, panicked) = run_isolated(async move { this.run_once().await }).await;
+        match &result {
+            Ok(()) => crate::observability::metrics::record_backup_run("success"),
+            Err(error) => {
+                crate::observability::metrics::record_backup_run(if panicked {
+                    "panic"
+                } else {
+                    "failure"
+                });
+                tracing::error!(error = %error, "Scheduled backup failed");
+                Self::alert_backup_failure(error).await;
+            }
+        }
+        result
     }
 
     /// Spawns a nightly restore drill job that:
@@ -566,10 +602,13 @@ impl BackupManager {
                     continue;
                 };
 
-                if let Err(error) = self.run_restore_drill(&scratch_dir).await {
+                let this = Arc::clone(&self);
+                let dir = scratch_dir.clone();
+                let (result, _) =
+                    run_isolated(async move { this.run_restore_drill(&dir).await }).await;
+                if let Err(error) = result {
                     tracing::error!(error = %error, "Restore drill failed");
-                    // Alert on restore drill failure
-                    Self::alert_restore_drill_failure(&error);
+                    Self::alert_restore_drill_failure(&error).await;
                 }
             }
         })
@@ -694,20 +733,76 @@ impl BackupManager {
             .ok_or_else(|| anyhow::anyhow!("No backup files found in '{}'", self.config.backup_dir))
     }
 
-    /// Sends an alert for backup failure
-    fn alert_backup_failure(error: &anyhow::Error) {
-        let message = format!("Backup failed: {}", error);
-
-        // Try to send to alert system if available
-        // This will be handled by the main app's alert system
-        tracing::error!(error = %error, "ALERT: Backup failed");
+    /// Alerts on a failed backup run (metric + log + webhook).
+    async fn alert_backup_failure(error: &anyhow::Error) {
+        send_backup_alert("backup_failed", &format!("Backup failed: {error:#}")).await;
     }
 
-    /// Sends an alert for restore drill failure
-    fn alert_restore_drill_failure(error: &anyhow::Error) {
-        let message = format!("Restore drill failed: {}", error);
+    /// Alerts on a failed restore drill (metric + log + webhook).
+    async fn alert_restore_drill_failure(error: &anyhow::Error) {
+        send_backup_alert("restore_drill_failed", &format!("Restore drill failed: {error:#}"))
+            .await;
+    }
+}
 
-        tracing::error!(error = %error, "ALERT: Restore drill failed");
+/// Runs `fut` on its own task so a panic inside it is reported as an error
+/// instead of unwinding through (and ending) the scheduler loop. Returns the
+/// result and whether the task panicked.
+async fn run_isolated<F>(fut: F) -> (Result<()>, bool)
+where
+    F: std::future::Future<Output = Result<()>> + Send + 'static,
+{
+    match tokio::spawn(fut).await {
+        Ok(result) => (result, false),
+        Err(join_error) if join_error.is_panic() => (
+            Err(anyhow::anyhow!("backup task panicked: {join_error}")),
+            true,
+        ),
+        Err(join_error) => (Err(anyhow::anyhow!("backup task aborted: {join_error}")), false),
+    }
+}
+
+/// True when a scheduled run woke later than the grace period allows.
+fn schedule_missed(expected: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    now - expected > Duration::minutes(MISSED_SCHEDULE_GRACE_MINUTES)
+}
+
+/// Raises a backup alert: increments `backup_alerts_total{kind}`, logs at
+/// error level and, when `BACKUP_ALERT_WEBHOOK_URL` (or `SLACK_WEBHOOK_URL`)
+/// is set, posts a Slack-compatible `{"text": ...}` payload. Delivery is
+/// best-effort and bounded by a timeout so alerting can never stall backups.
+async fn send_backup_alert(kind: &str, message: &str) {
+    crate::observability::metrics::record_backup_alert(kind);
+    tracing::error!(kind, alert = %message, "ALERT: backup");
+
+    let url = std::env::var("BACKUP_ALERT_WEBHOOK_URL")
+        .ok()
+        .filter(|u| !u.is_empty())
+        .or_else(|| std::env::var("SLACK_WEBHOOK_URL").ok().filter(|u| !u.is_empty()));
+    let Some(url) = url else {
+        return;
+    };
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+    {
+        Ok(client) => client,
+        Err(e) => {
+            tracing::warn!(error = %e, "Could not build backup alert HTTP client");
+            return;
+        }
+    };
+    match client
+        .post(&url)
+        .json(&serde_json::json!({ "text": format!(":rotating_light: {message}") }))
+        .send()
+        .await
+    {
+        Ok(resp) if resp.status().is_success() => {}
+        Ok(resp) => {
+            tracing::warn!(status = %resp.status(), "Backup alert webhook rejected the alert");
+        }
+        Err(e) => tracing::warn!(error = %e, "Backup alert webhook unreachable"),
     }
 }
 
@@ -1056,5 +1151,80 @@ mod tests {
         let verification = result.unwrap();
         assert!(verification.checksum_ok);
         assert!(verification.integrity_ok, "{:?}", verification.error);
+    }
+
+    // ── Scheduler resilience & alerting (#3005) ───────────────────────────────
+
+    #[tokio::test]
+    async fn unwritable_backup_dir_alerts_and_next_run_still_happens() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("source.db");
+        seed_sqlite(&db_path).await;
+        // A regular file where the backup directory should be: create_dir_all fails.
+        let backup_dir = dir.path().join("not-a-dir");
+        std::fs::write(&backup_dir, b"x").unwrap();
+
+        let manager = Arc::new(BackupManager::new(BackupConfig {
+            enabled: true,
+            db_path: db_path.to_str().unwrap().to_string(),
+            backup_dir: backup_dir.to_str().unwrap().to_string(),
+            keep_days: 30,
+            schedule_hour_utc: 2,
+            encryption_key: None,
+        }));
+
+        let alerts = || {
+            crate::observability::metrics::BACKUP_ALERTS_TOTAL
+                .with_label_values(&["backup_failed"])
+                .get()
+        };
+        let failures = || {
+            crate::observability::metrics::BACKUP_RUNS_TOTAL
+                .with_label_values(&["failure"])
+                .get()
+        };
+        let (alerts_before, failures_before) = (alerts(), failures());
+
+        assert!(manager.run_scheduled().await.is_err());
+        assert!(alerts() > alerts_before);
+        assert!(failures() > failures_before);
+
+        // The failure did not poison anything: once the directory is usable
+        // the next scheduled run succeeds.
+        std::fs::remove_file(&backup_dir).unwrap();
+        assert!(manager.run_scheduled().await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn run_isolated_turns_panics_into_errors() {
+        let (result, panicked) = run_isolated(async { panic!("boom") }).await;
+        assert!(panicked);
+        assert!(result.unwrap_err().to_string().contains("panicked"));
+
+        let (result, panicked) = run_isolated(async { Ok(()) }).await;
+        assert!(!panicked);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn schedule_missed_respects_grace_period() {
+        let expected = Utc.with_ymd_and_hms(2030, 1, 1, 2, 0, 0).unwrap();
+        assert!(!schedule_missed(expected, expected));
+        assert!(!schedule_missed(expected, expected + Duration::minutes(MISSED_SCHEDULE_GRACE_MINUTES)));
+        assert!(schedule_missed(expected, expected + Duration::minutes(MISSED_SCHEDULE_GRACE_MINUTES + 1)));
+    }
+
+    #[tokio::test]
+    async fn missed_schedule_alert_increments_metrics() {
+        let before = crate::observability::metrics::BACKUP_MISSED_SCHEDULES_TOTAL.get();
+        crate::observability::metrics::record_backup_missed_schedule();
+        send_backup_alert("missed_schedule", "test").await;
+        assert!(crate::observability::metrics::BACKUP_MISSED_SCHEDULES_TOTAL.get() > before);
+        assert!(
+            crate::observability::metrics::BACKUP_ALERTS_TOTAL
+                .with_label_values(&["missed_schedule"])
+                .get()
+                >= 1
+        );
     }
 }

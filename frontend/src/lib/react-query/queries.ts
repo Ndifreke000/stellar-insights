@@ -38,10 +38,12 @@ import {
 import {
   getCorridorAnomalies,
   getCorridorHealthScore,
+  getCorridorTrends,
   getNetworkAnomalies,
   isNoCorridorData,
   type InsightWindow,
   type NetworkAnomalyOptions,
+  type TrendWindow,
 } from "@/lib/api/corridor-insights";
 import {
   getStreamingTransactions,
@@ -126,6 +128,7 @@ export function useCorridorDetail(corridorId: string | undefined) {
 function combineCorridorDetails(results: UseQueryResult<CorridorDetailData>[]) {
   return {
     data: results.map((r) => r.data),
+    errors: results.map((r) => r.error),
     isPending: results.some((r) => r.isPending && !r.isError),
   };
 }
@@ -146,6 +149,18 @@ export function useCorridorDetails(corridorIds: string[]) {
 }
 
 // ── Corridor insights ───────────────────────────────────────────────────────
+
+/** Daily trend series for several corridors in parallel (forecasting, #2999). */
+export function useCorridorTrendsMany(keys: string[], window: TrendWindow) {
+  return useQueries({
+    queries: keys.map((key) => ({
+      queryKey: queryKeys.corridorTrends(key, window, "day"),
+      queryFn: () => getCorridorTrends(key, window, "day"),
+      staleTime: METRICS_STALE_TIME,
+      retry: (count: number, error: unknown) => !isNoCorridorData(error) && count < 1,
+    })),
+  });
+}
 
 /** Retry transient failures once, but never the "no data stored" 404. */
 const retryUnlessNoData = (count: number, error: unknown) => !isNoCorridorData(error) && count < 1;

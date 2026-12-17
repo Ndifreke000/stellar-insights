@@ -11,13 +11,11 @@ import {
   Download,
   Plus,
   X,
+  AlertTriangle,
 } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import { MainLayout } from "@/components/layout";
-import {
-  CorridorDetailData,
-  generateMockCorridorData,
-} from "@/lib/api/corridors";
+import { CorridorDetailData } from "@/lib/api/corridors";
 import { useCorridorDetails } from "@/lib/react-query/queries";
 import {
   SuccessRateCompareChart,
@@ -42,12 +40,30 @@ function ComparisonContent() {
   const [newCorridorId, setNewCorridorId] = useState("");
 
   // Each corridor is cached individually, so adding one only fetches the new id.
-  const { data: details, isPending: loading } = useCorridorDetails(selectedIds);
+  const {
+    data: details,
+    errors,
+    isPending: loading,
+  } = useCorridorDetails(selectedIds);
+  // Only real backend data is compared; corridors that failed to load get a
+  // per-corridor error card instead of fabricated numbers (#2997).
   const corridorData: CorridorDetailData[] = useMemo(
+    () => details.filter((d): d is CorridorDetailData => d !== undefined),
+    [details],
+  );
+  const failedCorridors = useMemo(
     () =>
-      // Fall back to demo data for corridors the backend can't serve.
-      details.map((d, i) => d ?? generateMockCorridorData(selectedIds[i])),
-    [details, selectedIds],
+      selectedIds
+        .map((id, i) => ({ id, data: details[i], error: errors[i] }))
+        .filter((c) => c.data === undefined)
+        .map((c) => ({
+          id: c.id,
+          message:
+            c.error instanceof Error
+              ? c.error.message
+              : "No data is available for this corridor.",
+        })),
+    [details, errors, selectedIds],
   );
 
   const handleShare = () => {
@@ -240,6 +256,44 @@ function ComparisonContent() {
         </div>
       )}
 
+      {/* Per-corridor load failures */}
+      {failedCorridors.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4" role="alert">
+          {failedCorridors.map((c) => (
+            <div
+              key={c.id}
+              data-testid="corridor-load-error"
+              className="flex items-start gap-3 p-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20"
+            >
+              <AlertTriangle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
+              <div className="flex-1 min-w-0">
+                <p className="font-semibold text-red-700 dark:text-red-300 truncate">
+                  {c.id}
+                </p>
+                <p className="text-sm text-red-600 dark:text-red-400">
+                  Couldn&apos;t load this corridor: {c.message}
+                </p>
+              </div>
+              <button
+                onClick={() => handleRemoveCorridor(c.id)}
+                className="text-sm text-red-600 hover:underline dark:text-red-300"
+              >
+                Remove
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {corridorData.length === 0 ? (
+        <div className="text-center py-12 bg-white dark:bg-slate-800 rounded-2xl border border-dashed border-gray-300 dark:border-slate-700">
+          <p className="text-gray-500 dark:text-gray-400">
+            None of the selected corridors could be loaded, so there is nothing
+            to compare yet.
+          </p>
+        </div>
+      ) : (
+      <>
       {/* Metrics Cards */}
       <CorridorCompareCards corridors={corridorData.map((d) => d.corridor)} />
 
@@ -260,6 +314,8 @@ function ComparisonContent() {
           <SlippageCompareChart corridors={corridorData} />
         </div>
       </div>
+      </>
+      )}
 
       {/* Add Corridor Modal */}
       {showAddModal && (
