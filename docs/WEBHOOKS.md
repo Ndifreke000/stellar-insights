@@ -68,6 +68,31 @@ Content-Type: application/json
 }
 ```
 
+#### Filters
+
+`filters` maps a field path to a condition; every condition must hold.
+Dotted paths reach nested fields (`metrics.success_rate`). A bare value
+means equality (backward compatible); an object of operators applies them
+all:
+
+| Operator | Meaning |
+|---|---|
+| `eq` / `ne` | equal / not equal (a missing field satisfies `ne`) |
+| `gt` `gte` `lt` `lte` | numeric comparison (numeric strings accepted in payloads) |
+| `in` | value is one of the array elements |
+| `contains` | substring of a string, or element of an array |
+
+```json
+{
+  "severity": "critical",
+  "metrics.success_rate": { "lt": 95 },
+  "corridor_key": { "in": ["USDC->XLM", "EURC->XLM"] }
+}
+```
+
+Unknown operators or wrong operand types are rejected with `400` at
+registration.
+
 ### List Webhooks
 
 ```http

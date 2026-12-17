@@ -6,6 +6,8 @@
 //! 3. Detecting lookalike domains (punycode, homoglyphs, edit distance)
 
 use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
@@ -272,6 +274,90 @@ pub enum ImpersonationReportType {
     HomoglyphDomain,
     PunycodeDomain,
     LowTrustlineCount,
+    /// The asset's home domain differs from every canonical issuer's home
+    /// domain without being a lookalike (issue #2991).
+    HomeDomainMismatch,
+}
+
+/// Source of an issuer account's `home_domain` (issue #2991). Abstracted so
+/// the detector can be tested without network access.
+#[async_trait::async_trait]
+pub trait HomeDomainSource: Send + Sync {
+    async fn home_domain(&self, issuer: &str) -> Option<String>;
+}
+
+/// Reads `home_domain` from Horizon's `/accounts/{id}`.
+pub struct HorizonHomeDomainSource {
+    client: reqwest::Client,
+    horizon_url: String,
+}
+
+impl HorizonHomeDomainSource {
+    pub fn new(horizon_url: impl Into<String>) -> Self {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap_or_default();
+        Self {
+            client,
+            horizon_url: horizon_url.into().trim_end_matches('/').to_string(),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl HomeDomainSource for HorizonHomeDomainSource {
+    async fn home_domain(&self, issuer: &str) -> Option<String> {
+        #[derive(Deserialize)]
+        struct Account {
+            home_domain: Option<String>,
+        }
+        let url = format!("{}/accounts/{issuer}", self.horizon_url);
+        let resp = self.client.get(&url).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        resp.json::<Account>().await.ok()?.home_domain.filter(|d| !d.is_empty())
+    }
+}
+
+/// Positive home-domain lookups are cached for a day, misses for an hour.
+const HOME_DOMAIN_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+const HOME_DOMAIN_MISS_TTL: Duration = Duration::from_secs(60 * 60);
+
+#[derive(Clone)]
+struct CachedHomeDomain {
+    domain: Option<String>,
+    fetched_at: Instant,
+    /// Seeded entries (configuration) never expire.
+    pinned: bool,
+}
+
+/// Lowercase, strip scheme/path, trailing dot and a leading `www.`.
+pub fn canonicalize_domain(domain: &str) -> String {
+    let d = domain.trim().to_lowercase();
+    let d = d
+        .strip_prefix("https://")
+        .or_else(|| d.strip_prefix("http://"))
+        .unwrap_or(&d)
+        .to_string();
+    let d = d.split('/').next().unwrap_or("").trim_end_matches('.').to_string();
+    d.strip_prefix("www.").unwrap_or(&d).to_string()
+}
+
+/// `pay.circle.com` is the same organisation as `circle.com`.
+fn is_same_or_subdomain(candidate: &str, canonical: &str) -> bool {
+    candidate == canonical || candidate.ends_with(&format!(".{canonical}"))
+}
+
+/// Brand label of a domain: `circle.com` -> `circle`.
+fn brand_label(domain: &str) -> Option<&str> {
+    let mut labels: Vec<&str> = domain.split('.').collect();
+    if labels.len() < 2 {
+        return None;
+    }
+    labels.pop();
+    labels.last().copied().filter(|l| l.len() >= 4)
 }
 
 /// Risk level for impersonation
@@ -300,16 +386,142 @@ pub struct AssetImpersonationDetector {
     canonical_issuers: CanonicalIssuerAllowlist,
     edit_distance: EditDistance,
     homoglyph_detector: HomoglyphDetector,
+    home_domain_source: Arc<dyn HomeDomainSource>,
+    home_domain_cache: RwLock<HashMap<String, CachedHomeDomain>>,
 }
 
 impl AssetImpersonationDetector {
     /// Create a new detector
     pub fn new() -> Self {
+        let horizon = std::env::var("STELLAR_HORIZON_URL")
+            .unwrap_or_else(|_| "https://horizon.stellar.org".to_string());
         Self {
             canonical_issuers: CanonicalIssuerAllowlist::new(),
             edit_distance: EditDistance::new(),
             homoglyph_detector: HomoglyphDetector,
+            home_domain_source: Arc::new(HorizonHomeDomainSource::new(horizon)),
+            home_domain_cache: RwLock::new(HashMap::new()),
         }
+    }
+
+    /// Replace the home-domain source (tests, alternative Horizon).
+    #[must_use]
+    pub fn with_home_domain_source(mut self, source: Arc<dyn HomeDomainSource>) -> Self {
+        self.home_domain_source = source;
+        self
+    }
+
+    /// Pin a canonical issuer's home domain (configuration); never expires.
+    pub fn set_canonical_home_domain(&self, issuer: &str, domain: &str) {
+        if let Ok(mut cache) = self.home_domain_cache.write() {
+            cache.insert(
+                issuer.to_string(),
+                CachedHomeDomain {
+                    domain: Some(canonicalize_domain(domain)),
+                    fetched_at: Instant::now(),
+                    pinned: true,
+                },
+            );
+        }
+    }
+
+    /// Home domain of a canonical issuer, fetched once and cached.
+    pub async fn canonical_home_domain(&self, issuer: &str) -> Option<String> {
+        if let Ok(cache) = self.home_domain_cache.read() {
+            if let Some(entry) = cache.get(issuer) {
+                let ttl = if entry.domain.is_some() { HOME_DOMAIN_TTL } else { HOME_DOMAIN_MISS_TTL };
+                if entry.pinned || entry.fetched_at.elapsed() < ttl {
+                    return entry.domain.clone();
+                }
+            }
+        }
+        let domain = self
+            .home_domain_source
+            .home_domain(issuer)
+            .await
+            .map(|d| canonicalize_domain(&d))
+            .filter(|d| !d.is_empty());
+        if let Ok(mut cache) = self.home_domain_cache.write() {
+            cache.insert(
+                issuer.to_string(),
+                CachedHomeDomain { domain: domain.clone(), fetched_at: Instant::now(), pinned: false },
+            );
+        }
+        domain
+    }
+
+    /// Compare an asset's home domain with the canonical issuers' home
+    /// domains (issue #2991).
+    ///
+    /// * exact match (or a subdomain of a canonical domain) passes;
+    /// * homoglyph / edit-distance lookalikes, or domains embedding the
+    ///   canonical brand (`circle-usdc.io` vs `circle.com`), are flagged at
+    ///   least **High** (homoglyphs stay Critical);
+    /// * any other domain is a **Medium** mismatch.
+    ///
+    /// Returns `None` when there are no canonical domains to compare with.
+    pub fn check_home_domain(
+        &self,
+        asset_code: &str,
+        asset_issuer: &str,
+        home_domain: &str,
+        canonical_domains: &[String],
+    ) -> Option<ImpersonationReport> {
+        let candidate = canonicalize_domain(home_domain);
+        if candidate.is_empty() || canonical_domains.is_empty() {
+            return None;
+        }
+        if canonical_domains.iter().any(|c| is_same_or_subdomain(&candidate, c)) {
+            return None;
+        }
+
+        for canonical in canonical_domains {
+            if let Some(mut report) = self.check_lookalike_domain(&candidate, canonical) {
+                if report.risk_level != RiskLevel::Critical {
+                    report.risk_level = RiskLevel::High;
+                }
+                report.asset_code = asset_code.to_string();
+                report.asset_issuer = asset_issuer.to_string();
+                report.details = format!(
+                    "Home domain {candidate} of {asset_code} issuer looks like canonical domain {canonical}"
+                );
+                report.canonical_issuers = canonical_domains.to_vec();
+                return Some(report);
+            }
+            if let Some(brand) = brand_label(canonical) {
+                if candidate.contains(brand) {
+                    return Some(ImpersonationReport {
+                        asset_code: asset_code.to_string(),
+                        asset_issuer: asset_issuer.to_string(),
+                        report_type: ImpersonationReportType::LookalikeDomain,
+                        risk_level: RiskLevel::High,
+                        details: format!(
+                            "Home domain {candidate} embeds the brand of canonical domain {canonical}"
+                        ),
+                        evidence: vec![
+                            format!("Asset home domain: {candidate}"),
+                            format!("Canonical home domain: {canonical}"),
+                        ],
+                        canonical_issuers: canonical_domains.to_vec(),
+                    });
+                }
+            }
+        }
+
+        Some(ImpersonationReport {
+            asset_code: asset_code.to_string(),
+            asset_issuer: asset_issuer.to_string(),
+            report_type: ImpersonationReportType::HomeDomainMismatch,
+            risk_level: RiskLevel::Medium,
+            details: format!(
+                "Home domain {candidate} does not match any canonical {asset_code} issuer domain"
+            ),
+            evidence: canonical_domains
+                .iter()
+                .map(|d| format!("Canonical home domain: {d}"))
+                .collect(),
+            canonical_issuers: canonical_domains.to_vec(),
+        })
     }
 
     /// Check for same-code different-issuer impersonation
@@ -426,14 +638,22 @@ impl AssetImpersonationDetector {
             reports.push(report);
         }
 
-        // Check domain if provided
+        // Compare the asset's home domain with the canonical issuers'
+        // home domains (#2991). Canonical issuers themselves are skipped.
         if let Some(domain) = home_domain {
-            // Compare with canonical issuers' domains
-            for canonical_issuer in self.canonical_issuers.get_canonical_issuers(asset_code) {
-                // In real implementation, we'd fetch the canonical issuer's home domain
-                // For now, just use the issuer as a placeholder
-                if canonical_issuer != asset_issuer {
-                    // This would be a future enhancement to fetch home domains
+            if !self.canonical_issuers.is_canonical_issuer(asset_code, asset_issuer) {
+                let mut canonical_domains = Vec::new();
+                for issuer in self.canonical_issuers.get_canonical_issuers(asset_code) {
+                    if let Some(d) = self.canonical_home_domain(&issuer).await {
+                        if !canonical_domains.contains(&d) {
+                            canonical_domains.push(d);
+                        }
+                    }
+                }
+                if let Some(report) =
+                    self.check_home_domain(asset_code, asset_issuer, domain, &canonical_domains)
+                {
+                    reports.push(report);
                 }
             }
         }
@@ -543,5 +763,82 @@ mod tests {
         assert_eq!(RiskLevel::Medium.as_str(), "medium");
         assert_eq!(RiskLevel::High.as_str(), "high");
         assert_eq!(RiskLevel::Critical.as_str(), "critical");
+    }
+
+    struct FakeSource;
+
+    #[async_trait::async_trait]
+    impl HomeDomainSource for FakeSource {
+        async fn home_domain(&self, issuer: &str) -> Option<String> {
+            (issuer == "GCANON").then(|| "Circle.com".to_string())
+        }
+    }
+
+    fn detector_with_canonical() -> AssetImpersonationDetector {
+        let mut d = AssetImpersonationDetector::new().with_home_domain_source(Arc::new(FakeSource));
+        d.add_canonical_issuer("TESTUSD", "GCANON");
+        d
+    }
+
+    #[test]
+    fn test_home_domain_exact_match_passes() {
+        let d = AssetImpersonationDetector::new();
+        let canon = vec!["circle.com".to_string()];
+        assert!(d.check_home_domain("USDC", "GX", "circle.com", &canon).is_none());
+        assert!(d.check_home_domain("USDC", "GX", "https://www.Circle.com/", &canon).is_none());
+        assert!(d.check_home_domain("USDC", "GX", "pay.circle.com", &canon).is_none());
+    }
+
+    #[test]
+    fn test_home_domain_lookalike_is_high_severity() {
+        let d = AssetImpersonationDetector::new();
+        let canon = vec!["circle.com".to_string()];
+        let r = d.check_home_domain("USDC", "GX", "circle-usdc.io", &canon).unwrap();
+        assert_eq!(r.risk_level, RiskLevel::High);
+        assert_eq!(r.report_type, ImpersonationReportType::LookalikeDomain);
+
+        let r = d.check_home_domain("USDC", "GX", "circie.com", &canon).unwrap();
+        assert!(matches!(r.risk_level, RiskLevel::High | RiskLevel::Critical));
+    }
+
+    #[test]
+    fn test_home_domain_unrelated_is_medium_mismatch() {
+        let d = AssetImpersonationDetector::new();
+        let r = d
+            .check_home_domain("USDC", "GX", "example.org", &["circle.com".to_string()])
+            .unwrap();
+        assert_eq!(r.report_type, ImpersonationReportType::HomeDomainMismatch);
+        assert_eq!(r.risk_level, RiskLevel::Medium);
+        assert!(d.check_home_domain("USDC", "GX", "example.org", &[]).is_none());
+    }
+
+    #[tokio::test]
+    async fn test_verify_fetches_and_caches_canonical_home_domains() {
+        let d = detector_with_canonical();
+        assert_eq!(d.canonical_home_domain("GCANON").await.as_deref(), Some("circle.com"));
+
+        let ok = d.verify_with_impersonation_check("TESTUSD", "GFAKE", Some("circle.com")).await;
+        assert!(ok
+            .impersonation_reports
+            .iter()
+            .all(|r| r.report_type == ImpersonationReportType::SameCodeDifferentIssuer));
+
+        let bad = d.verify_with_impersonation_check("TESTUSD", "GFAKE", Some("circle-usdc.io")).await;
+        assert!(bad
+            .impersonation_reports
+            .iter()
+            .any(|r| r.report_type == ImpersonationReportType::LookalikeDomain
+                && r.risk_level == RiskLevel::High));
+
+        // Canonical issuers are never flagged for their own domain.
+        let canon = d.verify_with_impersonation_check("TESTUSD", "GCANON", Some("circle.com")).await;
+        assert!(canon.impersonation_reports.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_pinned_home_domain_skips_lookup() {
+        let d = AssetImpersonationDetector::new().with_home_domain_source(Arc::new(FakeSource));
+        d.set_canonical_home_domain("GOTHER", "Centre.io");
+        assert_eq!(d.canonical_home_domain("GOTHER").await.as_deref(), Some("centre.io"));
     }
 }

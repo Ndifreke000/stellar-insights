@@ -2,6 +2,7 @@
 /// Manages webhook registrations, event definitions, and dispatching
 pub mod channel;
 pub mod events;
+pub mod filter;
 pub mod queue;
 
 use hmac::{Hmac, KeyInit, Mac};
