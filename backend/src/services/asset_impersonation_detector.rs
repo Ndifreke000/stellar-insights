@@ -5,7 +5,7 @@
 //! 2. Flagging same-code different-issuer assets
 //! 3. Detecting lookalike domains (punycode, homoglyphs, edit distance)
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
@@ -163,11 +163,62 @@ impl HomoglyphDetector {
     }
 }
 
+/// Environment variable naming the allowlist file loaded at startup (#2990).
+pub const ASSET_ALLOWLIST_PATH_ENV: &str = "ASSET_ALLOWLIST_PATH";
+
+/// One canonical-issuer allowlist entry as persisted in the config file.
+///
+/// File schema (JSON):
+///
+/// ```json
+/// {
+///   "version": 1,
+///   "entries": [
+///     { "code": "USDC", "issuer": "G...", "home_domain": "centre.io", "note": "Circle" }
+///   ]
+/// }
+/// ```
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AllowlistEntry {
+    pub code: String,
+    pub issuer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_domain: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AllowlistFile {
+    pub version: u32,
+    pub entries: Vec<AllowlistEntry>,
+}
+
+impl AllowlistEntry {
+    fn validate(&self) -> Result<(), String> {
+        let code_ok = !self.code.is_empty()
+            && self.code.len() <= 12
+            && self.code.chars().all(|c| c.is_ascii_alphanumeric());
+        if !code_ok {
+            return Err(format!("invalid asset code {:?}: must be 1-12 alphanumeric characters", self.code));
+        }
+        if stellar_strkey::ed25519::PublicKey::from_string(&self.issuer).is_err() {
+            return Err(format!(
+                "invalid issuer {:?} for {}: not a valid Stellar G-address",
+                self.issuer, self.code
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Canonical issuer allowlist per asset code
 #[derive(Debug, Clone)]
 pub struct CanonicalIssuerAllowlist {
     /// Map of asset code -> list of canonical issuer accounts
     allowlists: HashMap<String, Vec<String>>,
+    /// Metadata per (code, issuer), kept in stable order for export.
+    entries: BTreeMap<(String, String), AllowlistEntry>,
     /// Default known issuers for popular assets
     known_issuers: HashMap<String, Vec<String>>,
 }
@@ -206,16 +257,81 @@ impl CanonicalIssuerAllowlist {
 
         Self {
             allowlists: HashMap::new(),
+            entries: BTreeMap::new(),
             known_issuers,
         }
     }
 
     /// Add a canonical issuer for an asset code
     pub fn add_canonical_issuer(&mut self, asset_code: &str, issuer: &str) {
-        self.allowlists
-            .entry(asset_code.to_string())
-            .or_insert_with(Vec::new)
-            .push(issuer.to_string());
+        self.add_entry(AllowlistEntry {
+            code: asset_code.to_string(),
+            issuer: issuer.to_string(),
+            home_domain: None,
+            note: None,
+        });
+    }
+
+    /// Add (or replace the metadata of) an allowlist entry.
+    pub fn add_entry(&mut self, entry: AllowlistEntry) {
+        let issuers = self.allowlists.entry(entry.code.clone()).or_default();
+        if !issuers.iter().any(|i| i == &entry.issuer) {
+            issuers.push(entry.issuer.clone());
+        }
+        let key = (entry.code.clone(), entry.issuer.clone());
+        // Don't drop metadata when re-adding a bare code/issuer pair.
+        let bare = entry.home_domain.is_none() && entry.note.is_none();
+        if !(bare && self.entries.contains_key(&key)) {
+            self.entries.insert(key, entry);
+        }
+    }
+
+    /// All configured entries, sorted by (code, issuer).
+    pub fn entries(&self) -> Vec<AllowlistEntry> {
+        self.entries.values().cloned().collect()
+    }
+
+    /// Parse and validate an allowlist document, adding every entry.
+    /// Nothing is added if any entry is invalid.
+    pub fn load_from_str(&mut self, json: &str) -> Result<usize, String> {
+        let file: AllowlistFile =
+            serde_json::from_str(json).map_err(|e| format!("invalid allowlist file: {e}"))?;
+        for (i, entry) in file.entries.iter().enumerate() {
+            entry
+                .validate()
+                .map_err(|e| format!("allowlist entry {i}: {e}"))?;
+        }
+        let count = file.entries.len();
+        for entry in file.entries {
+            self.add_entry(entry);
+        }
+        Ok(count)
+    }
+
+    /// Serialise the allowlist with stable (code, issuer) ordering.
+    pub fn export_to_string(&self) -> Result<String, String> {
+        let file = AllowlistFile {
+            version: 1,
+            entries: self.entries(),
+        };
+        serde_json::to_string_pretty(&file)
+            .map(|s| s + "\n")
+            .map_err(|e| format!("failed to serialise allowlist: {e}"))
+    }
+
+    /// Synchronous load used at startup. A missing file is not an error:
+    /// it is logged and the allowlist is left unchanged.
+    pub fn load_from_path(&mut self, config_path: &str) -> Result<usize, String> {
+        match std::fs::read_to_string(config_path) {
+            Ok(json) => self
+                .load_from_str(&json)
+                .map_err(|e| format!("{config_path}: {e}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                tracing::warn!(path = config_path, "asset allowlist file not found; skipping");
+                Ok(0)
+            }
+            Err(e) => Err(format!("failed to read {config_path}: {e}")),
+        }
     }
 
     /// Check if an issuer is canonical for an asset code
@@ -238,16 +354,28 @@ impl CanonicalIssuerAllowlist {
         self.allowlists.get(asset_code).cloned().unwrap_or_default()
     }
 
-    /// Load allowlist from a configuration file (placeholder for future implementation)
-    pub async fn load_from_config(&mut self, _config_path: &str) -> Result<(), String> {
-        // Future implementation would load from YAML/JSON config
-        Ok(())
+    /// Load the allowlist from a JSON config file (see [`AllowlistFile`]).
+    /// Issuers are validated as G-addresses; a missing file is skipped.
+    pub async fn load_from_config(&mut self, config_path: &str) -> Result<(), String> {
+        match tokio::fs::read_to_string(config_path).await {
+            Ok(json) => self
+                .load_from_str(&json)
+                .map(|_| ())
+                .map_err(|e| format!("{config_path}: {e}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                tracing::warn!(path = config_path, "asset allowlist file not found; skipping");
+                Ok(())
+            }
+            Err(e) => Err(format!("failed to read {config_path}: {e}")),
+        }
     }
 
-    /// Export allowlist to configuration (placeholder for future implementation)
-    pub async fn export_to_config(&self, _config_path: &str) -> Result<(), String> {
-        // Future implementation would export to YAML/JSON config
-        Ok(())
+    /// Export the allowlist to a JSON config file, sorted by (code, issuer).
+    pub async fn export_to_config(&self, config_path: &str) -> Result<(), String> {
+        let json = self.export_to_string()?;
+        tokio::fs::write(config_path, json)
+            .await
+            .map_err(|e| format!("failed to write {config_path}: {e}"))
     }
 }
 
@@ -310,6 +438,25 @@ impl AssetImpersonationDetector {
             edit_distance: EditDistance::new(),
             homoglyph_detector: HomoglyphDetector,
         }
+    }
+
+    /// Create a detector, loading the canonical-issuer allowlist from
+    /// `ASSET_ALLOWLIST_PATH` when set (#2990). An invalid file is an error
+    /// so a bad deploy fails fast; a missing file is logged and skipped.
+    pub fn from_env() -> Result<Self, String> {
+        let mut detector = Self::new();
+        if let Ok(path) = std::env::var(ASSET_ALLOWLIST_PATH_ENV) {
+            if !path.trim().is_empty() {
+                let n = detector.canonical_issuers.load_from_path(path.trim())?;
+                tracing::info!(path = %path, entries = n, "loaded asset allowlist");
+            }
+        }
+        Ok(detector)
+    }
+
+    /// The underlying allowlist (e.g. to export it).
+    pub fn allowlist(&self) -> &CanonicalIssuerAllowlist {
+        &self.canonical_issuers
     }
 
     /// Check for same-code different-issuer impersonation
@@ -543,5 +690,62 @@ mod tests {
         assert_eq!(RiskLevel::Medium.as_str(), "medium");
         assert_eq!(RiskLevel::High.as_str(), "high");
         assert_eq!(RiskLevel::Critical.as_str(), "critical");
+    }
+
+    const ISSUER_A: &str = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
+    const ISSUER_B: &str = "GBNZILSTVQZ4R7IKQDGHYGY2QXL5QOFJYQMXPKWRRM5PAV7Y4M67AQUA";
+
+    #[test]
+    fn test_allowlist_round_trip_is_identical() {
+        let json = format!(
+            r#"{{"version":1,"entries":[
+                {{"code":"USDC","issuer":"{ISSUER_A}","home_domain":"centre.io","note":"Circle"}},
+                {{"code":"AQUA","issuer":"{ISSUER_B}"}}
+            ]}}"#
+        );
+        let mut first = CanonicalIssuerAllowlist::new();
+        assert_eq!(first.load_from_str(&json), Ok(2));
+        let exported = first.export_to_string().unwrap();
+
+        let mut second = CanonicalIssuerAllowlist::new();
+        second.load_from_str(&exported).unwrap();
+        assert_eq!(second.export_to_string().unwrap(), exported);
+        assert_eq!(first.entries(), second.entries());
+        // Stable ordering: AQUA before USDC.
+        assert_eq!(second.entries()[0].code, "AQUA");
+        assert!(second.is_canonical_issuer("USDC", ISSUER_A));
+    }
+
+    #[test]
+    fn test_allowlist_rejects_invalid_issuer() {
+        let mut allowlist = CanonicalIssuerAllowlist::new();
+        let err = allowlist
+            .load_from_str(r#"{"version":1,"entries":[{"code":"USDC","issuer":"GNOTVALID"}]}"#)
+            .unwrap_err();
+        assert!(err.contains("not a valid Stellar G-address"), "{err}");
+        assert!(allowlist.entries().is_empty());
+    }
+
+    #[test]
+    fn test_allowlist_missing_file_is_graceful() {
+        let mut allowlist = CanonicalIssuerAllowlist::new();
+        assert_eq!(
+            allowlist.load_from_path("/nonexistent/asset-allowlist.json"),
+            Ok(0)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_allowlist_config_file_round_trip() {
+        let path = std::env::temp_dir().join(format!("allowlist-{}.json", uuid::Uuid::new_v4()));
+        let path = path.to_str().unwrap();
+        let mut allowlist = CanonicalIssuerAllowlist::new();
+        allowlist.add_canonical_issuer("USDC", ISSUER_A);
+        allowlist.export_to_config(path).await.unwrap();
+
+        let mut loaded = CanonicalIssuerAllowlist::new();
+        loaded.load_from_config(path).await.unwrap();
+        assert_eq!(loaded.entries(), allowlist.entries());
+        let _ = std::fs::remove_file(path);
     }
 }

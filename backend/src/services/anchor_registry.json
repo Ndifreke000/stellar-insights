@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "anchors": [
+    {
+      "code": "USDC",
+      "issuer": "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+      "home_domain": "centre.io",
+      "name": "Circle USDC"
+    },
+    {
+      "code": "AQUA",
+      "issuer": "GBNZILSTVQZ4R7IKQDGHYGY2QXL5QOFJYQMXPKWRRM5PAV7Y4M67AQUA",
+      "home_domain": "aqua.network",
+      "name": "Aquarius AQUA"
+    },
+    {
+      "code": "yXLM",
+      "issuer": "GARDNV3Q7YGT4AKSDF25LT32YSCCW4EV22Y2TV3I2PU2MMXJTEDL5T55",
+      "home_domain": "ultracapital.xyz",
+      "name": "Ultra Capital yXLM"
+    }
+  ]
+}
