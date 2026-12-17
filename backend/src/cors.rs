@@ -12,8 +12,8 @@
 use crate::request_id::{CORRELATION_ID_HEADER, REQUEST_ID_HEADER};
 use anyhow::{bail, Result};
 use axum::http::{
-    header::{AUTHORIZATION, CONTENT_TYPE},
-    HeaderValue, Method,
+    header::{AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE},
+    HeaderName, HeaderValue, Method,
 };
 use std::time::Duration;
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -105,8 +105,19 @@ pub fn build_cors_layer(raw: &str, allow_wildcard: bool) -> Result<CorsLayer> {
             REQUEST_ID_HEADER.clone(),
             CORRELATION_ID_HEADER.clone(),
         ])
-        // Let browser clients read the IDs so they can be quoted in bug reports.
-        .expose_headers([REQUEST_ID_HEADER.clone(), CORRELATION_ID_HEADER.clone()])
+        // Let browser clients read the IDs so they can be quoted in bug reports,
+        // plus the export cost headers and download metadata (#2998).
+        .expose_headers([
+            REQUEST_ID_HEADER.clone(),
+            CORRELATION_ID_HEADER.clone(),
+            CONTENT_DISPOSITION,
+            CONTENT_LENGTH,
+            HeaderName::from_static("x-cost-estimate"),
+            HeaderName::from_static("x-remaining-budget"),
+            HeaderName::from_static("x-total-budget"),
+            HeaderName::from_static("x-tier"),
+            HeaderName::from_static("x-budget-refresh-at"),
+        ])
         .max_age(PREFLIGHT_MAX_AGE);
 
     if parsed.wildcard {
