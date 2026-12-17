@@ -57,13 +57,16 @@ export function ExportPreview({ metrics, data }: ExportPreviewProps) {
                   >
                     {(() => {
                       const value = row[metric.id];
-                      if (metric.id === "date" && value != null) {
+                      if ((metric.id === "date" || metric.id === "latest_date") && value != null) {
                         return format(new Date(String(value)), "yyyy-MM-dd HH:mm");
                       }
                       if (metric.id === "success_rate" && typeof value === "number") {
                         return `${(value * 100).toFixed(2)}%`;
                       }
-                      if (metric.id === "total_volume" && typeof value === "number") {
+                      if (metric.id === "avg_success_rate" && typeof value === "number") {
+                        return `${value.toFixed(2)}%`;
+                      }
+                      if ((metric.id === "total_volume" || metric.id === "total_volume_usd") && typeof value === "number") {
                         return `$${value.toLocaleString()}`;
                       }
                       if (metric.id === "tvl" && typeof value === "number") {
