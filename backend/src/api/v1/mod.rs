@@ -44,6 +44,15 @@ fn sep10_service_from_env(
     let network_passphrase = std::env::var("STELLAR_NETWORK_PASSPHRASE")
         .unwrap_or_else(|_| crate::network::NetworkConfig::from_env().network_passphrase);
 
+    // #2982 — challenges are real transactions signed by the server key.
+    let Ok(server_secret) = std::env::var("SEP10_SERVER_SECRET") else {
+        tracing::warn!(
+            "SEP-10 disabled, wallet-authenticated routes not mounted: SEP10_SERVER_SECRET is not set"
+        );
+        return None;
+    };
+    let horizon_url = crate::network::NetworkConfig::from_env().horizon_url;
+
     match crate::auth::sep10_simple::Sep10Service::new(
         server_public_key,
         network_passphrase,
@@ -51,7 +60,17 @@ fn sep10_service_from_env(
         // Challenges and sessions live in Redis. Without a connection the
         // service fails closed, so wallet sign-in only works with REDIS_URL.
         cache.redis_handle(),
-    ) {
+    )
+    .and_then(|service| service.with_signing_secret(&server_secret))
+    .map(|service| {
+        let service = service.with_horizon_url(horizon_url);
+        match std::env::var("SEP10_WEB_AUTH_DOMAIN") {
+            Ok(domain) if !domain.trim().is_empty() => {
+                service.with_web_auth_domain(domain.trim().to_string())
+            }
+            _ => service,
+        }
+    }) {
         Ok(service) => Some(Arc::new(service)),
         Err(error) => {
             tracing::warn!("SEP-10 disabled, wallet-authenticated routes not mounted: {error}");

@@ -73,7 +73,9 @@ impl AssetVerifier {
         Ok(Self {
             http_client,
             pool,
-            impersonation_detector: AssetImpersonationDetector::new(),
+            impersonation_detector: AssetImpersonationDetector::from_env()
+                .map_err(anyhow::Error::msg)
+                .context("Failed to load asset allowlist (ASSET_ALLOWLIST_PATH)")?,
         })
     }
 
@@ -104,9 +106,10 @@ impl AssetVerifier {
         let (stellar_toml_verified, stellar_toml_data) =
             self.check_stellar_toml(asset_issuer).await;
 
-        // Check anchor registry (placeholder - would integrate with actual registry)
+        // Check the curated anchor registry (code + issuer + home domain)
         let anchor_registry_verified = self
             .check_anchor_registry(asset_code, asset_issuer)
+            .await
             .unwrap_or(false);
 
         // Get on-chain metrics
@@ -162,9 +165,10 @@ impl AssetVerifier {
         let (stellar_toml_verified, stellar_toml_data) =
             self.check_stellar_toml(asset_issuer).await;
 
-        // Check anchor registry (placeholder - would integrate with actual registry)
+        // Check the curated anchor registry (code + issuer + home domain)
         let anchor_registry_verified = self
             .check_anchor_registry(asset_code, asset_issuer)
+            .await
             .unwrap_or(false);
 
         // Get on-chain metrics
@@ -746,9 +750,22 @@ impl AssetVerifier {
         }
     }
 
-    /// Check anchor registry (placeholder)
-    fn check_anchor_registry(&self, _asset_code: &str, _asset_issuer: &str) -> Result<bool> {
-        Ok(false)
+    /// Check the curated anchor registry (#2989): the asset code and issuer
+    /// must be listed and, where the entry pins one, the issuer account's
+    /// `home_domain` must match.
+    async fn check_anchor_registry(&self, asset_code: &str, asset_issuer: &str) -> Result<bool> {
+        crate::services::anchor_registry::refresh_if_stale(&self.http_client).await;
+        let registry = crate::services::anchor_registry::current();
+        // Fast path: no entry for this code/issuer, skip the Horizon lookup.
+        if !registry.lists(asset_code, asset_issuer) {
+            return Ok(false);
+        }
+        let home_domain = self
+            .get_home_domain_from_account(asset_issuer)
+            .await
+            .ok()
+            .flatten();
+        Ok(registry.is_verified(asset_code, asset_issuer, home_domain.as_deref()))
     }
 
     /// Get on-chain metrics for an asset
