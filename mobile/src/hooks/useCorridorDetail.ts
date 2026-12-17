@@ -10,6 +10,10 @@ import {
   UseCorridorDetailOptions,
   UseCorridorDetailReturn,
 } from '@app-types/corridor';
+import {
+  assertMockFallbackAllowed,
+  NoDataAvailableError,
+} from '../utils/mockFallback';
 
 export function parseCorridorAssets(corridorId: string): [string, string] {
   if (corridorId.includes('->')) {
@@ -169,6 +173,10 @@ function applyFallbackResult(
   warning: string,
   cachedData?: CorridorDetailData | null,
 ): void {
+  if (dataSource === 'mock') {
+    // Release builds never show sample data (#3001).
+    assertMockFallbackAllowed(warning.startsWith('Offline'));
+  }
   const data =
     dataSource === 'cache' && cachedData
       ? cachedData
@@ -267,8 +275,8 @@ export function useCorridorDetail({
           'Live data unavailable. Showing sample data.',
         );
       }
-    } catch {
-      setError('Failed to load corridor data');
+    } catch (err) {
+      setError(err instanceof NoDataAvailableError ? err.message : 'Failed to load corridor data');
       setData(null);
       setDataSource(null);
       setWarning(null);

@@ -4,6 +4,10 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { apiClient } from '@services/api';
 import { CACHE_KEYS } from '@config/constants';
+import {
+  assertMockFallbackAllowed,
+  NoDataAvailableError,
+} from '../utils/mockFallback';
 
 export type AnchorDataSource = 'live' | 'cache' | 'mock';
 
@@ -143,6 +147,10 @@ function applyFallbackResult(
   warning: string,
   cachedData?: AnchorsListData | null,
 ): void {
+  if (dataSource === 'mock') {
+    // Release builds never show sample data (#3001).
+    assertMockFallbackAllowed(warning.startsWith('Offline'));
+  }
   const data =
     dataSource === 'cache' && cachedData
       ? cachedData
@@ -234,8 +242,8 @@ export function useAnchorsList(): UseAnchorsListReturn {
           'Live data unavailable. Showing sample anchors.',
         );
       }
-    } catch {
-      setError('Failed to load anchors');
+    } catch (err) {
+      setError(err instanceof NoDataAvailableError ? err.message : 'Failed to load anchors');
       setAnchors([]);
       setTotal(0);
       setDataSource(null);

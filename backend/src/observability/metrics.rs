@@ -28,12 +28,238 @@ mod definitions {
         IntGaugeVec, Opts, Registry,
     };
 
-
-    lazy_static! {
-        pub static ref REGISTRY: Registry = Registry::new();
-        pub static ref HTTP_REQUESTS_TOTAL: IntCounter = IntCounter::new(
-            "http_requests_total",
-            "Total number of HTTP requests processed"
+lazy_static! {
+    pub static ref REGISTRY: Registry = Registry::new();
+    pub static ref HTTP_REQUESTS_TOTAL: IntCounter = IntCounter::new(
+        "http_requests_total",
+        "Total number of HTTP requests processed"
+    )
+    .expect("Failed to register http_requests_total counter");
+    pub static ref HTTP_REQUEST_DURATION_SECONDS: Histogram = Histogram::with_opts(
+        HistogramOpts::new(
+            "http_request_duration_seconds",
+            "HTTP request duration in seconds with p50/p95/p99 buckets"
+        )
+        .buckets(vec![
+            0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0
+        ])
+    )
+    .expect("Failed to register http_request_duration_seconds histogram");
+    pub static ref HTTP_REQUEST_DURATION_BY_ENDPOINT: HistogramVec = HistogramVec::new(
+        HistogramOpts::new(
+            "http_request_duration_by_endpoint_seconds",
+            "HTTP request duration in seconds per endpoint"
+        )
+        .buckets(vec![
+            0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0
+        ]),
+        &["method", "endpoint"]
+    )
+    .expect("Failed to register http_request_duration_by_endpoint_seconds histogram");
+    pub static ref RPC_CALLS_TOTAL: IntCounter =
+        IntCounter::new("rpc_calls_total", "Total number of RPC calls made")
+            .expect("Failed to register rpc_calls_total counter");
+    pub static ref RPC_CALL_DURATION_SECONDS: Histogram = Histogram::with_opts(HistogramOpts::new(
+        "rpc_call_duration_seconds",
+        "RPC call duration in seconds"
+    ))
+    .expect("Failed to register rpc_call_duration_seconds histogram");
+    pub static ref DB_QUERY_DURATION_SECONDS: Histogram = Histogram::with_opts(HistogramOpts::new(
+        "db_query_duration_seconds",
+        "Database query duration in seconds"
+    ))
+    .expect("Failed to register db_query_duration_seconds histogram");
+    pub static ref CACHE_OPERATIONS_TOTAL: IntCounter =
+        IntCounter::new("cache_operations_total", "Total number of cache operations")
+            .expect("Failed to register cache_operations_total counter");
+    pub static ref CACHE_HITS_TOTAL: IntCounter =
+        IntCounter::new("cache_hits_total", "Total number of cache hits")
+            .expect("Failed to register cache_hits_total counter");
+    pub static ref CACHE_MISSES_TOTAL: IntCounter =
+        IntCounter::new("cache_misses_total", "Total number of cache misses")
+            .expect("Failed to register cache_misses_total counter");
+    pub static ref ERRORS_TOTAL: IntCounter =
+        IntCounter::new("errors_total", "Total number of errors encountered")
+            .expect("Failed to register errors_total counter");
+    pub static ref HTTP_ERRORS_TOTAL: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "http_errors_total",
+            "Total number of HTTP errors by status code"
+        ),
+        &["status_code", "method", "path"]
+    )
+    .expect("Failed to register http_errors_total counter");
+    pub static ref DB_ERRORS_TOTAL: IntCounterVec = IntCounterVec::new(
+        Opts::new("db_errors_total", "Total number of database errors by type"),
+        &["error_type", "query_type"]
+    )
+    .expect("Failed to register db_errors_total counter");
+    pub static ref RPC_ERRORS_TOTAL: IntCounterVec = IntCounterVec::new(
+        Opts::new("rpc_errors_total", "Total number of RPC errors by method"),
+        &["method", "error_type"]
+    )
+    .expect("Failed to register rpc_errors_total counter");
+    pub static ref BACKGROUND_JOBS_TOTAL: IntCounter = IntCounter::new(
+        "background_jobs_total",
+        "Total number of background jobs executed"
+    )
+    .expect("Failed to register background_jobs_total counter");
+    pub static ref ACTIVE_CONNECTIONS: IntGauge = IntGauge::new(
+        "active_connections",
+        "Number of active websocket connections"
+    )
+    .expect("Failed to register active_connections gauge");
+    /// Number of unscanned ledger ranges inside the scanned span (#2765).
+    pub static ref GAP_COUNT: IntGaugeVec = IntGaugeVec::new(
+        Opts::new("gap_count", "Number of ledger scan gaps by network"),
+        &["network"]
+    )
+    .expect("Failed to register gap_count gauge");
+    /// Number of unscanned ledgers inside the scanned span (#2765).
+    pub static ref GAP_LEDGERS_TOTAL: IntGaugeVec = IntGaugeVec::new(
+        Opts::new("gap_ledgers_total", "Number of ledgers inside scan gaps by network"),
+        &["network"]
+    )
+    .expect("Failed to register gap_ledgers_total gauge");
+    pub static ref CORRIDORS_TRACKED: IntGauge =
+        IntGauge::new("corridors_tracked", "Number of tracked corridors")
+            .expect("Failed to register corridors_tracked gauge");
+    pub static ref HTTP_IN_FLIGHT_REQUESTS: IntGauge = IntGauge::new(
+        "http_in_flight_requests",
+        "Number of in-flight HTTP requests"
+    )
+    .expect("Failed to register http_in_flight_requests gauge");
+    pub static ref DB_POOL_SIZE: IntGauge =
+        IntGauge::new("db_pool_size", "Total database pool connections")
+            .expect("Failed to register db_pool_size gauge");
+    pub static ref DB_POOL_IDLE: IntGauge =
+        IntGauge::new("db_pool_idle", "Idle database pool connections")
+            .expect("Failed to register db_pool_idle gauge");
+    pub static ref DB_POOL_ACTIVE: IntGauge =
+        IntGauge::new("db_pool_active", "Active database pool connections")
+            .expect("Failed to register db_pool_active gauge");
+    pub static ref DB_POOL_CONNECTIONS_ACTIVE: IntGauge = IntGauge::new(
+        "db_pool_connections_active",
+        "Number of active database pool connections"
+    )
+    .expect("Failed to register db_pool_connections_active gauge");
+    pub static ref DB_POOL_CONNECTIONS_IDLE: IntGauge = IntGauge::new(
+        "db_pool_connections_idle",
+        "Number of idle database pool connections"
+    )
+    .expect("Failed to register db_pool_connections_idle gauge");
+    pub static ref DB_POOL_UTILIZATION: IntGauge = IntGauge::new(
+        "db_pool_utilization",
+        "Database pool utilization ratio (active / total)"
+    )
+    .expect("Failed to register db_pool_utilization gauge");
+    pub static ref DB_POOL_WAIT_TIME_SECONDS: Histogram = Histogram::with_opts(
+        HistogramOpts::new(
+            "db_pool_wait_time_seconds",
+            "Time spent waiting for a database pool connection"
+        )
+        .buckets(vec![
+            0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0
+        ])
+    )
+    .expect("Failed to register db_pool_wait_time_seconds histogram");
+    pub static ref DB_POOL_ERRORS_TOTAL: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "db_pool_errors_total",
+            "Total number of database pool errors by kind"
+        ),
+        &["kind"]
+    )
+    .expect("Failed to register db_pool_errors_total counter");
+    pub static ref HTTP_REQUEST_SLO_VIOLATIONS: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "http_request_slo_violations_total",
+            "Total number of HTTP requests exceeding SLO targets"
+        ),
+        &["endpoint", "slo_target_ms"]
+    )
+    .expect("Failed to register http_request_slo_violations_total counter");
+    pub static ref HTTP_RESPONSES_COMPRESSED_TOTAL: IntCounter = IntCounter::new(
+        "http_responses_compressed_total",
+        "Total number of HTTP responses sent with compression (Content-Encoding set)"
+    )
+    .expect("Failed to register http_responses_compressed_total counter");
+    pub static ref DB_SLOW_QUERIES_TOTAL: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "db_slow_queries_total",
+            "Total number of slow database queries exceeding the configured threshold"
+        ),
+        &["operation"]
+    )
+    .expect("Failed to register db_slow_queries_total counter");
+    pub static ref DB_QUERY_DURATION_BY_OPERATION: HistogramVec = HistogramVec::new(
+        HistogramOpts::new(
+            "db_query_duration_by_operation_seconds",
+            "Database query duration in seconds per operation"
+        )
+        .buckets(vec![
+            0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0
+        ]),
+        &["operation", "status"]
+    )
+    .expect("Failed to register db_query_duration_by_operation_seconds histogram");
+    pub static ref BACKUP_VERIFICATIONS_TOTAL: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "backup_verifications_total",
+            "Total number of backup verification attempts"
+        ),
+        &["result"]
+    )
+    .expect("Failed to register backup_verifications_total counter");
+    pub static ref AUTH_SECURITY_EVENTS_TOTAL: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "auth_security_events_total",
+            "Authentication security events (failures, lockouts, brute-force alerts) by endpoint"
+        ),
+        &["endpoint", "event"]
+    )
+    .expect("Failed to register auth_security_events_total counter");
+    pub static ref BACKUP_LAST_SUCCESS_TIMESTAMP_SECONDS: IntGauge = IntGauge::new(
+        "backup_last_success_timestamp_seconds",
+        "Unix time of the most recent backup that passed verification"
+    )
+    .expect("Failed to register backup_last_success_timestamp_seconds gauge");
+    pub static ref BACKUP_RUNS_TOTAL: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "backup_runs_total",
+            "Scheduled backup runs by outcome (success, failure, panic)"
+        ),
+        &["result"]
+    )
+    .expect("Failed to register backup_runs_total counter");
+    pub static ref BACKUP_MISSED_SCHEDULES_TOTAL: IntCounter = IntCounter::new(
+        "backup_missed_schedules_total",
+        "Scheduled backup windows that started late or were missed"
+    )
+    .expect("Failed to register backup_missed_schedules_total counter");
+    pub static ref BACKUP_ALERTS_TOTAL: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "backup_alerts_total",
+            "Backup/restore alerts raised, by kind"
+        ),
+        &["kind"]
+    )
+    .expect("Failed to register backup_alerts_total counter");
+    pub static ref BACKUP_SIZE_BYTES: IntGauge = IntGauge::new(
+        "backup_size_bytes",
+        "Size of the most recent backup in bytes"
+    )
+    .expect("Failed to register backup_size_bytes gauge");
+    // Stellar-specific metrics
+    pub static ref STELLAR_LEDGER_LAG_SECONDS: IntGauge = IntGauge::new(
+        "stellar_ledger_lag_seconds",
+        "Stellar ledger lag in seconds"
+    )
+    .expect("Failed to register stellar_ledger_lag_seconds gauge");
+    pub static ref STELLAR_TRANSACTION_SUCCESS_RATE: Histogram = Histogram::with_opts(
+        HistogramOpts::new(
+            "stellar_transaction_success_rate",
+            "Stellar transaction success rate (rolling 5 minutes)"
         )
         .expect("Failed to register http_requests_total counter");
         pub static ref HTTP_REQUEST_DURATION_SECONDS: Histogram = Histogram::with_opts(
@@ -391,6 +617,9 @@ pub fn try_init_metrics() -> Result<(), MetricsInitError> {
         BACKUP_VERIFICATIONS_TOTAL,
         BACKUP_SIZE_BYTES,
         BACKUP_LAST_SUCCESS_TIMESTAMP_SECONDS,
+        BACKUP_RUNS_TOTAL,
+        BACKUP_MISSED_SCHEDULES_TOTAL,
+        BACKUP_ALERTS_TOTAL,
         AUTH_SECURITY_EVENTS_TOTAL,
         STELLAR_LEDGER_LAG_SECONDS,
         STELLAR_TRANSACTION_SUCCESS_RATE,
@@ -581,6 +810,18 @@ pub fn record_auth_security_event(endpoint: &str, event: &str) {
     AUTH_SECURITY_EVENTS_TOTAL
         .with_label_values(&[endpoint, event])
         .inc();
+}
+
+pub fn record_backup_run(result: &str) {
+    BACKUP_RUNS_TOTAL.with_label_values(&[result]).inc();
+}
+
+pub fn record_backup_missed_schedule() {
+    BACKUP_MISSED_SCHEDULES_TOTAL.inc();
+}
+
+pub fn record_backup_alert(kind: &str) {
+    BACKUP_ALERTS_TOTAL.with_label_values(&[kind]).inc();
 }
 
 pub fn set_backup_size_bytes(size: u64) {

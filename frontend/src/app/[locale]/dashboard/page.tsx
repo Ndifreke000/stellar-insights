@@ -72,23 +72,23 @@ interface DashboardData {
   kpi: {
     successRate: {
       value: number;
-      trend: number;
-      trendDirection: "up" | "down";
+      trend: number | null;
+      trendDirection: "up" | "down" | "flat" | null;
     };
     activeCorridors: {
       value: number;
-      trend: number;
-      trendDirection: "up" | "down";
+      trend: number | null;
+      trendDirection: "up" | "down" | "flat" | null;
     };
     liquidityDepth: {
       value: number;
-      trend: number;
-      trendDirection: "up" | "down";
+      trend: number | null;
+      trendDirection: "up" | "down" | "flat" | null;
     };
     settlementSpeed: {
       value: number;
-      trend: number;
-      trendDirection: "up" | "down";
+      trend: number | null;
+      trendDirection: "up" | "down" | "flat" | null;
     };
   };
   corridors: CorridorData[];
@@ -374,7 +374,11 @@ export default function DashboardPage() {
           <MetricCard
             label={t("avgSettlementSpeed")}
             value={`${data.kpi.settlementSpeed.value}s`}
-            trend={Math.abs(data.kpi.settlementSpeed.trend)}
+            trend={
+              data.kpi.settlementSpeed.trend === null
+                ? null
+                : Math.abs(data.kpi.settlementSpeed.trend)
+            }
             trendDirection={data.kpi.settlementSpeed.trendDirection}
             inverse={true}
             dataAsOf={lastUpdated}

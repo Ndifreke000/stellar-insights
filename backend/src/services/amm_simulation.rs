@@ -102,8 +102,42 @@ impl AmmPool {
     }
 }
 
+/// Invert one order-book level: `price` is counter-per-base and `amount` is in
+/// base units, so the mirrored level has price `1 / price` and amount
+/// `amount * price` (the same liquidity expressed in counter units).
+/// Levels with a non-positive or unparsable price carry no liquidity and are
+/// dropped.
+fn invert_entry(entry: &OrderBookEntry) -> Option<OrderBookEntry> {
+    let price: f64 = entry.price.parse().ok()?;
+    let amount: f64 = entry.amount.parse().ok()?;
+    if !(price.is_finite() && price > 0.0 && amount.is_finite() && amount >= 0.0) {
+        return None;
+    }
+    Some(OrderBookEntry {
+        price: format!("{}", 1.0 / price),
+        amount: format!("{}", amount * price),
+    })
+}
+
 /// Order book with bids and asks
 impl OrderBook {
+    /// The same book seen from the other side of the pair (#2986).
+    ///
+    /// The result trades `counter -> base`: `base`/`counter` swap, bids
+    /// become asks (and vice versa) because a bid for base is an offer of
+    /// counter, and every level's price and amount are converted with
+    /// [`invert_entry`]. Level order (best first) is preserved because
+    /// `1/p` reverses the price ordering exactly as the side swap requires.
+    /// Inverting twice returns the original book within float rounding.
+    pub fn inverted(&self) -> OrderBook {
+        OrderBook {
+            bids: self.asks.iter().filter_map(invert_entry).collect(),
+            asks: self.bids.iter().filter_map(invert_entry).collect(),
+            base: self.counter.clone(),
+            counter: self.base.clone(),
+        }
+    }
+
     /// Walk the order book to find how much can be bought for a given sell amount
     pub fn walk_for_buy_amount(&self, sell_amount: f64) -> (f64, Vec<OrderBookEntry>) {
         let entries = if sell_amount > 0.0 {
@@ -275,9 +309,8 @@ pub fn build_path(
                     path_segments.push(PathSegment::Amm(pool));
                 }
                 PathSegment::OrderBook(book) => {
-                    // Order books have bids/asks, we'd need to reverse the book
-                    // For simplicity, skip reverse paths for now
-                    return None;
+                    // Trade the book from the counter side (#2986).
+                    path_segments.push(PathSegment::OrderBook(book.inverted()));
                 }
             }
             current_asset = found.selling_asset().clone();
@@ -399,5 +432,120 @@ mod tests {
         let (bought, used) = book.walk_for_buy_amount(40.0);
         assert_eq!(used.len(), 2);
         assert!(bought > 3900.0 && bought < 4100.0, "Got {}", bought);
+    }
+
+    fn xlm() -> Asset {
+        Asset { asset_type: "native".to_string(), asset_code: None, asset_issuer: None }
+    }
+
+    fn usdc() -> Asset {
+        Asset {
+            asset_type: "credit_alphanum4".to_string(),
+            asset_code: Some("USDC".to_string()),
+            asset_issuer: Some("GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN".to_string()),
+        }
+    }
+
+    fn eurc() -> Asset {
+        Asset {
+            asset_type: "credit_alphanum4".to_string(),
+            asset_code: Some("EURC".to_string()),
+            asset_issuer: Some("GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2".to_string()),
+        }
+    }
+
+    fn entry(price: f64, amount: f64) -> OrderBookEntry {
+        OrderBookEntry { price: format!("{}", price), amount: format!("{}", amount) }
+    }
+
+    fn xlm_usdc_book() -> OrderBook {
+        // base XLM, counter USDC; price = USDC per XLM, amount in XLM.
+        OrderBook {
+            bids: vec![entry(0.10, 500.0), entry(0.09, 1000.0)],
+            asks: vec![entry(0.11, 400.0), entry(0.12, 800.0)],
+            base: xlm(),
+            counter: usdc(),
+        }
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
+    }
+
+    #[test]
+    fn inverted_book_swaps_sides_and_assets() {
+        let inv = xlm_usdc_book().inverted();
+        assert_eq!(inv.base, usdc());
+        assert_eq!(inv.counter, xlm());
+        // Best ask of the inverted book comes from the best original bid.
+        let p: f64 = inv.asks[0].price.parse().unwrap();
+        let a: f64 = inv.asks[0].amount.parse().unwrap();
+        assert!(close(p, 10.0) && close(a, 50.0), "got {p} {a}");
+        assert_eq!(inv.bids.len(), 2);
+    }
+
+    #[test]
+    fn reverse_book_matches_forward_book_from_other_side() {
+        // Selling 75 USDC for XLM against the original bids: 50 USDC buys
+        // 500 XLM at 0.10, the remaining 25 USDC buys 25/0.09 XLM.
+        let expected = 500.0 + 25.0 / 0.09;
+        let (got, used) = xlm_usdc_book().inverted().walk_for_buy_amount(75.0);
+        assert_eq!(used.len(), 2);
+        assert!(close(got, expected), "got {got}, expected {expected}");
+    }
+
+    #[test]
+    fn reverse_order_book_path_now_simulates() {
+        // USDC -> XLM using an XLM/USDC book: previously build_path returned None.
+        let segs = vec![PathSegment::OrderBook(xlm_usdc_book())];
+        let path = build_path(&usdc(), &xlm(), &segs).expect("reverse book path");
+        assert_eq!(path.segments.len(), 1);
+        assert_eq!(path.segments[0].selling_asset(), &usdc());
+        let res = path.simulate_payment(50.0);
+        assert!(close(res.destination_amount, 500.0), "got {}", res.destination_amount);
+    }
+
+    #[test]
+    fn mixed_amm_and_reverse_book_path_simulates() {
+        let pool = AmmPool {
+            token0: eurc(),
+            token1: usdc(),
+            reserve0: "1000000".to_string(),
+            reserve1: "1100000".to_string(),
+            fee_bp: 30,
+        };
+        let segs = vec![PathSegment::Amm(pool), PathSegment::OrderBook(xlm_usdc_book())];
+        let path = build_path(&eurc(), &xlm(), &segs).expect("EURC -> USDC -> XLM");
+        assert_eq!(path.segments.len(), 2);
+        assert!(path.simulate_payment(10.0).destination_amount > 0.0);
+    }
+
+    #[test]
+    fn invalid_levels_are_dropped_on_inversion() {
+        let mut book = xlm_usdc_book();
+        book.bids.push(entry(0.0, 10.0));
+        book.bids.push(OrderBookEntry { price: "x".into(), amount: "1".into() });
+        assert_eq!(book.inverted().asks.len(), 2);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn double_inversion_is_identity(
+            levels in proptest::collection::vec((1e-7f64..1e7, 1e-7f64..1e9), 0..20)
+        ) {
+            let es: Vec<OrderBookEntry> = levels.iter().map(|(p, a)| entry(*p, *a)).collect();
+            let book = OrderBook { bids: es.clone(), asks: es.iter().rev().cloned().collect(), base: xlm(), counter: usdc() };
+            let back = book.inverted().inverted();
+            proptest::prop_assert_eq!(&back.base, &book.base);
+            proptest::prop_assert_eq!(&back.counter, &book.counter);
+            proptest::prop_assert_eq!(back.bids.len(), book.bids.len());
+            proptest::prop_assert_eq!(back.asks.len(), book.asks.len());
+            for (x, y) in back.bids.iter().chain(back.asks.iter()).zip(book.bids.iter().chain(book.asks.iter())) {
+                let (px, py): (f64, f64) = (x.price.parse().unwrap(), y.price.parse().unwrap());
+                let (ax, ay): (f64, f64) = (x.amount.parse().unwrap(), y.amount.parse().unwrap());
+                proptest::prop_assert!((px - py).abs() <= 1e-9 * py, "price {} vs {}", px, py);
+                proptest::prop_assert!((ax - ay).abs() <= 1e-9 * ay, "amount {} vs {}", ax, ay);
+            }
+        }
     }
 }

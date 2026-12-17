@@ -10,6 +10,10 @@ import {
   DashboardDataSource,
   DashboardStats,
 } from '@app-types/dashboard';
+import {
+  assertMockFallbackAllowed,
+  NoDataAvailableError,
+} from '../utils/mockFallback';
 
 interface RawDashboardResponse {
   stats?: Partial<DashboardStats>;
@@ -153,6 +157,7 @@ export function useDashboardScreen(): UseDashboardScreenReturn {
           return;
         }
 
+        assertMockFallbackAllowed(true); // release builds: error state (#3001)
         applyData(generateMockDashboard());
         setDataSource('mock');
         setWarning(
@@ -176,12 +181,13 @@ export function useDashboardScreen(): UseDashboardScreenReturn {
           return;
         }
 
+        assertMockFallbackAllowed(false); // release builds: error state (#3001)
         applyData(generateMockDashboard());
         setDataSource('mock');
         setWarning('Live data unavailable. Showing sample dashboard.');
       }
-    } catch {
-      setError('Failed to load dashboard');
+    } catch (err) {
+      setError(err instanceof NoDataAvailableError ? err.message : 'Failed to load dashboard');
       setStats(null);
       setCorridorPerformance([]);
       setDataSource(null);

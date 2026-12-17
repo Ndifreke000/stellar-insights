@@ -526,6 +526,29 @@ impl EventIndexer {
             .map(|_| ())
     }
 
+    /// Index one page of events found while scanning `[scan_start,
+    /// scan_end]` and advance the checkpoint, atomically. Returns the number
+    /// of rows actually inserted (already-indexed events are skipped).
+    pub async fn index_scanned_page(
+        &self,
+        events: Vec<IndexedEvent>,
+        scan_start: u64,
+        scan_end: u64,
+    ) -> Result<u64> {
+        self.write_batch(events, scan_start, scan_end, None).await
+    }
+
+    /// Ledger checkpoint written by the batch-index methods, if any.
+    pub async fn backfill_checkpoint(&self) -> Result<Option<u64>> {
+        let row: Option<i64> = sqlx::query_scalar(
+            "SELECT current_ledger FROM backfill_state WHERE id = 'default'",
+        )
+        .fetch_optional(self.db.pool())
+        .await
+        .context("Failed to read backfill checkpoint")?;
+        Ok(row.and_then(|v| u64::try_from(v).ok()))
+    }
+
     async fn write_batch(
         &self,
         events: Vec<IndexedEvent>,

@@ -21,7 +21,7 @@ use axum::extract::Query;
     request_body = CreateWebhookRequest,
     responses(
         (status = 201, description = "Webhook registered successfully"),
-        (status = 400, description = "Invalid webhook URL or missing event types"),
+        (status = 400, description = "Invalid webhook URL, missing event types or invalid filters"),
         (status = 401, description = "Unauthorized"),
         (status = 500, description = "Internal server error")
     ),
@@ -41,6 +41,12 @@ pub async fn register_webhook(
         return Err(WebhookApiError::BadRequest(
             "At least one event type is required".to_string(),
         ));
+    }
+
+    // Validate filter grammar (#2988): reject unknown operators up front
+    // rather than silently never matching at delivery time.
+    if let Some(filters) = &request.filters {
+        crate::webhooks::filter::validate(filters).map_err(WebhookApiError::BadRequest)?;
     }
 
     let service = WebhookService::new(db);

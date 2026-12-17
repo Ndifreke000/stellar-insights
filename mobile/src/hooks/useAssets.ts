@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { apiClient } from '@services/api';
 import { CACHE_KEYS } from '@config/constants';
+import { assertMockFallbackAllowed, NoDataAvailableError } from '../utils/mockFallback';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -137,6 +138,10 @@ function applyFallbackResult(
   warning: string,
   cachedData?: AssetsListData | null,
 ): void {
+  if (dataSource === 'mock') {
+    // Release builds never show sample data (#3001).
+    assertMockFallbackAllowed(warning.startsWith('Offline'));
+  }
   const data =
     dataSource === 'cache' && cachedData ? cachedData : generateMockAssetsList();
 
@@ -235,8 +240,8 @@ export function useAssets(): UseAssetsReturn {
           'Live data unavailable. Showing sample assets.',
         );
       }
-    } catch {
-      setError('Failed to load assets');
+    } catch (err) {
+      setError(err instanceof NoDataAvailableError ? err.message : 'Failed to load assets');
       setAssets([]);
       setTotal(0);
       setDataSource(null);

@@ -5,6 +5,7 @@ pub mod alert_manager;
 pub mod alert_rule_engine;
 pub mod alert_service;
 pub mod amm_simulation;
+pub mod anchor_registry;
 pub mod analytics;
 pub mod anchor_monitor;
 pub mod asset_impersonation_detector;
