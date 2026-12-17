@@ -304,9 +304,13 @@ pub fn routes(
     #[cfg(not(feature = "quests"))]
     let achievements_routes: Router = Router::new();
     let reference_routes = Router::new()
-        // `POST /network/switch` is a placeholder that changes nothing, so
-        // only the two read endpoints are exposed.
+        // The network is fixed per deployment; `POST /network/switch` returns
+        // 410 Gone so clients are not told a no-op succeeded (#2993).
         .route("/network/info", get(crate::api::network::get_network_info))
+        .route(
+            "/network/switch",
+            axum::routing::post(crate::api::network::switch_network_gone),
+        )
         .route(
             "/network/available",
             get(crate::api::network::get_available_networks),
