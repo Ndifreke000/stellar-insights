@@ -8,7 +8,7 @@ import {
   SlippageCompareChart,
 } from "@/components/corridors/CorridorCompareCharts";
 import { mockCorridors } from "@/__tests__/fixtures/mockCorridorData";
-import { generateMockCorridorData } from "@/lib/api/corridors";
+import { generateMockCorridorData } from "@/__tests__/fixtures/generateMockCorridorData";
 
 expect.extend(toHaveNoViolations);
 

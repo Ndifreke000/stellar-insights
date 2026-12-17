@@ -208,6 +208,27 @@ lazy_static! {
         "Unix time of the most recent backup that passed verification"
     )
     .expect("Failed to register backup_last_success_timestamp_seconds gauge");
+    pub static ref BACKUP_RUNS_TOTAL: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "backup_runs_total",
+            "Scheduled backup runs by outcome (success, failure, panic)"
+        ),
+        &["result"]
+    )
+    .expect("Failed to register backup_runs_total counter");
+    pub static ref BACKUP_MISSED_SCHEDULES_TOTAL: IntCounter = IntCounter::new(
+        "backup_missed_schedules_total",
+        "Scheduled backup windows that started late or were missed"
+    )
+    .expect("Failed to register backup_missed_schedules_total counter");
+    pub static ref BACKUP_ALERTS_TOTAL: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "backup_alerts_total",
+            "Backup/restore alerts raised, by kind"
+        ),
+        &["kind"]
+    )
+    .expect("Failed to register backup_alerts_total counter");
     pub static ref BACKUP_SIZE_BYTES: IntGauge = IntGauge::new(
         "backup_size_bytes",
         "Size of the most recent backup in bytes"
@@ -316,6 +337,9 @@ pub fn init_metrics() {
         BACKUP_VERIFICATIONS_TOTAL,
         BACKUP_SIZE_BYTES,
         BACKUP_LAST_SUCCESS_TIMESTAMP_SECONDS,
+        BACKUP_RUNS_TOTAL,
+        BACKUP_MISSED_SCHEDULES_TOTAL,
+        BACKUP_ALERTS_TOTAL,
         AUTH_SECURITY_EVENTS_TOTAL,
         STELLAR_LEDGER_LAG_SECONDS,
         STELLAR_TRANSACTION_SUCCESS_RATE,
@@ -496,6 +520,18 @@ pub fn record_auth_security_event(endpoint: &str, event: &str) {
     AUTH_SECURITY_EVENTS_TOTAL
         .with_label_values(&[endpoint, event])
         .inc();
+}
+
+pub fn record_backup_run(result: &str) {
+    BACKUP_RUNS_TOTAL.with_label_values(&[result]).inc();
+}
+
+pub fn record_backup_missed_schedule() {
+    BACKUP_MISSED_SCHEDULES_TOTAL.inc();
+}
+
+pub fn record_backup_alert(kind: &str) {
+    BACKUP_ALERTS_TOTAL.with_label_values(&[kind]).inc();
 }
 
 pub fn set_backup_size_bytes(size: u64) {
