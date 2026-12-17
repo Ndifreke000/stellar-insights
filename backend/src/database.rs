@@ -1048,9 +1048,10 @@ impl Database {
                     r"
                     INSERT INTO payments (
                         id, transaction_hash, source_account, destination_account,
-                        asset_type, asset_code, asset_issuer, amount, created_at
+                        asset_type, asset_code, asset_issuer, amount, amount_stroops,
+                        created_at
                     )
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                     ON CONFLICT (id) DO NOTHING
                     ",
                 )
@@ -1061,6 +1062,9 @@ impl Database {
                 .bind(&payment.asset_type)
                 .bind(&payment.asset_code)
                 .bind(&payment.asset_issuer)
+                // `amount` (REAL) is kept for legacy aggregate queries only;
+                // `amount_stroops` is the exact value (#3002).
+                .bind(payment.amount.to_f64_lossy())
                 .bind(payment.amount)
                 .bind(payment.created_at)
                 .execute(&mut *tx)

@@ -411,17 +411,22 @@ impl ListAnchorsQuery {
     }
 }
 
+/// Anchor metrics derived from the anchor account's Horizon payment history
+/// (issue #2995), behind the shared RPC circuit breaker.
 pub async fn get_anchor_metrics_with_rpc(
     anchor_id: Uuid,
+    stellar_account: &str,
     rpc_client: Arc<StellarRpcClient>,
 ) -> anyhow::Result<AnchorMetrics> {
     let circuit_breaker = rpc_circuit_breaker();
     let rpc = Arc::clone(&rpc_client);
+    let account: Arc<str> = Arc::from(stellar_account);
 
     let metrics = with_retry(
         move || {
             let rpc = Arc::clone(&rpc);
-            async move { rpc.fetch_anchor_metrics(anchor_id) }
+            let account = Arc::clone(&account);
+            async move { rpc.fetch_anchor_metrics(anchor_id, &account).await }
         },
         RetryConfig::default(),
         circuit_breaker,
@@ -439,10 +444,11 @@ pub async fn get_anchor_metrics_with_rpc(
 
 pub async fn get_anchor_metrics_with_fallback(
     anchor_id: Uuid,
+    stellar_account: &str,
     rpc_client: Arc<StellarRpcClient>,
     cache: Arc<CacheManager>,
 ) -> anyhow::Result<AnchorMetrics> {
-    match get_anchor_metrics_with_rpc(anchor_id, rpc_client).await {
+    match get_anchor_metrics_with_rpc(anchor_id, stellar_account, rpc_client).await {
         Ok(metrics) => Ok(metrics),
         Err(e) if e.to_string().contains("Circuit breaker open") => {
             warn!("Circuit breaker open, using cached data");
@@ -765,6 +771,8 @@ mod tests {
     use crate::rpc::circuit_breaker::rpc_circuit_breaker;
     use crate::rpc::StellarRpcClient;
 
+    const TEST_ACCOUNT: &str = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
+
     #[tokio::test]
     async fn test_circuit_breaker_opens_on_failures() {
         let _guard = crate::lock_env_test();
@@ -779,10 +787,10 @@ mod tests {
         ) {}
 
         for _ in 0..5 {
-            let _ = get_anchor_metrics_with_rpc(anchor_id, rpc_client.clone()).await;
+            let _ = get_anchor_metrics_with_rpc(anchor_id, TEST_ACCOUNT, rpc_client.clone()).await;
         }
 
-        let result = get_anchor_metrics_with_rpc(anchor_id, rpc_client.clone()).await;
+        let result = get_anchor_metrics_with_rpc(anchor_id, TEST_ACCOUNT, rpc_client.clone()).await;
         assert!(result.is_err());
         assert!(result
             .unwrap_err()
@@ -791,11 +799,8 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "StellarRpcClient::fetch_anchor_metrics is currently a stub that always \
-        returns Ok(..) with hardcoded data (see rpc/stellar.rs), so the circuit breaker \
-        can never trip and this test can't exercise the cache-fallback path. Un-ignore \
-        once fetch_anchor_metrics does real Horizon-derived aggregation with a failure path."]
     async fn test_circuit_breaker_fallback() {
+        let _guard = crate::lock_env_test();
         let rpc_client = Arc::new(StellarRpcClient::new_with_defaults(false));
         let cache = Arc::new(CacheManager::new_in_memory_for_tests(CacheConfig::default()));
         let anchor_id = Uuid::new_v4();
@@ -813,13 +818,21 @@ mod tests {
             .await
             .unwrap();
 
-        // Trigger circuit breaker
-        for _ in 0..6 {
-            let _ = get_anchor_metrics_with_rpc(anchor_id, rpc_client.clone()).await;
-        }
+        // Open the shared breaker with repeated failures.
+        let circuit_breaker = rpc_circuit_breaker();
+        while matches!(
+            circuit_breaker
+                .call_sync(|| Err::<(), anyhow::Error>(anyhow::anyhow!("forced failure"))),
+            Err(crate::rpc::CallError::Inner(_))
+        ) {}
 
-        // Verify fallback works
-        let result = get_anchor_metrics_with_fallback(anchor_id, rpc_client, cache).await;
+        // The live path now fails fast instead of returning canned data...
+        let live = get_anchor_metrics_with_rpc(anchor_id, TEST_ACCOUNT, rpc_client.clone()).await;
+        assert!(live.unwrap_err().to_string().contains("Circuit breaker open"));
+
+        // ...and the fallback serves the cached metrics.
+        let result =
+            get_anchor_metrics_with_fallback(anchor_id, TEST_ACCOUNT, rpc_client, cache).await;
         assert!(result.is_ok());
         let returned_metrics = result.unwrap();
         assert_eq!(returned_metrics.total_payments, 100);

@@ -55,5 +55,6 @@ pub mod snapshots;
 pub mod transactions;
 pub mod trustlines;
 pub mod v1;
+pub mod v2;
 pub mod verification_rewards;
 pub mod webhooks;

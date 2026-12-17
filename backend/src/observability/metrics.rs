@@ -1,3 +1,5 @@
+#![deny(clippy::unwrap_used, clippy::expect_used)]
+
 use std::time::Instant;
 
 use axum::{
@@ -6,279 +8,352 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use lazy_static::lazy_static;
-use prometheus::{
-    Encoder, Histogram, HistogramOpts, HistogramVec, IntCounter, IntCounterVec, IntGauge,
-    IntGaugeVec, Opts, Registry, TextEncoder,
-};
+use prometheus::{Encoder, TextEncoder};
 
-lazy_static! {
-    pub static ref REGISTRY: Registry = Registry::new();
-    pub static ref HTTP_REQUESTS_TOTAL: IntCounter = IntCounter::new(
-        "http_requests_total",
-        "Total number of HTTP requests processed"
-    )
-    .expect("Failed to register http_requests_total counter");
-    pub static ref HTTP_REQUEST_DURATION_SECONDS: Histogram = Histogram::with_opts(
-        HistogramOpts::new(
-            "http_request_duration_seconds",
-            "HTTP request duration in seconds with p50/p95/p99 buckets"
+pub use definitions::*;
+
+/// Metric definitions (issue #3003).
+///
+/// Every metric is built from compile-time-constant names, help strings and
+/// buckets, so construction can only fail on a programmer error (an invalid
+/// name). That is caught by `tests::all_metric_definitions_are_valid`, which
+/// forces every definition, rather than at runtime. This is the only place
+/// in the module allowed to `expect`; everything else is denied
+/// `unwrap_used`/`expect_used` below and handles errors explicitly.
+#[allow(clippy::expect_used)]
+mod definitions {
+    use lazy_static::lazy_static;
+    use prometheus::{
+        Histogram, HistogramOpts, HistogramVec, IntCounter, IntCounterVec, IntGauge,
+        IntGaugeVec, Opts, Registry,
+    };
+
+
+    lazy_static! {
+        pub static ref REGISTRY: Registry = Registry::new();
+        pub static ref HTTP_REQUESTS_TOTAL: IntCounter = IntCounter::new(
+            "http_requests_total",
+            "Total number of HTTP requests processed"
         )
-        .buckets(vec![
-            0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0
-        ])
-    )
-    .expect("Failed to register http_request_duration_seconds histogram");
-    pub static ref HTTP_REQUEST_DURATION_BY_ENDPOINT: HistogramVec = HistogramVec::new(
-        HistogramOpts::new(
-            "http_request_duration_by_endpoint_seconds",
-            "HTTP request duration in seconds per endpoint"
+        .expect("Failed to register http_requests_total counter");
+        pub static ref HTTP_REQUEST_DURATION_SECONDS: Histogram = Histogram::with_opts(
+            HistogramOpts::new(
+                "http_request_duration_seconds",
+                "HTTP request duration in seconds with p50/p95/p99 buckets"
+            )
+            .buckets(vec![
+                0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0
+            ])
         )
-        .buckets(vec![
-            0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0
-        ]),
-        &["method", "endpoint"]
-    )
-    .expect("Failed to register http_request_duration_by_endpoint_seconds histogram");
-    pub static ref RPC_CALLS_TOTAL: IntCounter =
-        IntCounter::new("rpc_calls_total", "Total number of RPC calls made")
-            .expect("Failed to register rpc_calls_total counter");
-    pub static ref RPC_CALL_DURATION_SECONDS: Histogram = Histogram::with_opts(HistogramOpts::new(
-        "rpc_call_duration_seconds",
-        "RPC call duration in seconds"
-    ))
-    .expect("Failed to register rpc_call_duration_seconds histogram");
-    pub static ref DB_QUERY_DURATION_SECONDS: Histogram = Histogram::with_opts(HistogramOpts::new(
-        "db_query_duration_seconds",
-        "Database query duration in seconds"
-    ))
-    .expect("Failed to register db_query_duration_seconds histogram");
-    pub static ref CACHE_OPERATIONS_TOTAL: IntCounter =
-        IntCounter::new("cache_operations_total", "Total number of cache operations")
-            .expect("Failed to register cache_operations_total counter");
-    pub static ref CACHE_HITS_TOTAL: IntCounter =
-        IntCounter::new("cache_hits_total", "Total number of cache hits")
-            .expect("Failed to register cache_hits_total counter");
-    pub static ref CACHE_MISSES_TOTAL: IntCounter =
-        IntCounter::new("cache_misses_total", "Total number of cache misses")
-            .expect("Failed to register cache_misses_total counter");
-    pub static ref ERRORS_TOTAL: IntCounter =
-        IntCounter::new("errors_total", "Total number of errors encountered")
-            .expect("Failed to register errors_total counter");
-    pub static ref HTTP_ERRORS_TOTAL: IntCounterVec = IntCounterVec::new(
-        Opts::new(
-            "http_errors_total",
-            "Total number of HTTP errors by status code"
-        ),
-        &["status_code", "method", "path"]
-    )
-    .expect("Failed to register http_errors_total counter");
-    pub static ref DB_ERRORS_TOTAL: IntCounterVec = IntCounterVec::new(
-        Opts::new("db_errors_total", "Total number of database errors by type"),
-        &["error_type", "query_type"]
-    )
-    .expect("Failed to register db_errors_total counter");
-    pub static ref RPC_ERRORS_TOTAL: IntCounterVec = IntCounterVec::new(
-        Opts::new("rpc_errors_total", "Total number of RPC errors by method"),
-        &["method", "error_type"]
-    )
-    .expect("Failed to register rpc_errors_total counter");
-    pub static ref BACKGROUND_JOBS_TOTAL: IntCounter = IntCounter::new(
-        "background_jobs_total",
-        "Total number of background jobs executed"
-    )
-    .expect("Failed to register background_jobs_total counter");
-    pub static ref ACTIVE_CONNECTIONS: IntGauge = IntGauge::new(
-        "active_connections",
-        "Number of active websocket connections"
-    )
-    .expect("Failed to register active_connections gauge");
-    /// Number of unscanned ledger ranges inside the scanned span (#2765).
-    pub static ref GAP_COUNT: IntGaugeVec = IntGaugeVec::new(
-        Opts::new("gap_count", "Number of ledger scan gaps by network"),
-        &["network"]
-    )
-    .expect("Failed to register gap_count gauge");
-    /// Number of unscanned ledgers inside the scanned span (#2765).
-    pub static ref GAP_LEDGERS_TOTAL: IntGaugeVec = IntGaugeVec::new(
-        Opts::new("gap_ledgers_total", "Number of ledgers inside scan gaps by network"),
-        &["network"]
-    )
-    .expect("Failed to register gap_ledgers_total gauge");
-    pub static ref CORRIDORS_TRACKED: IntGauge =
-        IntGauge::new("corridors_tracked", "Number of tracked corridors")
-            .expect("Failed to register corridors_tracked gauge");
-    pub static ref HTTP_IN_FLIGHT_REQUESTS: IntGauge = IntGauge::new(
-        "http_in_flight_requests",
-        "Number of in-flight HTTP requests"
-    )
-    .expect("Failed to register http_in_flight_requests gauge");
-    pub static ref DB_POOL_SIZE: IntGauge =
-        IntGauge::new("db_pool_size", "Total database pool connections")
-            .expect("Failed to register db_pool_size gauge");
-    pub static ref DB_POOL_IDLE: IntGauge =
-        IntGauge::new("db_pool_idle", "Idle database pool connections")
-            .expect("Failed to register db_pool_idle gauge");
-    pub static ref DB_POOL_ACTIVE: IntGauge =
-        IntGauge::new("db_pool_active", "Active database pool connections")
-            .expect("Failed to register db_pool_active gauge");
-    pub static ref DB_POOL_CONNECTIONS_ACTIVE: IntGauge = IntGauge::new(
-        "db_pool_connections_active",
-        "Number of active database pool connections"
-    )
-    .expect("Failed to register db_pool_connections_active gauge");
-    pub static ref DB_POOL_CONNECTIONS_IDLE: IntGauge = IntGauge::new(
-        "db_pool_connections_idle",
-        "Number of idle database pool connections"
-    )
-    .expect("Failed to register db_pool_connections_idle gauge");
-    pub static ref DB_POOL_UTILIZATION: IntGauge = IntGauge::new(
-        "db_pool_utilization",
-        "Database pool utilization ratio (active / total)"
-    )
-    .expect("Failed to register db_pool_utilization gauge");
-    pub static ref DB_POOL_WAIT_TIME_SECONDS: Histogram = Histogram::with_opts(
-        HistogramOpts::new(
-            "db_pool_wait_time_seconds",
-            "Time spent waiting for a database pool connection"
+        .expect("Failed to register http_request_duration_seconds histogram");
+        pub static ref HTTP_REQUEST_DURATION_BY_ENDPOINT: HistogramVec = HistogramVec::new(
+            HistogramOpts::new(
+                "http_request_duration_by_endpoint_seconds",
+                "HTTP request duration in seconds per endpoint"
+            )
+            .buckets(vec![
+                0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0
+            ]),
+            &["method", "endpoint"]
         )
-        .buckets(vec![
-            0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0
-        ])
-    )
-    .expect("Failed to register db_pool_wait_time_seconds histogram");
-    pub static ref DB_POOL_ERRORS_TOTAL: IntCounterVec = IntCounterVec::new(
-        Opts::new(
-            "db_pool_errors_total",
-            "Total number of database pool errors by kind"
-        ),
-        &["kind"]
-    )
-    .expect("Failed to register db_pool_errors_total counter");
-    pub static ref HTTP_REQUEST_SLO_VIOLATIONS: IntCounterVec = IntCounterVec::new(
-        Opts::new(
-            "http_request_slo_violations_total",
-            "Total number of HTTP requests exceeding SLO targets"
-        ),
-        &["endpoint", "slo_target_ms"]
-    )
-    .expect("Failed to register http_request_slo_violations_total counter");
-    pub static ref HTTP_RESPONSES_COMPRESSED_TOTAL: IntCounter = IntCounter::new(
-        "http_responses_compressed_total",
-        "Total number of HTTP responses sent with compression (Content-Encoding set)"
-    )
-    .expect("Failed to register http_responses_compressed_total counter");
-    pub static ref DB_SLOW_QUERIES_TOTAL: IntCounterVec = IntCounterVec::new(
-        Opts::new(
-            "db_slow_queries_total",
-            "Total number of slow database queries exceeding the configured threshold"
-        ),
-        &["operation"]
-    )
-    .expect("Failed to register db_slow_queries_total counter");
-    pub static ref DB_QUERY_DURATION_BY_OPERATION: HistogramVec = HistogramVec::new(
-        HistogramOpts::new(
-            "db_query_duration_by_operation_seconds",
-            "Database query duration in seconds per operation"
+        .expect("Failed to register http_request_duration_by_endpoint_seconds histogram");
+        pub static ref RPC_CALLS_TOTAL: IntCounter =
+            IntCounter::new("rpc_calls_total", "Total number of RPC calls made")
+                .expect("Failed to register rpc_calls_total counter");
+        pub static ref RPC_CALL_DURATION_SECONDS: Histogram = Histogram::with_opts(HistogramOpts::new(
+            "rpc_call_duration_seconds",
+            "RPC call duration in seconds"
+        ))
+        .expect("Failed to register rpc_call_duration_seconds histogram");
+        pub static ref DB_QUERY_DURATION_SECONDS: Histogram = Histogram::with_opts(HistogramOpts::new(
+            "db_query_duration_seconds",
+            "Database query duration in seconds"
+        ))
+        .expect("Failed to register db_query_duration_seconds histogram");
+        pub static ref CACHE_OPERATIONS_TOTAL: IntCounter =
+            IntCounter::new("cache_operations_total", "Total number of cache operations")
+                .expect("Failed to register cache_operations_total counter");
+        pub static ref CACHE_HITS_TOTAL: IntCounter =
+            IntCounter::new("cache_hits_total", "Total number of cache hits")
+                .expect("Failed to register cache_hits_total counter");
+        pub static ref CACHE_MISSES_TOTAL: IntCounter =
+            IntCounter::new("cache_misses_total", "Total number of cache misses")
+                .expect("Failed to register cache_misses_total counter");
+        pub static ref ERRORS_TOTAL: IntCounter =
+            IntCounter::new("errors_total", "Total number of errors encountered")
+                .expect("Failed to register errors_total counter");
+        pub static ref HTTP_ERRORS_TOTAL: IntCounterVec = IntCounterVec::new(
+            Opts::new(
+                "http_errors_total",
+                "Total number of HTTP errors by status code"
+            ),
+            &["status_code", "method", "path"]
         )
-        .buckets(vec![
-            0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0
-        ]),
-        &["operation", "status"]
-    )
-    .expect("Failed to register db_query_duration_by_operation_seconds histogram");
-    pub static ref BACKUP_VERIFICATIONS_TOTAL: IntCounterVec = IntCounterVec::new(
-        Opts::new(
-            "backup_verifications_total",
-            "Total number of backup verification attempts"
-        ),
-        &["result"]
-    )
-    .expect("Failed to register backup_verifications_total counter");
-    pub static ref AUTH_SECURITY_EVENTS_TOTAL: IntCounterVec = IntCounterVec::new(
-        Opts::new(
-            "auth_security_events_total",
-            "Authentication security events (failures, lockouts, brute-force alerts) by endpoint"
-        ),
-        &["endpoint", "event"]
-    )
-    .expect("Failed to register auth_security_events_total counter");
-    pub static ref BACKUP_LAST_SUCCESS_TIMESTAMP_SECONDS: IntGauge = IntGauge::new(
-        "backup_last_success_timestamp_seconds",
-        "Unix time of the most recent backup that passed verification"
-    )
-    .expect("Failed to register backup_last_success_timestamp_seconds gauge");
-    pub static ref BACKUP_SIZE_BYTES: IntGauge = IntGauge::new(
-        "backup_size_bytes",
-        "Size of the most recent backup in bytes"
-    )
-    .expect("Failed to register backup_size_bytes gauge");
-    // Stellar-specific metrics
-    pub static ref STELLAR_LEDGER_LAG_SECONDS: IntGauge = IntGauge::new(
-        "stellar_ledger_lag_seconds",
-        "Stellar ledger lag in seconds"
-    )
-    .expect("Failed to register stellar_ledger_lag_seconds gauge");
-    pub static ref STELLAR_TRANSACTION_SUCCESS_RATE: Histogram = Histogram::with_opts(
-        HistogramOpts::new(
-            "stellar_transaction_success_rate",
-            "Stellar transaction success rate (rolling 5 minutes)"
+        .expect("Failed to register http_errors_total counter");
+        pub static ref DB_ERRORS_TOTAL: IntCounterVec = IntCounterVec::new(
+            Opts::new("db_errors_total", "Total number of database errors by type"),
+            &["error_type", "query_type"]
         )
-        .buckets(vec![0.0, 0.25, 0.5, 0.75, 1.0])
-    )
-    .expect("Failed to register stellar_transaction_success_rate histogram");
-    pub static ref STELLAR_ANCHOR_HEALTH: IntGaugeVec = IntGaugeVec::new(
-        Opts::new("stellar_anchor_health", "Stellar anchor health (0/1)"),
-        &["anchor"]
-    )
-    .expect("Failed to register stellar_anchor_health gauge");
-    pub static ref STELLAR_CORRIDOR_RELIABILITY: HistogramVec = HistogramVec::new(
-        HistogramOpts::new(
-            "stellar_corridor_reliability",
-            "Stellar corridor reliability (rolling 24 hours)"
+        .expect("Failed to register db_errors_total counter");
+        pub static ref RPC_ERRORS_TOTAL: IntCounterVec = IntCounterVec::new(
+            Opts::new("rpc_errors_total", "Total number of RPC errors by method"),
+            &["method", "error_type"]
         )
-        .buckets(vec![0.0, 0.25, 0.5, 0.75, 1.0]),
-        &["corridor"]
-    )
-    .expect("Failed to register stellar_corridor_reliability histogram");
-    // Ledger ingestion (#2767)
-    pub static ref INGESTION_LAG_LEDGERS: IntGauge = IntGauge::new(
-        "ingestion_lag_ledgers",
-        "Ledgers between the network head and the last committed ingestion cursor"
-    )
-    .expect("Failed to register ingestion_lag_ledgers gauge");
-    pub static ref INGESTION_BATCH_SIZE: IntGauge = IntGauge::new(
-        "ingestion_batch_size",
-        "Current adaptive (AIMD) getLedgers batch size used by ledger ingestion"
-    )
-    .expect("Failed to register ingestion_batch_size gauge");
-    // Unrecoverable backfill ranges outside RPC retention (#2770)
-    pub static ref BACKFILL_UNRECOVERABLE_RANGES_TOTAL: IntCounter = IntCounter::new(
-        "backfill_unrecoverable_ranges_total",
-        "Backfill ranges found outside the RPC event retention window"
-    )
-    .expect("Failed to register backfill_unrecoverable_ranges_total counter");
-    // Price feed / oracle staleness metrics
-    pub static ref PRICE_FEED_STALE_ASSETS: IntGaugeVec = IntGaugeVec::new(
-        Opts::new(
-            "price_feed_stale_assets",
-            "Per-asset oracle staleness indicator (1 = stale, 0 = fresh)"
-        ),
-        &["asset"]
-    )
-    .expect("Failed to register price_feed_stale_assets gauge");
+        .expect("Failed to register rpc_errors_total counter");
+        pub static ref BACKGROUND_JOBS_TOTAL: IntCounter = IntCounter::new(
+            "background_jobs_total",
+            "Total number of background jobs executed"
+        )
+        .expect("Failed to register background_jobs_total counter");
+        pub static ref ACTIVE_CONNECTIONS: IntGauge = IntGauge::new(
+            "active_connections",
+            "Number of active websocket connections"
+        )
+        .expect("Failed to register active_connections gauge");
+        /// Number of unscanned ledger ranges inside the scanned span (#2765).
+        pub static ref GAP_COUNT: IntGaugeVec = IntGaugeVec::new(
+            Opts::new("gap_count", "Number of ledger scan gaps by network"),
+            &["network"]
+        )
+        .expect("Failed to register gap_count gauge");
+        /// Number of unscanned ledgers inside the scanned span (#2765).
+        pub static ref GAP_LEDGERS_TOTAL: IntGaugeVec = IntGaugeVec::new(
+            Opts::new("gap_ledgers_total", "Number of ledgers inside scan gaps by network"),
+            &["network"]
+        )
+        .expect("Failed to register gap_ledgers_total gauge");
+        pub static ref CORRIDORS_TRACKED: IntGauge =
+            IntGauge::new("corridors_tracked", "Number of tracked corridors")
+                .expect("Failed to register corridors_tracked gauge");
+        pub static ref HTTP_IN_FLIGHT_REQUESTS: IntGauge = IntGauge::new(
+            "http_in_flight_requests",
+            "Number of in-flight HTTP requests"
+        )
+        .expect("Failed to register http_in_flight_requests gauge");
+        pub static ref DB_POOL_SIZE: IntGauge =
+            IntGauge::new("db_pool_size", "Total database pool connections")
+                .expect("Failed to register db_pool_size gauge");
+        pub static ref DB_POOL_IDLE: IntGauge =
+            IntGauge::new("db_pool_idle", "Idle database pool connections")
+                .expect("Failed to register db_pool_idle gauge");
+        pub static ref DB_POOL_ACTIVE: IntGauge =
+            IntGauge::new("db_pool_active", "Active database pool connections")
+                .expect("Failed to register db_pool_active gauge");
+        pub static ref DB_POOL_CONNECTIONS_ACTIVE: IntGauge = IntGauge::new(
+            "db_pool_connections_active",
+            "Number of active database pool connections"
+        )
+        .expect("Failed to register db_pool_connections_active gauge");
+        pub static ref DB_POOL_CONNECTIONS_IDLE: IntGauge = IntGauge::new(
+            "db_pool_connections_idle",
+            "Number of idle database pool connections"
+        )
+        .expect("Failed to register db_pool_connections_idle gauge");
+        pub static ref DB_POOL_UTILIZATION: IntGauge = IntGauge::new(
+            "db_pool_utilization",
+            "Database pool utilization ratio (active / total)"
+        )
+        .expect("Failed to register db_pool_utilization gauge");
+        pub static ref DB_POOL_WAIT_TIME_SECONDS: Histogram = Histogram::with_opts(
+            HistogramOpts::new(
+                "db_pool_wait_time_seconds",
+                "Time spent waiting for a database pool connection"
+            )
+            .buckets(vec![
+                0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0
+            ])
+        )
+        .expect("Failed to register db_pool_wait_time_seconds histogram");
+        pub static ref DB_POOL_ERRORS_TOTAL: IntCounterVec = IntCounterVec::new(
+            Opts::new(
+                "db_pool_errors_total",
+                "Total number of database pool errors by kind"
+            ),
+            &["kind"]
+        )
+        .expect("Failed to register db_pool_errors_total counter");
+        pub static ref HTTP_REQUEST_SLO_VIOLATIONS: IntCounterVec = IntCounterVec::new(
+            Opts::new(
+                "http_request_slo_violations_total",
+                "Total number of HTTP requests exceeding SLO targets"
+            ),
+            &["endpoint", "slo_target_ms"]
+        )
+        .expect("Failed to register http_request_slo_violations_total counter");
+        pub static ref HTTP_RESPONSES_COMPRESSED_TOTAL: IntCounter = IntCounter::new(
+            "http_responses_compressed_total",
+            "Total number of HTTP responses sent with compression (Content-Encoding set)"
+        )
+        .expect("Failed to register http_responses_compressed_total counter");
+        pub static ref DB_SLOW_QUERIES_TOTAL: IntCounterVec = IntCounterVec::new(
+            Opts::new(
+                "db_slow_queries_total",
+                "Total number of slow database queries exceeding the configured threshold"
+            ),
+            &["operation"]
+        )
+        .expect("Failed to register db_slow_queries_total counter");
+        pub static ref DB_QUERY_DURATION_BY_OPERATION: HistogramVec = HistogramVec::new(
+            HistogramOpts::new(
+                "db_query_duration_by_operation_seconds",
+                "Database query duration in seconds per operation"
+            )
+            .buckets(vec![
+                0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0
+            ]),
+            &["operation", "status"]
+        )
+        .expect("Failed to register db_query_duration_by_operation_seconds histogram");
+        pub static ref BACKUP_VERIFICATIONS_TOTAL: IntCounterVec = IntCounterVec::new(
+            Opts::new(
+                "backup_verifications_total",
+                "Total number of backup verification attempts"
+            ),
+            &["result"]
+        )
+        .expect("Failed to register backup_verifications_total counter");
+        pub static ref AUTH_SECURITY_EVENTS_TOTAL: IntCounterVec = IntCounterVec::new(
+            Opts::new(
+                "auth_security_events_total",
+                "Authentication security events (failures, lockouts, brute-force alerts) by endpoint"
+            ),
+            &["endpoint", "event"]
+        )
+        .expect("Failed to register auth_security_events_total counter");
+        pub static ref BACKUP_LAST_SUCCESS_TIMESTAMP_SECONDS: IntGauge = IntGauge::new(
+            "backup_last_success_timestamp_seconds",
+            "Unix time of the most recent backup that passed verification"
+        )
+        .expect("Failed to register backup_last_success_timestamp_seconds gauge");
+        pub static ref BACKUP_SIZE_BYTES: IntGauge = IntGauge::new(
+            "backup_size_bytes",
+            "Size of the most recent backup in bytes"
+        )
+        .expect("Failed to register backup_size_bytes gauge");
+        // Stellar-specific metrics
+        pub static ref STELLAR_LEDGER_LAG_SECONDS: IntGauge = IntGauge::new(
+            "stellar_ledger_lag_seconds",
+            "Stellar ledger lag in seconds"
+        )
+        .expect("Failed to register stellar_ledger_lag_seconds gauge");
+        pub static ref STELLAR_TRANSACTION_SUCCESS_RATE: Histogram = Histogram::with_opts(
+            HistogramOpts::new(
+                "stellar_transaction_success_rate",
+                "Stellar transaction success rate (rolling 5 minutes)"
+            )
+            .buckets(vec![0.0, 0.25, 0.5, 0.75, 1.0])
+        )
+        .expect("Failed to register stellar_transaction_success_rate histogram");
+        pub static ref STELLAR_ANCHOR_HEALTH: IntGaugeVec = IntGaugeVec::new(
+            Opts::new("stellar_anchor_health", "Stellar anchor health (0/1)"),
+            &["anchor"]
+        )
+        .expect("Failed to register stellar_anchor_health gauge");
+        pub static ref STELLAR_CORRIDOR_RELIABILITY: HistogramVec = HistogramVec::new(
+            HistogramOpts::new(
+                "stellar_corridor_reliability",
+                "Stellar corridor reliability (rolling 24 hours)"
+            )
+            .buckets(vec![0.0, 0.25, 0.5, 0.75, 1.0]),
+            &["corridor"]
+        )
+        .expect("Failed to register stellar_corridor_reliability histogram");
+        // Ledger ingestion (#2767)
+        pub static ref INGESTION_LAG_LEDGERS: IntGauge = IntGauge::new(
+            "ingestion_lag_ledgers",
+            "Ledgers between the network head and the last committed ingestion cursor"
+        )
+        .expect("Failed to register ingestion_lag_ledgers gauge");
+        pub static ref INGESTION_BATCH_SIZE: IntGauge = IntGauge::new(
+            "ingestion_batch_size",
+            "Current adaptive (AIMD) getLedgers batch size used by ledger ingestion"
+        )
+        .expect("Failed to register ingestion_batch_size gauge");
+        // Unrecoverable backfill ranges outside RPC retention (#2770)
+        pub static ref BACKFILL_UNRECOVERABLE_RANGES_TOTAL: IntCounter = IntCounter::new(
+            "backfill_unrecoverable_ranges_total",
+            "Backfill ranges found outside the RPC event retention window"
+        )
+        .expect("Failed to register backfill_unrecoverable_ranges_total counter");
+        // Price feed / oracle staleness metrics
+        pub static ref PRICE_FEED_STALE_ASSETS: IntGaugeVec = IntGaugeVec::new(
+            Opts::new(
+                "price_feed_stale_assets",
+                "Per-asset oracle staleness indicator (1 = stale, 0 = fresh)"
+            ),
+            &["asset"]
+        )
+        .expect("Failed to register price_feed_stale_assets gauge");
+    }
 }
 
-pub fn init_metrics() {
-    // Metrics built via `X::new(...)` aren't auto-registered anywhere (unlike the
-    // `register_x!` macros), so without this, both `/metrics` (below) and
-    // `job_monitoring::get_job_metrics` — which both gather from `REGISTRY` — would
-    // silently return empty output. `register()` errors (e.g. double-registration
-    // when this is called more than once, such as across tests) are ignored, since
-    // registration is idempotent for our purposes.
+/// Why metric registration failed.
+#[derive(Debug)]
+pub enum MetricsInitError {
+    /// `try_init_metrics` was already called successfully in this process.
+    AlreadyInitialized,
+    /// The registry rejected a metric (e.g. a name collision).
+    Register {
+        metric: &'static str,
+        source: prometheus::Error,
+    },
+}
+
+impl std::fmt::Display for MetricsInitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AlreadyInitialized => f.write_str("metrics already initialized"),
+            Self::Register { metric, source } => {
+                write!(f, "failed to register metric {metric}: {source}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for MetricsInitError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::AlreadyInitialized => None,
+            Self::Register { source, .. } => Some(source),
+        }
+    }
+}
+
+static METRICS_INITIALIZED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Register every metric in [`REGISTRY`] exactly once.
+///
+/// Metrics built via `X::new(...)` aren't auto-registered anywhere (unlike
+/// the `register_x!` macros), so without this both `/metrics` and
+/// `job_monitoring::get_job_metrics` would return empty output.
+///
+/// # Errors
+/// [`MetricsInitError::AlreadyInitialized`] on a second call, or
+/// [`MetricsInitError::Register`] if the registry rejects a metric.
+pub fn try_init_metrics() -> Result<(), MetricsInitError> {
+    use std::sync::atomic::Ordering;
+    if METRICS_INITIALIZED
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err(MetricsInitError::AlreadyInitialized);
+    }
     macro_rules! register_all {
-        ($($metric:expr),+ $(,)?) => {
-            $( let _ = REGISTRY.register(Box::new($metric.clone())); )+
+        ($($metric:ident),+ $(,)?) => {
+            $(
+                match REGISTRY.register(Box::new($metric.clone())) {
+                    // Registered earlier by another path (e.g. a test
+                    // registry reuse): same collector, nothing to do.
+                    Ok(()) | Err(prometheus::Error::AlreadyReg) => {}
+                    Err(source) => {
+                        return Err(MetricsInitError::Register {
+                            metric: stringify!($metric),
+                            source,
+                        });
+                    }
+                }
+            )+
         };
     }
     register_all!(
@@ -326,6 +401,16 @@ pub fn init_metrics() {
         INGESTION_BATCH_SIZE,
         BACKFILL_UNRECOVERABLE_RANGES_TOTAL,
     );
+    Ok(())
+}
+
+/// Infallible wrapper used at startup and in tests: logs instead of
+/// panicking, and treats a repeated call as a no-op.
+pub fn init_metrics() {
+    match try_init_metrics() {
+        Ok(()) | Err(MetricsInitError::AlreadyInitialized) => {}
+        Err(e) => tracing::error!("metrics initialization failed: {e}"),
+    }
 }
 
 pub fn metrics_handler() -> Response {
@@ -588,6 +673,25 @@ mod tests {
         Router,
     };
     use tower::ServiceExt;
+
+    #[test]
+    fn all_metric_definitions_are_valid() {
+        // Forces every lazy definition; a bad name/bucket fails here, not in prod.
+        init_metrics();
+        let families = REGISTRY.gather();
+        assert!(families.iter().any(|f| f.name() == "http_requests_total"));
+    }
+
+    #[test]
+    fn double_init_returns_an_error_instead_of_panicking() {
+        init_metrics();
+        assert!(matches!(
+            try_init_metrics(),
+            Err(MetricsInitError::AlreadyInitialized)
+        ));
+        // The infallible wrapper stays a no-op.
+        init_metrics();
+    }
 
     #[tokio::test]
     async fn metrics_endpoint_contains_rpc_and_cache_metrics() {
