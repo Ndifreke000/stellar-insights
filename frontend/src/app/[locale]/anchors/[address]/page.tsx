@@ -4,7 +4,7 @@ import { getAddressValidationError } from "@/lib/address";
 import { AnchorHeader } from "@/components/anchors/AnchorHeader";
 import { AssetPortfolio } from "@/components/anchors/AssetPortfolio";
 import { ReliabilityTrend } from "@/components/charts/ReliabilityTrend";
-import { AlertCircle, Clock, XCircle } from "lucide-react";
+import { AlertCircle, Clock, RefreshCw, XCircle } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import { BackButton } from "@/components/ui/BackButton";
 import { useAnchorDetail } from "@/lib/react-query/queries";
@@ -30,7 +30,7 @@ function AnchorDetailPageContent({
   if (loading) {
     return (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="animate-pulse">
+        <div className="animate-pulse" role="status" aria-label="Loading anchor details">
           <div className="h-4 w-32 bg-slate-800 rounded mb-6"></div>
           <div className="h-32 bg-slate-800 rounded-xl mb-8"></div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
@@ -54,12 +54,25 @@ function AnchorDetailPageContent({
         <p className="text-slate-400 mb-6 max-w-md">
           {error || "Anchor not found."}
         </p>
-        <Link
-          href="/anchors"
-          className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg transition-colors font-medium text-sm"
-        >
-          Return to Anchors List
-        </Link>
+        <div className="flex gap-3">
+          {!validationError && (
+            <button
+              type="button"
+              onClick={() => query.refetch()}
+              disabled={query.isFetching}
+              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-lg transition-colors font-medium text-sm flex items-center gap-2"
+            >
+              <RefreshCw className={`w-4 h-4 ${query.isFetching ? "animate-spin" : ""}`} />
+              Retry
+            </button>
+          )}
+          <Link
+            href="/anchors"
+            className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg transition-colors font-medium text-sm"
+          >
+            Return to Anchors List
+          </Link>
+        </div>
       </div>
     );
   }
