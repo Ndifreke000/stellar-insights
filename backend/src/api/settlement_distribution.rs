@@ -51,20 +51,101 @@ pub struct SettlementDistributionResponse {
 
 // ── DB row helpers ──────────────────────────────────────────────────────────
 
+/// One hourly settlement-latency sample for a corridor.
 #[derive(Debug, sqlx::FromRow)]
-struct CorridorPercentileRow {
+struct SampleRow {
     corridor_key: String,
-    sample_count: i64,
-    avg_ms: f64,
-    min_ms: f64,
-    max_ms: f64,
+    bucket: String,
+    value_ms: f64,
 }
 
-#[derive(Debug, sqlx::FromRow)]
-struct TrendRow {
-    bucket: String,
-    avg_ms: f64,
-    sample_count: i64,
+// ── Percentiles ─────────────────────────────────────────────────────────────
+
+/// Percentile of an **ascending-sorted** slice using linear interpolation
+/// between closest ranks (Hyndman & Fan type 7 — the default in NumPy,
+/// R and Excel `PERCENTILE.INC`).
+///
+/// For `n` samples the rank is `h = (n - 1) * p / 100`; the result is
+/// `x[floor(h)] + (h - floor(h)) * (x[floor(h) + 1] - x[floor(h)])`.
+///
+/// * empty input → `0.0` (the response schema has no "missing" value)
+/// * single value → that value for every `p`
+/// * `p` is clamped to `[0, 100]`
+pub fn percentile(sorted: &[f64], p: f64) -> f64 {
+    match sorted.len() {
+        0 => 0.0,
+        1 => sorted[0],
+        n => {
+            let h = (n - 1) as f64 * (p.clamp(0.0, 100.0) / 100.0);
+            let lo = h.floor() as usize;
+            let hi = (lo + 1).min(n - 1);
+            sorted[lo] + (h - lo as f64) * (sorted[hi] - sorted[lo])
+        }
+    }
+}
+
+/// p50/p95/p99, mean, min, max and outlier count (> p99 × 1.5) for samples.
+fn summarize(mut values: Vec<f64>) -> (f64, f64, f64, f64, f64, f64, i64) {
+    if values.is_empty() {
+        return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0);
+    }
+    values.sort_by(f64::total_cmp);
+    let (p50, p95, p99) = (
+        percentile(&values, 50.0),
+        percentile(&values, 95.0),
+        percentile(&values, 99.0),
+    );
+    let avg = values.iter().sum::<f64>() / values.len() as f64;
+    let outliers = values.iter().filter(|v| **v > p99 * 1.5).count() as i64;
+    (p50, p95, p99, avg, values[0], values[values.len() - 1], outliers)
+}
+
+/// Build the response from raw samples: per-corridor percentiles (top 20 by
+/// mean latency), hourly network trend, and network-wide percentiles over all
+/// samples (not an average of corridor percentiles).
+fn build_distribution(samples: Vec<SampleRow>) -> SettlementDistributionResponse {
+    use std::collections::BTreeMap;
+    let mut by_corridor: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    let mut by_bucket: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    let mut all = Vec::with_capacity(samples.len());
+    for s in samples {
+        by_corridor.entry(s.corridor_key).or_default().push(s.value_ms);
+        by_bucket.entry(s.bucket).or_default().push(s.value_ms);
+        all.push(s.value_ms);
+    }
+
+    let mut corridors: Vec<CorridorSettlementPercentiles> = by_corridor
+        .into_iter()
+        .map(|(corridor_key, values)| {
+            let sample_count = values.len() as i64;
+            let (p50, p95, p99, avg, min, max, outliers) = summarize(values);
+            CorridorSettlementPercentiles {
+                corridor_key,
+                sample_count,
+                p50_ms: p50,
+                p95_ms: p95,
+                p99_ms: p99,
+                avg_ms: avg,
+                min_ms: min,
+                max_ms: max,
+                outlier_count: outliers,
+            }
+        })
+        .collect();
+    corridors.sort_by(|a, b| b.avg_ms.total_cmp(&a.avg_ms));
+    corridors.truncate(20);
+
+    let trend = by_bucket
+        .into_iter()
+        .map(|(bucket, values)| {
+            let sample_count = values.len() as i64;
+            let (p50, p95, p99, ..) = summarize(values);
+            SettlementTrendPoint { bucket, p50_ms: p50, p95_ms: p95, p99_ms: p99, sample_count }
+        })
+        .collect();
+
+    let (network_p50_ms, network_p95_ms, network_p99_ms, ..) = summarize(all);
+    SettlementDistributionResponse { corridors, trend, network_p50_ms, network_p95_ms, network_p99_ms }
 }
 
 // ── Handler ─────────────────────────────────────────────────────────────────
@@ -105,109 +186,25 @@ pub async fn settlement_distribution(
 async fn query_settlement_distribution(
     app_state: &AppState,
 ) -> Result<SettlementDistributionResponse, anyhow::Error> {
-    let pool = app_state.db.pool();
-
-    // Per-corridor aggregate from corridor_metrics_hourly
-    // SQLite lacks built-in percentile functions; we approximate via avg/min/max
-    // and derive p50≈avg, p95≈avg+(max-avg)*0.95, p99≈avg+(max-avg)*0.99.
-    let rows = sqlx::query_as::<_, CorridorPercentileRow>(
+    // SQLite has no percentile functions, so fetch the hourly samples for the
+    // last 7 days and compute exact percentiles in Rust (see `percentile`).
+    let samples = sqlx::query_as::<_, SampleRow>(
         r"
         SELECT
             corridor_key,
-            COUNT(*) AS sample_count,
-            COALESCE(AVG(avg_settlement_latency_ms), 0.0) AS avg_ms,
-            COALESCE(MIN(avg_settlement_latency_ms), 0.0) AS min_ms,
-            COALESCE(MAX(avg_settlement_latency_ms), 0.0) AS max_ms
-        FROM corridor_metrics_hourly
-        WHERE hour_bucket >= datetime('now', '-7 days')
-          AND avg_settlement_latency_ms IS NOT NULL
-          AND avg_settlement_latency_ms > 0
-        GROUP BY corridor_key
-        ORDER BY avg_ms DESC
-        LIMIT 20
-        ",
-    )
-    .fetch_all(pool)
-    .await
-    .unwrap_or_default();
-
-    let corridors: Vec<CorridorSettlementPercentiles> = rows
-        .iter()
-        .map(|r| {
-            let spread = r.max_ms - r.avg_ms;
-            let p50 = r.avg_ms;
-            let p95 = r.avg_ms + spread * 0.95;
-            let p99 = r.avg_ms + spread * 0.99;
-            let outlier_threshold = p99 * 1.5;
-            // Estimate outlier count as a fraction of sample_count
-            let outlier_count = ((r.sample_count as f64)
-                * (r.max_ms / outlier_threshold.max(1.0) - 1.0).max(0.0)
-                * 0.05)
-                .round() as i64;
-            CorridorSettlementPercentiles {
-                corridor_key: r.corridor_key.clone(),
-                sample_count: r.sample_count,
-                p50_ms: p50,
-                p95_ms: p95,
-                p99_ms: p99,
-                avg_ms: r.avg_ms,
-                min_ms: r.min_ms,
-                max_ms: r.max_ms,
-                outlier_count,
-            }
-        })
-        .collect();
-
-    // Hourly trend (network-wide)
-    let trend_rows = sqlx::query_as::<_, TrendRow>(
-        r"
-        SELECT
             strftime('%Y-%m-%dT%H:00:00', hour_bucket) AS bucket,
-            COALESCE(AVG(avg_settlement_latency_ms), 0.0) AS avg_ms,
-            COUNT(*) AS sample_count
+            avg_settlement_latency_ms AS value_ms
         FROM corridor_metrics_hourly
         WHERE hour_bucket >= datetime('now', '-7 days')
           AND avg_settlement_latency_ms IS NOT NULL
           AND avg_settlement_latency_ms > 0
-        GROUP BY bucket
-        ORDER BY bucket ASC
         ",
     )
-    .fetch_all(pool)
+    .fetch_all(app_state.db.pool())
     .await
     .unwrap_or_default();
 
-    let trend: Vec<SettlementTrendPoint> = trend_rows
-        .into_iter()
-        .map(|r| {
-            let spread = r.avg_ms * 0.6; // estimate spread as 60 % of avg
-            SettlementTrendPoint {
-                bucket: r.bucket,
-                p50_ms: r.avg_ms,
-                p95_ms: r.avg_ms + spread * 0.95,
-                p99_ms: r.avg_ms + spread * 0.99,
-                sample_count: r.sample_count,
-            }
-        })
-        .collect();
-
-    // Network-wide percentiles
-    let (network_p50, network_p95, network_p99) = if corridors.is_empty() {
-        (0.0, 0.0, 0.0)
-    } else {
-        let avg: f64 = corridors.iter().map(|c| c.p50_ms).sum::<f64>() / corridors.len() as f64;
-        let p95: f64 = corridors.iter().map(|c| c.p95_ms).sum::<f64>() / corridors.len() as f64;
-        let p99: f64 = corridors.iter().map(|c| c.p99_ms).sum::<f64>() / corridors.len() as f64;
-        (avg, p95, p99)
-    };
-
-    Ok(SettlementDistributionResponse {
-        corridors,
-        trend,
-        network_p50_ms: network_p50,
-        network_p95_ms: network_p95,
-        network_p99_ms: network_p99,
-    })
+    Ok(build_distribution(samples))
 }
 
 /// Static fallback when the DB is unavailable or empty
@@ -280,4 +277,97 @@ pub fn routes(app_state: AppState) -> Router {
     Router::new()
         .route("/settlement-distribution", get(settlement_distribution))
         .with_state(app_state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: f64, b: f64) {
+        assert!((a - b).abs() < 1e-9, "expected {b}, got {a}");
+    }
+
+    #[test]
+    fn percentile_matches_numpy_linear_reference() {
+        // numpy.percentile([1..=10], [50, 95, 99]) == [5.5, 9.55, 9.91]
+        let v: Vec<f64> = (1..=10).map(f64::from).collect();
+        close(percentile(&v, 50.0), 5.5);
+        close(percentile(&v, 95.0), 9.55);
+        close(percentile(&v, 99.0), 9.91);
+        close(percentile(&v, 0.0), 1.0);
+        close(percentile(&v, 100.0), 10.0);
+    }
+
+    #[test]
+    fn percentile_on_skewed_dataset() {
+        // numpy.percentile([100,200,300,400,10000], [50,95,99]) == [300, 8080, 9616]
+        let v = [100.0, 200.0, 300.0, 400.0, 10_000.0];
+        close(percentile(&v, 50.0), 300.0);
+        close(percentile(&v, 95.0), 8080.0);
+        close(percentile(&v, 99.0), 9616.0);
+    }
+
+    #[test]
+    fn percentile_handles_empty_single_and_out_of_range() {
+        close(percentile(&[], 95.0), 0.0);
+        close(percentile(&[42.0], 1.0), 42.0);
+        close(percentile(&[42.0], 99.0), 42.0);
+        close(percentile(&[1.0, 2.0], 150.0), 2.0);
+        close(percentile(&[1.0, 2.0], -5.0), 1.0);
+    }
+
+    fn row(corridor: &str, bucket: &str, value_ms: f64) -> SampleRow {
+        SampleRow { corridor_key: corridor.into(), bucket: bucket.into(), value_ms }
+    }
+
+    #[test]
+    fn build_distribution_computes_per_corridor_trend_and_network() {
+        let mut samples: Vec<SampleRow> =
+            (1..=10).map(|i| row("A->B", "2026-01-01T00:00:00", f64::from(i))).collect();
+        samples.push(row("C->D", "2026-01-01T01:00:00", 50.0));
+
+        let r = build_distribution(samples);
+        // Sorted by mean latency, descending.
+        assert_eq!(r.corridors[0].corridor_key, "C->D");
+        let c = &r.corridors[0];
+        assert_eq!(c.sample_count, 1);
+        close(c.p50_ms, 50.0);
+        close(c.p99_ms, 50.0);
+
+        let a = &r.corridors[1];
+        assert_eq!(a.sample_count, 10);
+        close(a.p50_ms, 5.5);
+        close(a.p95_ms, 9.55);
+        close(a.min_ms, 1.0);
+        close(a.max_ms, 10.0);
+        assert_eq!(a.outlier_count, 0);
+
+        assert_eq!(r.trend.len(), 2);
+        assert_eq!(r.trend[0].sample_count, 10);
+        // Network percentile is over all 11 samples, not an average of corridors.
+        close(r.network_p50_ms, 6.0);
+    }
+
+    #[test]
+    fn build_distribution_empty_input_is_all_zero() {
+        let r = build_distribution(Vec::new());
+        assert!(r.corridors.is_empty());
+        assert!(r.trend.is_empty());
+        close(r.network_p50_ms, 0.0);
+        close(r.network_p99_ms, 0.0);
+    }
+
+    #[test]
+    fn outliers_are_samples_above_one_and_a_half_p99() {
+        // 200 samples at 10ms plus one 1000ms spike: p99 (rank 198) is 10ms,
+        // so only the spike exceeds 1.5 × p99.
+        let mut samples: Vec<SampleRow> = (0..200).map(|_| row("X", "b", 10.0)).collect();
+        samples.push(row("X", "b", 1000.0));
+        let c = &build_distribution(samples).corridors[0];
+        close(c.p99_ms, 10.0);
+        assert_eq!(c.outlier_count, 1);
+
+        let flat = build_distribution((0..3).map(|_| row("Y", "b", 10.0)).collect());
+        assert_eq!(flat.corridors[0].outlier_count, 0);
+    }
 }
