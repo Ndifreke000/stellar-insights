@@ -187,12 +187,267 @@ pub trait HistoricalEventSource: Send + Sync {
     ) -> Result<Vec<IndexedEvent>>;
 }
 
-/// Stub for a Galexie / S3 ledger-meta source. Configured with the bucket
-/// URL; decoding `LedgerCloseMeta` batches is not implemented yet, so every
-/// call fails and the range stays flagged as unrecoverable (never covered).
+/// Default Galexie datastore schema (`ledgers_per_file`, `files_per_partition`).
+pub const GALEXIE_DEFAULT_LEDGERS_PER_FILE: u32 = 1;
+pub const GALEXIE_DEFAULT_FILES_PER_PARTITION: u32 = 64_000;
+/// Batch files fetched concurrently from the bucket.
+const GALEXIE_FETCH_CONCURRENCY: usize = 8;
+
+/// Errors from [`GalexieS3Source`]. `is_retryable` tells callers whether the
+/// range may succeed on a later attempt (missing object, 5xx, network) or
+/// will never decode as-is (bad XDR, wrong ledger in a batch).
+#[derive(Debug, thiserror::Error)]
+pub enum GalexieError {
+    #[error("batch object {key} not found in bucket")]
+    ObjectMissing { key: String },
+    #[error("fetching {key} failed: HTTP {status}")]
+    Http { key: String, status: u16 },
+    #[error("fetching {key} failed: {source}")]
+    Network {
+        key: String,
+        #[source]
+        source: reqwest::Error,
+    },
+    #[error("decoding {key} failed: {reason}")]
+    Decode { key: String, reason: String },
+}
+
+impl GalexieError {
+    #[must_use]
+    pub fn is_retryable(&self) -> bool {
+        match self {
+            Self::ObjectMissing { .. } | Self::Network { .. } => true,
+            Self::Http { status, .. } => *status == 429 || *status >= 500,
+            Self::Decode { .. } => false,
+        }
+    }
+}
+
+/// Historical source backed by a Galexie ledger-meta export (#2984).
+///
+/// Galexie writes zstd-compressed XDR `LedgerCloseMetaBatch` objects to a
+/// bucket using the datastore schema
+/// `{partition}/{file}.xdr.zstd`, where
+/// `partition = "%08X--{pstart}-{pend}"` (omitted when
+/// `files_per_partition == 1`) and `file = "%08X--{fstart}[-{fend}]"`, the
+/// hex prefix being `u32::MAX - start` so objects sort newest-first.
+///
+/// `bucket_url` is an HTTP(S) base URL of the export (e.g. a public
+/// `https://<bucket>.s3.amazonaws.com/<prefix>` or
+/// `https://storage.googleapis.com/<bucket>/<prefix>`); `s3://` and `gs://`
+/// URLs are mapped to those public endpoints.
 #[derive(Debug, Clone)]
 pub struct GalexieS3Source {
     pub bucket_url: String,
+    pub ledgers_per_file: u32,
+    pub files_per_partition: u32,
+    client: reqwest::Client,
+}
+
+impl GalexieS3Source {
+    #[must_use]
+    pub fn new(bucket_url: impl Into<String>) -> Self {
+        Self::with_schema(
+            bucket_url,
+            GALEXIE_DEFAULT_LEDGERS_PER_FILE,
+            GALEXIE_DEFAULT_FILES_PER_PARTITION,
+        )
+    }
+
+    #[must_use]
+    pub fn with_schema(
+        bucket_url: impl Into<String>,
+        ledgers_per_file: u32,
+        files_per_partition: u32,
+    ) -> Self {
+        Self {
+            bucket_url: bucket_url.into(),
+            ledgers_per_file: ledgers_per_file.max(1),
+            files_per_partition: files_per_partition.max(1),
+            client: reqwest::Client::new(),
+        }
+    }
+
+    /// Build from `GALEXIE_BUCKET_URL` (plus optional
+    /// `GALEXIE_LEDGERS_PER_FILE` / `GALEXIE_FILES_PER_PARTITION`).
+    #[must_use]
+    pub fn from_env() -> Option<Self> {
+        let url = std::env::var("GALEXIE_BUCKET_URL").ok().filter(|u| !u.is_empty())?;
+        let num = |k: &str, d: u32| {
+            std::env::var(k)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(d)
+        };
+        Some(Self::with_schema(
+            url,
+            num("GALEXIE_LEDGERS_PER_FILE", GALEXIE_DEFAULT_LEDGERS_PER_FILE),
+            num("GALEXIE_FILES_PER_PARTITION", GALEXIE_DEFAULT_FILES_PER_PARTITION),
+        ))
+    }
+
+    fn file_start(&self, ledger: u32) -> u32 {
+        (ledger / self.ledgers_per_file) * self.ledgers_per_file
+    }
+
+    /// Object key of the batch file containing `ledger`.
+    #[must_use]
+    pub fn object_key(&self, ledger: u32) -> String {
+        let mut key = String::new();
+        if self.files_per_partition > 1 {
+            let size = self.ledgers_per_file.saturating_mul(self.files_per_partition);
+            let pstart = (ledger / size) * size;
+            let pend = pstart.saturating_add(size - 1);
+            key.push_str(&format!("{:08X}--{pstart}-{pend}/", u32::MAX - pstart));
+        }
+        let fstart = self.file_start(ledger);
+        let fend = fstart.saturating_add(self.ledgers_per_file - 1);
+        key.push_str(&format!("{:08X}--{fstart}", u32::MAX - fstart));
+        if fstart != fend {
+            key.push_str(&format!("-{fend}"));
+        }
+        key.push_str(".xdr.zstd");
+        key
+    }
+
+    fn base_url(&self) -> String {
+        let url = self.bucket_url.trim_end_matches('/');
+        if let Some(rest) = url.strip_prefix("s3://") {
+            let (bucket, prefix) = rest.split_once('/').unwrap_or((rest, ""));
+            let base = format!("https://{bucket}.s3.amazonaws.com");
+            if prefix.is_empty() { base } else { format!("{base}/{prefix}") }
+        } else if let Some(rest) = url.strip_prefix("gs://") {
+            format!("https://storage.googleapis.com/{rest}")
+        } else {
+            url.to_string()
+        }
+    }
+
+    async fn fetch_batch(
+        &self,
+        key: String,
+    ) -> std::result::Result<stellar_xdr::curr::LedgerCloseMetaBatch, GalexieError> {
+        let url = format!("{}/{key}", self.base_url());
+        let resp = self
+            .client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|source| GalexieError::Network { key: key.clone(), source })?;
+        let status = resp.status().as_u16();
+        if status == 404 {
+            return Err(GalexieError::ObjectMissing { key });
+        }
+        if !resp.status().is_success() {
+            return Err(GalexieError::Http { key, status });
+        }
+        let body = resp
+            .bytes()
+            .await
+            .map_err(|source| GalexieError::Network { key: key.clone(), source })?;
+        decode_galexie_batch(&body).map_err(|reason| GalexieError::Decode { key, reason })
+    }
+}
+
+/// Decode one zstd-compressed XDR `LedgerCloseMetaBatch` object.
+pub fn decode_galexie_batch(
+    compressed: &[u8],
+) -> std::result::Result<stellar_xdr::curr::LedgerCloseMetaBatch, String> {
+    use stellar_xdr::curr::{LedgerCloseMetaBatch, Limits, ReadXdr};
+    let raw = zstd::stream::decode_all(compressed).map_err(|e| format!("zstd: {e}"))?;
+    LedgerCloseMetaBatch::from_xdr(raw, Limits::none()).map_err(|e| format!("xdr: {e}"))
+}
+
+/// Extract Soroban contract events from one `LedgerCloseMeta`, optionally
+/// restricted to `contract_id` (a `C…` strkey).
+#[must_use]
+pub fn events_from_ledger_close_meta(
+    meta: &stellar_xdr::curr::LedgerCloseMeta,
+    contract_id: Option<&str>,
+) -> Vec<IndexedEvent> {
+    use stellar_xdr::curr::{
+        ContractEvent, ContractEventBody, ContractEventType, LedgerCloseMeta, ScVal,
+        TransactionMeta,
+    };
+
+    let (header, txs): (_, Vec<(&[u8; 32], &TransactionMeta)>) = match meta {
+        LedgerCloseMeta::V0(_) => return Vec::new(), // pre-Soroban
+        LedgerCloseMeta::V1(m) => (
+            &m.ledger_header.header,
+            m.tx_processing
+                .iter()
+                .map(|t| (&t.result.transaction_hash.0, &t.tx_apply_processing))
+                .collect(),
+        ),
+        LedgerCloseMeta::V2(m) => (
+            &m.ledger_header.header,
+            m.tx_processing
+                .iter()
+                .map(|t| (&t.result.transaction_hash.0, &t.tx_apply_processing))
+                .collect(),
+        ),
+    };
+    let ledger = u64::from(header.ledger_seq);
+    let close_time = header.scp_value.close_time.0;
+    let created_at = DateTime::<Utc>::from_timestamp(i64::try_from(close_time).unwrap_or(0), 0)
+        .unwrap_or_else(Utc::now);
+
+    let mut out = Vec::new();
+    for (tx_hash, tx_meta) in txs {
+        // (op_index, events) per operation.
+        let per_op: Vec<(usize, &[ContractEvent])> = match tx_meta {
+            TransactionMeta::V3(v3) => v3
+                .soroban_meta
+                .as_ref()
+                .map(|s| vec![(0, s.events.as_slice())])
+                .unwrap_or_default(),
+            TransactionMeta::V4(v4) => v4
+                .operations
+                .iter()
+                .enumerate()
+                .map(|(i, op)| (i, op.events.as_slice()))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let tx_hash_hex = hex::encode(tx_hash);
+
+        for (op_index, events) in per_op {
+            for (event_index, event) in events.iter().enumerate() {
+                if event.type_ != ContractEventType::Contract {
+                    continue;
+                }
+                let Some(cid) = &event.contract_id else { continue };
+                let cid = stellar_strkey::Contract(cid.0 .0).to_string();
+                if contract_id.is_some_and(|want| want != cid) {
+                    continue;
+                }
+                let ContractEventBody::V0(body) = &event.body;
+                let event_type = match body.topics.first() {
+                    Some(ScVal::Symbol(sym)) => sym.0.to_utf8_string_lossy(),
+                    Some(ScVal::String(s)) => s.0.to_utf8_string_lossy(),
+                    _ => "contract".to_string(),
+                };
+                let op_index = u32::try_from(op_index).unwrap_or(u32::MAX);
+                let event_index = u32::try_from(event_index).unwrap_or(u32::MAX);
+                out.push(IndexedEvent {
+                    // Deterministic id so re-fetching a range is idempotent (#2769).
+                    id: format!("galexie-{ledger}-{tx_hash_hex}-{op_index}-{event_index}"),
+                    contract_id: cid,
+                    event_type,
+                    epoch: None,
+                    hash: None,
+                    timestamp: Some(close_time),
+                    ledger,
+                    transaction_hash: tx_hash_hex.clone(),
+                    created_at,
+                    verification_status: Some("backfilled".to_string()),
+                    op_index,
+                    event_index,
+                });
+            }
+        }
+    }
+    out
 }
 
 #[async_trait::async_trait]
@@ -205,12 +460,42 @@ impl HistoricalEventSource for GalexieS3Source {
         &self,
         start: u64,
         end: u64,
-        _contract_id: Option<&str>,
+        contract_id: Option<&str>,
     ) -> Result<Vec<IndexedEvent>> {
-        anyhow::bail!(
-            "Galexie source at {} cannot decode ledger-meta yet (range {start}-{end})",
-            self.bucket_url
-        )
+        use futures::{StreamExt, TryStreamExt};
+
+        anyhow::ensure!(start <= end, "inverted range {start}-{end}");
+        let start32 = u32::try_from(start).context("start ledger exceeds u32")?;
+        let end32 = u32::try_from(end).context("end ledger exceeds u32")?;
+
+        let mut keys = Vec::new();
+        let mut seq = self.file_start(start32);
+        while seq <= end32 {
+            keys.push(self.object_key(seq));
+            match seq.checked_add(self.ledgers_per_file) {
+                Some(next) => seq = next,
+                None => break,
+            }
+        }
+
+        let batches: Vec<_> = futures::stream::iter(keys.into_iter().map(|k| self.fetch_batch(k)))
+            .buffered(GALEXIE_FETCH_CONCURRENCY)
+            .try_collect()
+            .await
+            .map_err(anyhow::Error::new)?;
+
+        let mut events = Vec::new();
+        for batch in &batches {
+            for meta in batch.ledger_close_metas.iter() {
+                let ledger_events = events_from_ledger_close_meta(meta, contract_id);
+                events.extend(
+                    ledger_events
+                        .into_iter()
+                        .filter(|e| e.ledger >= start && e.ledger <= end),
+                );
+            }
+        }
+        Ok(events)
     }
 }
 
@@ -288,8 +573,11 @@ impl BackfillJob {
             let recovered = match &self.historical_source {
                 Some(src) => match src.fetch_events(start, end, None).await {
                     Ok(events) => {
+                        // Events and `[start, end]` coverage are written in one
+                        // transaction, so the range is only marked covered once
+                        // the write has succeeded (#2984).
                         self.event_indexer
-                            .index_events_with_checkpoint(events, end)
+                            .index_events_with_scan_range(events, start, end)
                             .await?;
                         info!(
                             source = src.name(),
@@ -914,14 +1202,145 @@ mod tests {
         use crate::rpc::mock_stellar::MOCK_OLDEST_LEDGER;
         let _guard = crate::lock_env_test();
         let (job, _db) = job_with_db().await;
-        let job = job.with_historical_source(Arc::new(GalexieS3Source {
-            bucket_url: "s3://example/ledgers".into(),
-        }));
+        // Nothing listens here, so every fetch fails with a retryable error.
+        let job = job.with_historical_source(Arc::new(GalexieS3Source::new(
+            "http://127.0.0.1:9/ledgers",
+        )));
         let in_window = job
             .apply_retention(1, MOCK_OLDEST_LEDGER - 1)
             .await
             .expect("retention");
         assert_eq!(in_window, None);
         assert_eq!(job.unrecoverable_ranges().await.len(), 1);
+    }
+
+    // ── Galexie decoding (#2984) ────────────────────────────────────────────
+
+    fn fixture_batch() -> Vec<u8> {
+        use stellar_xdr::curr::{
+            ContractEvent, ContractEventBody, ContractEventType, ContractEventV0, ContractId,
+            Hash, LedgerCloseMeta, LedgerCloseMetaBatch, LedgerCloseMetaV2, Limits,
+            OperationMetaV2, ScSymbol, ScVal, TimePoint, TransactionMeta, TransactionMetaV4,
+            TransactionResultMetaV1, WriteXdr,
+        };
+        let event = |contract: u8, ty: ContractEventType, topic: &str| ContractEvent {
+            contract_id: Some(ContractId(Hash([contract; 32]))),
+            type_: ty,
+            body: ContractEventBody::V0(ContractEventV0 {
+                topics: vec![ScVal::Symbol(ScSymbol(topic.try_into().unwrap()))]
+                    .try_into()
+                    .unwrap(),
+                data: ScVal::U32(1),
+            }),
+            ..Default::default()
+        };
+        let mut tx = TransactionResultMetaV1::default();
+        tx.result.transaction_hash = Hash([9; 32]);
+        tx.tx_apply_processing = TransactionMeta::V4(TransactionMetaV4 {
+            operations: vec![OperationMetaV2 {
+                events: vec![
+                    event(1, ContractEventType::Contract, "transfer"),
+                    event(1, ContractEventType::Diagnostic, "debug"),
+                    event(2, ContractEventType::Contract, "mint"),
+                ]
+                .try_into()
+                .unwrap(),
+                ..Default::default()
+            }]
+            .try_into()
+            .unwrap(),
+            ..Default::default()
+        });
+        let mut meta = LedgerCloseMetaV2::default();
+        meta.ledger_header.header.ledger_seq = 100;
+        meta.ledger_header.header.scp_value.close_time = TimePoint(1_700_000_000);
+        meta.tx_processing = vec![tx].try_into().unwrap();
+        let batch = LedgerCloseMetaBatch {
+            start_sequence: 100,
+            end_sequence: 100,
+            ledger_close_metas: vec![LedgerCloseMeta::V2(meta)].try_into().unwrap(),
+        };
+        zstd::stream::encode_all(&batch.to_xdr(Limits::none()).unwrap()[..], 3).unwrap()
+    }
+
+    #[test]
+    fn galexie_fixture_batch_decodes_contract_events() {
+        let batch = decode_galexie_batch(&fixture_batch()).expect("decode");
+        let all: Vec<_> = batch
+            .ledger_close_metas
+            .iter()
+            .flat_map(|m| events_from_ledger_close_meta(m, None))
+            .collect();
+        // The diagnostic event is skipped.
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].event_type, "transfer");
+        assert_eq!(all[1].event_type, "mint");
+        assert_eq!(all[0].ledger, 100);
+        assert_eq!(all[0].timestamp, Some(1_700_000_000));
+        assert_eq!(all[0].transaction_hash, hex::encode([9u8; 32]));
+        assert_eq!((all[1].op_index, all[1].event_index), (0, 2));
+
+        let c1 = stellar_strkey::Contract([1; 32]).to_string();
+        let only: Vec<_> = batch
+            .ledger_close_metas
+            .iter()
+            .flat_map(|m| events_from_ledger_close_meta(m, Some(&c1)))
+            .collect();
+        assert_eq!(only.len(), 1);
+        assert_eq!(only[0].contract_id, c1);
+    }
+
+    #[test]
+    fn galexie_object_keys_follow_datastore_schema() {
+        let src = GalexieS3Source::new("s3://bucket/ledgers/pubnet");
+        assert_eq!(src.object_key(100), "FFFFFFFF--0-63999/FFFFFF9B--100.xdr.zstd");
+        let multi = GalexieS3Source::with_schema("gs://b/p", 64, 1);
+        assert_eq!(multi.object_key(100), "FFFFFFBF--64-127.xdr.zstd");
+        assert_eq!(src.base_url(), "https://bucket.s3.amazonaws.com/ledgers/pubnet");
+        assert_eq!(multi.base_url(), "https://storage.googleapis.com/b/p");
+    }
+
+    #[test]
+    fn galexie_missing_object_is_retryable() {
+        assert!(GalexieError::ObjectMissing { key: "k".into() }.is_retryable());
+        assert!(GalexieError::Http { key: "k".into(), status: 503 }.is_retryable());
+        assert!(!GalexieError::Decode { key: "k".into(), reason: "x".into() }.is_retryable());
+    }
+
+    #[tokio::test]
+    async fn range_is_covered_only_after_historical_write() {
+        use crate::rpc::mock_stellar::MOCK_OLDEST_LEDGER;
+
+        struct Fixed;
+        #[async_trait::async_trait]
+        impl HistoricalEventSource for Fixed {
+            fn name(&self) -> &str {
+                "fixed"
+            }
+            async fn fetch_events(&self, _: u64, _: u64, _: Option<&str>) -> Result<Vec<IndexedEvent>> {
+                let batch = decode_galexie_batch(&fixture_batch()).unwrap();
+                Ok(batch
+                    .ledger_close_metas
+                    .iter()
+                    .flat_map(|m| events_from_ledger_close_meta(m, None))
+                    .collect())
+            }
+        }
+
+        let _guard = crate::lock_env_test();
+        let (job, db) = job_with_db().await;
+        let job = job.with_historical_source(Arc::new(Fixed));
+        job.apply_retention(1, MOCK_OLDEST_LEDGER - 1)
+            .await
+            .expect("retention");
+        assert!(job.unrecoverable_ranges().await.is_empty());
+        let covered: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM ledger_scan_ranges WHERE start_ledger <= 1 AND end_ledger >= ?",
+        )
+        .bind(i64::try_from(MOCK_OLDEST_LEDGER - 1).unwrap())
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(covered, 1);
     }
 }

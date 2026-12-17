@@ -341,6 +341,8 @@ impl CorridorPerformanceMonitor {
                 self.alert_manager.send_anchor_alert(
                     alert_type_enum,
                     corridor_key,
+                    corridor_key,
+                    current.failed_transactions,
                     message,
                     old_val.unwrap_or(0.0),
                     new_val.unwrap_or(0.0),
