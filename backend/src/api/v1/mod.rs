@@ -92,23 +92,6 @@ async fn get_api_version() -> Json<ApiVersionSummary> {
     Json(ApiVersionPolicy::default().version_summary())
 }
 
-async fn v2_not_implemented() -> Json<serde_json::Value> {
-    Json(serde_json::json!({
-        "message": "API v2 is reserved for future releases",
-        "status": "not_implemented"
-    }))
-}
-
-fn v2_routes() -> Router {
-    Router::new()
-        .route("/status", get(v2_not_implemented))
-        // Catch-all: return a structured JSON "not implemented" response for any
-        // /api/v2/* path that doesn't exist yet, rather than a bare 404. This
-        // prevents clients from getting a confusing empty response while v2 is
-        // still a stub. See docs/API_V2_COVERAGE_1864.md for full gap analysis.
-        .fallback(v2_not_implemented)
-}
-
 pub fn routes(
     app_state: AppState,
     cached_state: (
@@ -127,6 +110,9 @@ pub fn routes(
     pool: sqlx::SqlitePool,
     cache: Arc<CacheManager>,
 ) -> Router {
+    // API v2 (#2994) shares the cached corridor state.
+    let v2_state = cached_state.clone();
+
     // 1. Cached routes
     let cached_routes = Router::new()
         .route("/anchors", get(anchors::get_anchors))
@@ -547,7 +533,7 @@ pub fn routes(
     // exact same auth, RBAC, versioning, and field-selection middleware stack.
     let batch_sub_router = Router::new()
         .nest("/api/v1", v1_router.clone())
-        .nest("/api/v2", v2_routes())
+        .nest("/api/v2", crate::api::v2::routes(v2_state.clone()))
         .nest("/api", v1_router.clone())
         .merge(v1_router.clone())
         .layer(middleware::from_fn_with_state(
@@ -575,7 +561,7 @@ pub fn routes(
     Router::new()
         .merge(batch_routes)
         .nest("/api/v1", v1_router.clone())
-        .nest("/api/v2", v2_routes())
+        .nest("/api/v2", crate::api::v2::routes(v2_state.clone()))
         .route("/api/version", get(get_api_version))
         .route(
             "/api/metrics/frontend",

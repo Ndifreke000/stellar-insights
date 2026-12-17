@@ -793,6 +793,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn v1_corridors_points_to_v2_corridors_successor() {
+        let app = test_router(Arc::new(ApiVersionPolicy::default()));
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/corridors")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(res.headers().contains_key("Deprecation"));
+        assert_eq!(res.headers().get("Sunset").unwrap(), V1_SUNSET_HTTP_DATE);
+        let link = res.headers().get(header::LINK).unwrap().to_str().unwrap();
+        assert!(link.contains("</api/v2/corridors>; rel=\"successor-version\""));
+    }
+
+    #[tokio::test]
     async fn current_v2_route_and_accept_negotiation_omit_deprecation_headers() {
         let app = test_router(Arc::new(ApiVersionPolicy::default()));
 
