@@ -141,39 +141,23 @@ impl PathSimulationService {
         anyhow::bail!("AMM pool cache not fully implemented - fetch from liquidity_pools API")
     }
 
-    /// Fetch all order books for path segments
+    /// Fetch the order book for every hop of a Horizon path (#2987).
+    ///
+    /// Hops are derived exactly from the path response:
+    /// `source -> path[0] -> ... -> path[n-1] -> destination`, and each book is
+    /// fetched with `selling = hop input`, `buying = hop output`, so the book
+    /// is already oriented for a forward walk. The first hop is included.
     pub async fn fetch_path_segments(
         &self,
+        source: &Asset,
         path: &[HorizonPathEntry],
+        destination: &Asset,
     ) -> Result<Vec<PathSegment>, anyhow::Error> {
         let mut segments = Vec::new();
-
-        for entry in path {
-            let asset = Asset {
-                asset_type: entry.asset_type.clone(),
-                asset_code: entry.asset_code.clone(),
-                asset_issuer: entry.asset_issuer.clone(),
-            };
-
-            // For each hop, fetch the order book
-            // This is simplified - in production, we'd need to identify the exact pair
-            if segments.is_empty() {
-                continue;
-            }
-
-            let Some(prev): Option<&PathSegment> = segments.last() else {
-                continue;
-            };
-            let (selling, buying) = if prev.selling_asset() == &asset {
-                (prev.selling_asset(), prev.buying_asset())
-            } else {
-                (prev.buying_asset(), &asset)
-            };
-
-            let order_book = self.fetch_order_book_cached(selling, buying, 10).await?;
+        for (selling, buying) in hop_pairs(source, path, destination) {
+            let order_book = self.fetch_order_book_cached(&selling, &buying, 10).await?;
             segments.push(PathSegment::OrderBook(order_book));
         }
-
         Ok(segments)
     }
 
@@ -198,18 +182,16 @@ impl PathSimulationService {
             asset_issuer: horizon_path.destination_asset_issuer.clone(),
         };
 
-        // Build segments for simulation
-        let segments = self.fetch_path_segments(&horizon_path.path).await?;
+        // Build segments for simulation: one exactly-oriented book per hop.
+        let segments = self
+            .fetch_path_segments(&source_asset, &horizon_path.path, &destination_asset)
+            .await?;
 
-        // Simulate the path
-        let path = amm_build_path(&source_asset, &destination_asset, &segments);
-
-        let simulated_amount = if let Some(_p) = path {
-            // We'd need to calculate based on the path
-            source_amount * 0.99 // Placeholder - actual calculation would use segments
-        } else {
-            source_amount
-        };
+        // Simulate the path through the fetched books.
+        let path = amm_build_path(&source_asset, &destination_asset, &segments).ok_or_else(|| {
+            anyhow::anyhow!("could not chain order books for the Horizon path")
+        })?;
+        let simulated_amount = path.simulate_payment(source_amount).destination_amount;
 
         // Calculate price impact delta
         let price_impact_delta = simulated_amount - destination_amount_f64;
@@ -257,9 +239,100 @@ impl PathSimulationService {
     }
 }
 
+/// Convert a Horizon path entry into an [`Asset`].
+fn entry_asset(entry: &HorizonPathEntry) -> Asset {
+    Asset {
+        asset_type: entry.asset_type.clone(),
+        asset_code: entry.asset_code.clone(),
+        asset_issuer: entry.asset_issuer.clone(),
+    }
+}
+
+/// The exact `(selling, buying)` pair for each hop of a Horizon path:
+/// `[source, path.., destination]` taken pairwise. A direct path (empty
+/// `path`) is a single hop. Consecutive duplicate assets are skipped.
+pub fn hop_pairs(source: &Asset, path: &[HorizonPathEntry], destination: &Asset) -> Vec<(Asset, Asset)> {
+    let mut chain: Vec<Asset> = Vec::with_capacity(path.len() + 2);
+    chain.push(source.clone());
+    chain.extend(path.iter().map(entry_asset));
+    chain.push(destination.clone());
+    chain.dedup();
+    chain.windows(2).map(|w| (w[0].clone(), w[1].clone())).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn asset(code: &str) -> Asset {
+        if code == "XLM" {
+            return Asset { asset_type: "native".to_string(), asset_code: None, asset_issuer: None };
+        }
+        Asset {
+            asset_type: "credit_alphanum4".to_string(),
+            asset_code: Some(code.to_string()),
+            asset_issuer: Some(format!("G{}ISSUER", code)),
+        }
+    }
+
+    fn path_entry(a: &Asset) -> HorizonPathEntry {
+        HorizonPathEntry {
+            asset_type: a.asset_type.clone(),
+            asset_code: a.asset_code.clone(),
+            asset_issuer: a.asset_issuer.clone(),
+            amount: "0".to_string(),
+            price: "0".to_string(),
+            price_scale: 0,
+        }
+    }
+
+    #[test]
+    fn three_hop_path_uses_three_correctly_oriented_pairs() {
+        // USDC -> XLM -> EURC -> BRL (Horizon path = [XLM, EURC])
+        let (usdc, xlm, eurc, brl) = (asset("USDC"), asset("XLM"), asset("EURC"), asset("BRL"));
+        let pairs = hop_pairs(&usdc, &[path_entry(&xlm), path_entry(&eurc)], &brl);
+        assert_eq!(
+            pairs,
+            vec![(usdc.clone(), xlm.clone()), (xlm.clone(), eurc.clone()), (eurc.clone(), brl.clone())]
+        );
+    }
+
+    #[test]
+    fn first_hop_is_not_skipped() {
+        // Regression: the old neighbour heuristic skipped the first entry and
+        // never fetched a book at all for a 1-entry path.
+        let (usdc, xlm, eurc) = (asset("USDC"), asset("XLM"), asset("EURC"));
+        let pairs = hop_pairs(&usdc, &[path_entry(&xlm)], &eurc);
+        assert_eq!(pairs.first(), Some(&(usdc.clone(), xlm.clone())));
+        assert_eq!(pairs.len(), 2);
+    }
+
+    #[test]
+    fn direct_path_is_one_hop() {
+        let (usdc, xlm) = (asset("USDC"), asset("XLM"));
+        assert_eq!(hop_pairs(&usdc, &[], &xlm), vec![(usdc, xlm)]);
+    }
+
+    #[test]
+    fn oriented_books_chain_and_simulate() {
+        use crate::rpc::horizon::models::{OrderBook, OrderBookEntry};
+        let (usdc, xlm, eurc) = (asset("USDC"), asset("XLM"), asset("EURC"));
+        let book = |base: &Asset, counter: &Asset, price: &str| {
+            PathSegment::OrderBook(OrderBook {
+                bids: vec![],
+                asks: vec![OrderBookEntry { price: price.to_string(), amount: "1000000".to_string() }],
+                base: base.clone(),
+                counter: counter.clone(),
+            })
+        };
+        let segs: Vec<PathSegment> = hop_pairs(&usdc, &[path_entry(&xlm)], &eurc)
+            .iter()
+            .map(|(s, b)| book(s, b, if s == &usdc { "10" } else { "0.09" }))
+            .collect();
+        let path = build_path(&usdc, &eurc, &segs).expect("chained path");
+        let out = path.simulate_payment(100.0).destination_amount;
+        assert!((out - 90.0).abs() < 1e-9, "got {out}");
+    }
 
     #[test]
     fn test_path_simulation_result_relative_difference() {

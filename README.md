@@ -233,6 +233,7 @@ concurrent writes.
 | `BACKUP_RETENTION_DAYS` | `30` | Days to retain backups |
 | `BACKUP_SCHEDULE_HOUR_UTC` | `2` | Hour (UTC) to run backup |
 | `BACKUP_ENCRYPTION_KEY` | (none) | 64-char hex AES-256 key for encrypted backups |
+| `BACKUP_ALERT_WEBHOOK_URL` | (falls back to `SLACK_WEBHOOK_URL`) | Slack-compatible webhook for backup failure / missed-schedule alerts; failures and panics never stop the scheduler, and are counted in `backup_runs_total`, `backup_missed_schedules_total`, `backup_alerts_total` |
 
 ### What Backups Include
 

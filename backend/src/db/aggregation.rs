@@ -361,6 +361,50 @@ impl AggregationDb {
         Ok(row.0)
     }
 
+    /// Jobs in `pending_retry` that still have attempts left (#2985).
+    ///
+    /// Returns `(id, retry_count, created_at, updated_at)`; `created_at` is the
+    /// end of the job's aggregation window, `updated_at` the time of the last
+    /// failure (used for backoff).
+    pub async fn fetch_pending_retry_jobs(
+        &self,
+        max_attempts: i32,
+    ) -> Result<Vec<(String, i32, String, String)>> {
+        sqlx::query_as(
+            r"
+            SELECT id, retry_count, created_at, updated_at
+            FROM aggregation_jobs
+            WHERE status = 'pending_retry' AND retry_count <= ?
+            ORDER BY created_at ASC
+            ",
+        )
+        .bind(max_attempts)
+        .fetch_all(&self.pool)
+        .await
+        .context("Failed to fetch pending retry jobs")
+    }
+
+    /// Atomically claim a `pending_retry` job by moving it to `running`.
+    /// Returns `false` if another worker already claimed it, so concurrent
+    /// schedulers never re-run the same window twice (#2985).
+    pub async fn claim_retry_job(&self, job_id: &str) -> Result<bool> {
+        let now = Utc::now().to_rfc3339();
+        let result = sqlx::query(
+            r"
+            UPDATE aggregation_jobs
+            SET status = 'running', start_time = ?, updated_at = ?
+            WHERE id = ? AND status = 'pending_retry'
+            ",
+        )
+        .bind(&now)
+        .bind(&now)
+        .bind(job_id)
+        .execute(&self.pool)
+        .await
+        .context("Failed to claim retry job")?;
+        Ok(result.rows_affected() == 1)
+    }
+
     /// Increment job retry count
     pub async fn increment_job_retry_count(&self, job_id: &str) -> Result<()> {
         let now = Utc::now().to_rfc3339();

@@ -6,7 +6,6 @@ use axum::{
     Router,
 };
 use serde::{Deserialize, Serialize};
-use tracing::{info, warn};
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct NetworkInfo {
@@ -18,18 +17,6 @@ pub struct NetworkInfo {
     pub color: String,
     pub is_mainnet: bool,
     pub is_testnet: bool,
-}
-
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
-pub struct SwitchNetworkRequest {
-    pub network: StellarNetwork,
-}
-
-#[derive(Debug, Serialize, utoipa::ToSchema)]
-pub struct SwitchNetworkResponse {
-    pub success: bool,
-    pub message: String,
-    pub network_info: NetworkInfo,
 }
 
 /// Get current network information
@@ -92,55 +79,24 @@ pub async fn get_available_networks() -> Json<Vec<NetworkInfo>> {
     Json(network_infos)
 }
 
-/// Switch network (Note: This is a placeholder - actual switching would require server restart)
-#[utoipa::path(
-    post,
-    path = "/api/network/switch",
-    request_body = SwitchNetworkRequest,
-    responses(
-        (status = 200, description = "Network switch response", body = SwitchNetworkResponse),
-        (status = 400, description = "Invalid network"),
-        (status = 500, description = "Internal server error")
-    ),
-    tag = "Network"
-)]
-pub async fn switch_network(
-    Json(request): Json<SwitchNetworkRequest>,
-) -> Result<Json<SwitchNetworkResponse>, StatusCode> {
-    info!("Network switch requested to: {}", request.network);
-
-    // In a real implementation, you might want to:
-    // 1. Update environment variables
-    // 2. Restart services with new network configuration
-    // 3. Clear network-specific caches
-
-    // For now, we'll return information about what the switch would do
-    let target_config = NetworkConfig::for_network(request.network);
-
-    let response = SwitchNetworkResponse {
-        success: false, // Set to false since we're not actually switching
-        message: format!(
-            "Network switch to {} requested. Server restart required to apply changes.",
-            target_config.display_name()
-        ),
-        network_info: NetworkInfo {
-            network: target_config.network,
-            display_name: target_config.display_name().to_string(),
-            rpc_url: target_config.rpc_url.clone(),
-            horizon_url: target_config.horizon_url.clone(),
-            network_passphrase: target_config.network_passphrase.clone(),
-            color: target_config.color().to_string(),
-            is_mainnet: target_config.is_mainnet(),
-            is_testnet: target_config.is_testnet(),
-        },
-    };
-
-    warn!(
-        "Network switch to {} requires server restart - not implemented in this endpoint",
-        request.network
-    );
-
-    Ok(Json(response))
+/// `POST /network/switch` — removed (#2993).
+///
+/// The Stellar network is a deployment-level setting (`STELLAR_NETWORK` /
+/// `NetworkConfig::from_env`), not something a client can change at runtime.
+/// The old endpoint returned 200 and changed nothing, so clients believed the
+/// network had switched. It now answers `410 Gone` and points callers at the
+/// read-only endpoints; to use another network, call that network's
+/// deployment. Not advertised in OpenAPI.
+pub async fn switch_network_gone() -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::GONE,
+        Json(serde_json::json!({
+            "error": "network_switch_removed",
+            "message": "Runtime network switching is not supported. The network is fixed per deployment; \
+                        use GET /api/v1/network/info to see it and GET /api/v1/network/available for the \
+                        endpoints of each network's deployment.",
+        })),
+    )
 }
 
 /// Create network routes
@@ -148,7 +104,7 @@ pub fn routes() -> Router {
     Router::new()
         .route("/info", get(get_network_info))
         .route("/available", get(get_available_networks))
-        .route("/switch", post(switch_network))
+        .route("/switch", post(switch_network_gone))
 }
 
 #[cfg(test)]
@@ -179,17 +135,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_switch_network() {
-        let request = SwitchNetworkRequest {
-            network: StellarNetwork::Testnet,
-        };
-
-        let result = switch_network(Json(request)).await;
-        assert!(result.is_ok());
-
-        let response = result.unwrap().0;
-        assert!(!response.success); // Should be false since we don't actually switch
-        assert!(response.message.contains("restart required"));
-        assert_eq!(response.network_info.network, StellarNetwork::Testnet);
+    async fn test_switch_network_is_gone() {
+        let (status, body) = switch_network_gone().await;
+        assert_eq!(status, StatusCode::GONE);
+        assert_eq!(body.0["error"], "network_switch_removed");
     }
 }

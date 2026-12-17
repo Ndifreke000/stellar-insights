@@ -1,4 +1,5 @@
-import { CorridorMetrics, generateMockCorridorData } from "@/lib/api/corridors";
+import { CorridorMetrics } from "@/lib/api/corridors";
+import { generateMockCorridorData } from "./generateMockCorridorData";
 
 export const mockCorridors: CorridorMetrics[] = [
   // USDC corridors (Major stablecoin - high volume)

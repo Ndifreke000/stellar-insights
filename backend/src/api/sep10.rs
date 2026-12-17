@@ -5,7 +5,6 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -82,19 +81,14 @@ fn now_unix() -> i64 {
         .as_secs() as i64
 }
 
-/// Decode the base64 challenge transaction and return the `max_time`
-/// (stored as `expires_at` during challenge generation).
+/// `max_time` of the challenge transaction's time bounds.
 fn extract_max_time(transaction: &str) -> Option<i64> {
-    let bytes = BASE64.decode(transaction).ok()?;
-    let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    json["expires_at"].as_i64()
+    crate::auth::sep10_simple::challenge_max_time(transaction)
 }
 
-/// Decode the base64 challenge transaction and return the client account it was issued to.
+/// Client account the challenge transaction was issued to.
 fn extract_client_account(transaction: &str) -> Option<String> {
-    let bytes = BASE64.decode(transaction).ok()?;
-    let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    json["client"].as_str().map(str::to_string)
+    crate::auth::sep10_simple::challenge_client_account(transaction)
 }
 
 /// GET /api/sep10/info - Get SEP-10 server information

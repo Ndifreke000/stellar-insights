@@ -110,10 +110,18 @@ impl AlertManager {
         self.tx.subscribe()
     }
 
+    /// Emit an anchor alert and fan it out to webhooks.
+    ///
+    /// `anchor_name` is the anchor's display name from the anchors table
+    /// (an empty string falls back to `anchor_id`), and `failed_txn_count` is
+    /// the number of failed transactions in the monitoring window (#2992).
+    #[allow(clippy::too_many_arguments)]
     pub fn send_anchor_alert(
         &self,
         alert_type: AlertType,
         anchor_id: &str,
+        anchor_name: &str,
+        failed_txn_count: i64,
         message: String,
         old_value: f64,
         new_value: f64,
@@ -132,27 +140,21 @@ impl AlertManager {
 
         // Trigger webhook event for anchor status change
         if let Some(webhook_service) = &self.webhook_event_service {
-            let old_status = if old_value > 90.0 {
-                "healthy"
-            } else {
-                "degraded"
-            };
-            let new_status = if new_value > 90.0 {
-                "healthy"
-            } else {
-                "degraded"
-            };
+            let event =
+                anchor_status_event(anchor_id, anchor_name, failed_txn_count, old_value, new_value);
 
             tokio::spawn({
                 let webhook_service = webhook_service.clone();
-                let anchor_id = anchor_id.to_string();
                 let message_clone = message.clone();
                 async move {
                     if let Err(e) = webhook_service
                         .trigger_anchor_status_changed(
-                            &anchor_id, &anchor_id, // Using anchor_id as name for now
-                            old_status, new_status, new_value,
-                            0, // failed_txn_count - would need to be tracked separately
+                            &event.anchor_id,
+                            &event.name,
+                            &event.old_status,
+                            &event.new_status,
+                            event.reliability_score,
+                            event.failed_txn_count,
                         )
                         .await
                     {
@@ -165,5 +167,51 @@ impl AlertManager {
                 }
             });
         }
+    }
+}
+
+/// Build the `anchor_status_changed` webhook payload for an anchor alert.
+/// An empty display name falls back to the anchor id (#2992).
+#[must_use]
+pub fn anchor_status_event(
+    anchor_id: &str,
+    anchor_name: &str,
+    failed_txn_count: i64,
+    old_value: f64,
+    new_value: f64,
+) -> crate::webhooks::events::AnchorStatusChangedEvent {
+    let status = |v: f64| if v > 90.0 { "healthy" } else { "degraded" };
+    let name = if anchor_name.trim().is_empty() {
+        anchor_id
+    } else {
+        anchor_name
+    };
+    crate::webhooks::events::AnchorStatusChangedEvent {
+        anchor_id: anchor_id.to_string(),
+        name: name.to_string(),
+        old_status: status(old_value).to_string(),
+        new_status: status(new_value).to_string(),
+        reliability_score: new_value,
+        failed_txn_count,
+    }
+}
+
+#[cfg(test)]
+mod anchor_webhook_tests {
+    use super::anchor_status_event;
+
+    #[test]
+    fn payload_carries_name_and_failure_count() {
+        let e = anchor_status_event("anchor-1", "MoneyGram", 7, 99.0, 80.0);
+        assert_eq!(e.name, "MoneyGram");
+        assert_eq!(e.failed_txn_count, 7);
+        assert_eq!(e.old_status, "healthy");
+        assert_eq!(e.new_status, "degraded");
+    }
+
+    #[test]
+    fn unknown_anchor_name_falls_back_to_id() {
+        let e = anchor_status_event("anchor-1", "", 0, 99.0, 99.0);
+        assert_eq!(e.name, "anchor-1");
     }
 }

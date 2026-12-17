@@ -470,6 +470,8 @@ impl AnchorMonitor {
                     self.alert_manager.send_anchor_alert(
                         AlertType::AnchorMetricChange,
                         &anchor.id,
+                        &anchor.name,
+                        current_metrics.failed_transactions,
                         format!(
                             "Anchor '{}' success rate dropped from {:.1}% to {:.1}%",
                             anchor.name, prev_metrics.success_rate, current_metrics.success_rate
@@ -487,6 +489,8 @@ impl AnchorMonitor {
                     self.alert_manager.send_anchor_alert(
                         AlertType::AnchorMetricChange,
                         &anchor.id,
+                        &anchor.name,
+                        current_metrics.failed_transactions,
                         format!(
                             "Anchor '{}' latency increased from {:.0}ms to {:.0}ms",
                             anchor.name, prev_latency, current_latency

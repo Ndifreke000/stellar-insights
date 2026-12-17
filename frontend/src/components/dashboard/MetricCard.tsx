@@ -5,8 +5,9 @@ import { FreshnessBadge } from '@/components/ui/FreshnessBadge';
 interface MetricCardProps {
   label: string;
   value: string | number;
-  trend?: number;
-  trendDirection?: 'up' | 'down';
+  /** Percent change vs the previous window; null = no previous data. */
+  trend?: number | null;
+  trendDirection?: 'up' | 'down' | 'flat' | null;
   subLabel?: string;
   inverse?: boolean; // If true, "down" is good (e.g., latency)
   dataAsOf?: string | Date | number | null;
@@ -41,7 +42,14 @@ export const MetricCard: React.FC<MetricCardProps> = ({
           {value}
         </div>
 
-        {trend !== undefined && (
+        {trend !== undefined && (trend === null || trendDirection === 'flat' || !trendDirection) && (
+          <div className="text-[10px] font-mono flex items-center mt-2 text-muted-foreground">
+            <span className="font-bold">{trend === null ? 'No data' : '0%'}</span>
+            <span className="text-muted-foreground/50 ml-2 uppercase tracking-tighter">vs prev window</span>
+          </div>
+        )}
+
+        {trend !== undefined && trend !== null && (trendDirection === 'up' || trendDirection === 'down') && (
           <div className={`text-[10px] font-mono flex items-center mt-2 ${trendColor}`}>
             {trendDirection === 'up'
               ? <ArrowUpRight className="h-3 w-3 mr-1" aria-hidden="true" />

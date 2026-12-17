@@ -26,7 +26,7 @@ use payraider_backend::{
     distributed_lock::{instance_id, DistributedLock},
     env_config,
     ingestion::DataIngestionService,
-    jobs::backfill::{BackfillJob, BackfillState},
+    jobs::backfill::{BackfillJob, BackfillState, GalexieS3Source},
     leader_election::{spawn_leader_task, DEFAULT_LEASE_TTL},
     middleware::{
         concurrency_limit_middleware, panic_recovery_middleware, ConcurrencyLimitState,
@@ -314,11 +314,18 @@ async fn main() -> anyhow::Result<()> {
     let backfill_state = Arc::new(tokio::sync::RwLock::new(BackfillState::default()));
     let event_indexer_for_backfill =
         Arc::new(EventIndexer::for_network(db.clone(), stellar_network));
-    let backfill_job = Arc::new(BackfillJob::new(
+    let mut backfill_job = BackfillJob::new(
         event_indexer_for_backfill,
         rpc_client.clone(),
         backfill_state,
-    ));
+    );
+    // Ranges older than RPC retention are read from a Galexie ledger-meta
+    // export when GALEXIE_BUCKET_URL is set (#2984).
+    if let Some(galexie) = GalexieS3Source::from_env() {
+        tracing::info!(bucket = %galexie.bucket_url, "Galexie historical backfill source enabled");
+        backfill_job = backfill_job.with_historical_source(Arc::new(galexie));
+    }
+    let backfill_job = Arc::new(backfill_job);
 
     let rate_limiter = Arc::new(
         RateLimiter::new_with_db(Some(pool.clone()))

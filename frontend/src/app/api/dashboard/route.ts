@@ -1,5 +1,25 @@
 import { NextResponse } from "next/server";
 import { logger } from "@/lib/logger";
+import { trendFromPeriod, type KpiPeriod } from "@/lib/kpi-trend";
+
+interface KpiPeriods {
+  success_rate?: KpiPeriod;
+  active_corridors?: KpiPeriod;
+  volume?: KpiPeriod;
+  settlement_seconds?: KpiPeriod;
+}
+
+/** Current vs previous 24 h KPI values; null when the backend has none. */
+async function fetchKpiPeriods(baseUrl: string): Promise<KpiPeriods | null> {
+  try {
+    const res = await fetch(`${baseUrl}/api/analytics/dashboard/kpis`, { cache: "no-store" });
+    if (!res.ok) return null;
+    return (await res.json()) as KpiPeriods;
+  } catch (error) {
+    logger.warn("Dashboard KPI periods unavailable:", error);
+    return null;
+  }
+}
 
 function normalizeBackendBaseUrl(url: string): string {
   const trimmed = url.trim().replace(/\/+$/, "");
@@ -25,6 +45,7 @@ export async function GET() {
         cache: "no-store",
       }),
     ]);
+    const kpiPeriods = await fetchKpiPeriods(baseUrl);
 
     const [corridorsRes, ledgerRes, paymentsRes] = responses;
 
@@ -82,26 +103,24 @@ export async function GET() {
           ) / totalCorridors
         : 0;
 
+    // Trends compare the current and previous 24 h windows from the
+    // backend; with no history they are null and render as "no data".
     const kpiData = {
       successRate: {
         value: parseFloat(avgSuccessRate.toFixed(1)),
-        trend: 0.1,
-        trendDirection: "up",
-      }, // Trend logic requires history, zeroing for now
+        ...trendFromPeriod(kpiPeriods?.success_rate),
+      },
       activeCorridors: {
         value: totalCorridors,
-        trend: 0,
-        trendDirection: "flat",
+        ...trendFromPeriod(kpiPeriods?.active_corridors),
       },
       liquidityDepth: {
         value: totalLiquidity,
-        trend: 2.5,
-        trendDirection: "up",
+        ...trendFromPeriod(kpiPeriods?.volume),
       },
       settlementSpeed: {
         value: parseFloat((avgSettlementMs / 1000).toFixed(2)),
-        trend: -0.1,
-        trendDirection: "down",
+        ...trendFromPeriod(kpiPeriods?.settlement_seconds),
       },
     };
 
