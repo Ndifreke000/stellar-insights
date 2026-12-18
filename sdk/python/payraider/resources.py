@@ -295,3 +295,53 @@ class AssetVerificationResource:
 
     async def list(self, *, page: Optional[int] = None, limit: Optional[int] = None) -> Any:
         return await self._http.request("GET", "/api/assets/verified", params={"page": page, "limit": limit})
+
+
+class ContractEventsResource:
+    """Contract event tracking and analytics endpoints (#2915)."""
+
+    def __init__(self, http: HttpClient) -> None:
+        self._http = http
+
+    async def list(
+        self,
+        *,
+        event_type: Optional[str] = None,
+        verification_status: Optional[str] = None,
+        contract_ids: Optional[List[str]] = None,
+        limit: Optional[int] = None,
+        cursor: Optional[str] = None,
+    ) -> Any:
+        """List contract events with cursor-based pagination.
+        
+        Pass ``result["pagination"]["next_cursor"]`` as ``cursor`` for the next page.
+        The backend enforces a maximum page size of 1000 events to prevent memory exhaustion.
+        """
+        params: dict[str, Any] = {}
+        if event_type is not None:
+            params["event_type"] = event_type
+        if verification_status is not None:
+            params["verification_status"] = verification_status
+        if contract_ids is not None:
+            params["contract_ids"] = contract_ids
+        if limit is not None:
+            params["limit"] = limit
+        if cursor is not None:
+            params["cursor"] = cursor
+        return await self._http.request("GET", "/api/analytics/contract-events", params=params)
+
+    async def get(self, event_id: str) -> Any:
+        """Get a single contract event by its ID."""
+        return await self._http.request("GET", f"/api/analytics/contract-events/{_enc(event_id)}")
+
+    async def get_for_epoch(self, epoch: int) -> Any:
+        """Get all events for a specific epoch."""
+        return await self._http.request("GET", f"/api/analytics/contract-events/epoch/{epoch}")
+
+    async def get_stats(self) -> Any:
+        """Get aggregate statistics about indexed events."""
+        return await self._http.request("GET", "/api/analytics/event-stats")
+
+    async def get_verification_summary(self) -> Any:
+        """Get verification status summary for recent epochs."""
+        return await self._http.request("GET", "/api/analytics/verification-summary")

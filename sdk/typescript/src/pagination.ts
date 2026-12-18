@@ -40,21 +40,28 @@ export async function* paginate<T>(
 
     yield result;
 
+    // The API returns the next page token inside the pagination envelope;
+    // a top-level `cursor` is still honoured for older/mock endpoints.
+    const envelope = result as {
+      cursor?: string;
+      pagination?: { next_cursor?: string | null };
+    };
+    const nextCursor = envelope.pagination?.next_cursor ?? envelope.cursor;
+
     // End of results: data length < page size or no cursor in response
-    if (result.data.length < pageSize || !result.cursor) {
+    if (result.data.length < pageSize || !nextCursor) {
       break;
     }
 
     // Wrap-around detection: about to reuse a cursor already fetched.
-    // Checked against result.cursor (the cursor the *next* request would
-    // use), not the cursor just used - otherwise detection lags a full
-    // extra request behind the actual repeat.
-    if (seenCursors.has(result.cursor)) {
+    // Checked against the cursor the *next* request would use - otherwise
+    // detection lags a full extra request behind the actual repeat.
+    if (seenCursors.has(nextCursor)) {
       break;
     }
-    seenCursors.add(result.cursor);
+    seenCursors.add(nextCursor);
 
-    cursor = result.cursor;
+    cursor = nextCursor;
     page++;
   }
 }
