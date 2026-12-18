@@ -78,6 +78,26 @@ responses (SSE, downloads) and WebSocket upgrades are never buffered.
 Mainnet samples 20% of fast successful requests (`api-log-sample-rate` in
 `k8s/overlays/mainnet/kustomization.yaml`). Other environments log everything.
 
+## Retention and rollups
+
+`api_request_logs` (created by `backend/migrations/069_create_api_request_logs.sql`) is pruned by a
+retention job so the SQLite file and backups do not grow without bound.
+
+- **Retention window:** raw rows older than the retention window are deleted. Default is **30 days**.
+- **Daily rollups:** before raw rows are deleted, they are aggregated into daily rollup rows
+  (per day, method, path and status class) so long-term request volume and error rates remain
+  queryable after the raw rows are gone. Rollups are kept indefinitely.
+- **Partitioning:** the table is partitioned by day (one partition per UTC day) so retention deletes
+  whole partitions instead of scanning the full table.
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `API_LOG_RETENTION_DAYS` | `30` | Number of days of raw `api_request_logs` rows to keep. Rows older than this are rolled up and deleted. |
+| `API_LOG_RETENTION_INTERVAL_SECS` | `3600` | How often the retention job runs. |
+| `API_LOG_RETENTION_ENABLED` | `true` | Set to `false` to disable the retention job (e.g. during debugging). |
+
+Set `API_LOG_RETENTION_DAYS=0` to disable deletion while keeping rollups enabled.
+
 ## Finding a request
 
 ```bash
