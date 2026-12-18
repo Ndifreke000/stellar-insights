@@ -44,6 +44,16 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+fn jwt_encoding_key(secret: &str) -> Result<EncodingKey> {
+    EncodingKey::from_secret(secret.as_bytes())
+        .map_err(|e| anyhow!("Invalid JWT secret: {e}"))
+}
+
+fn jwt_decoding_key(secret: &str) -> Result<DecodingKey> {
+    DecodingKey::from_secret(secret.as_bytes())
+        .map_err(|e| anyhow!("Invalid JWT secret: {e}"))
+}
+
 // Token expiry constants
 const ACCESS_TOKEN_EXPIRY_HOURS: i64 = 1;
 const REFRESH_TOKEN_EXPIRY_DAYS: i64 = 7;
@@ -304,7 +314,7 @@ impl AuthService {
         encode(
             &Header::default(),
             &claims,
-            &EncodingKey::from_secret(self.jwt_secret.as_bytes()),
+            &jwt_encoding_key(&self.jwt_secret)?,
         )
         .map_err(|e| anyhow!("Failed to generate access token: {e}"))
     }
@@ -336,7 +346,7 @@ impl AuthService {
         encode(
             &Header::default(),
             &claims,
-            &EncodingKey::from_secret(self.jwt_secret.as_bytes()),
+            &jwt_encoding_key(&self.jwt_secret)?,
         )
         .map_err(|e| anyhow!("Failed to generate refresh token: {e}"))
     }
@@ -347,7 +357,7 @@ impl AuthService {
 
         decode::<Claims>(
             token,
-            &DecodingKey::from_secret(self.jwt_secret.as_bytes()),
+            &jwt_decoding_key(&self.jwt_secret)?,
             &validation,
         )
         .map(|data| data.claims)
@@ -609,7 +619,7 @@ impl AuthService {
         encode(
             &Header::default(),
             &claims,
-            &EncodingKey::from_secret(self.jwt_secret.as_bytes()),
+            &jwt_encoding_key(&self.jwt_secret)?,
         )
         .map_err(|e| anyhow!("Failed to generate pending 2FA token: {e}"))
     }

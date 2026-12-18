@@ -2,6 +2,9 @@
 # CRITICAL: NEVER COMMIT THESE FILES!
 # ============================================
 
+# PR / local change summaries
+pr-changes.md
+
 # Rust build artifacts - NEVER commit!
 **/target/
 target/

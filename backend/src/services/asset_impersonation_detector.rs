@@ -6,6 +6,8 @@
 //! 3. Detecting lookalike domains (punycode, homoglyphs, edit distance)
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
@@ -565,7 +567,7 @@ impl AssetImpersonationDetector {
             .home_domain_source
             .home_domain(issuer)
             .await
-            .map(|d| canonicalize_domain(&d))
+            .map(|d| canonicalize_domain(d.as_str()))
             .filter(|d| !d.is_empty());
         if let Ok(mut cache) = self.home_domain_cache.write() {
             cache.insert(

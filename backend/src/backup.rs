@@ -23,6 +23,13 @@ pub struct BackupConfig {
     pub keep_days: i64,
     pub schedule_hour_utc: u32,
     pub encryption_key: Option<String>,
+    pub s3_enabled: bool,
+    pub s3_bucket: Option<String>,
+    pub s3_endpoint: Option<String>,
+    pub s3_region: Option<String>,
+    pub s3_access_key: Option<String>,
+    pub s3_secret_key: Option<String>,
+    pub s3_keep_count: usize,
 }
 
 impl BackupConfig {
@@ -54,6 +61,23 @@ impl BackupConfig {
             .ok()
             .filter(|s| !s.trim().is_empty());
 
+        let s3_enabled = std::env::var("S3_BACKUP_ENABLED")
+            .ok()
+            .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+            .unwrap_or(false);
+
+        let s3_bucket = std::env::var("S3_BACKUP_BUCKET").ok();
+        let s3_endpoint = std::env::var("S3_ENDPOINT").ok();
+        let s3_region = std::env::var("S3_REGION")
+            .ok()
+            .or_else(|| std::env::var("AWS_DEFAULT_REGION").ok());
+        let s3_access_key = std::env::var("S3_ACCESS_KEY").ok();
+        let s3_secret_key = std::env::var("S3_SECRET_KEY").ok();
+        let s3_keep_count = std::env::var("S3_BACKUP_KEEP_COUNT")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(10);
+
         Self {
             enabled,
             db_path,
@@ -61,6 +85,13 @@ impl BackupConfig {
             keep_days,
             schedule_hour_utc,
             encryption_key,
+            s3_enabled,
+            s3_bucket,
+            s3_endpoint,
+            s3_region,
+            s3_access_key,
+            s3_secret_key,
+            s3_keep_count,
         }
     }
 }
@@ -86,6 +117,185 @@ pub struct BackupVerificationResult {
     pub error: Option<String>,
 }
 
+#[cfg(feature = "s3-backup")]
+mod s3_client {
+    use super::*;
+    use aws_config;
+    use aws_sdk_s3::{types::ByteStream, Client};
+
+    pub async fn build_client(
+        endpoint: Option<&str>,
+        region: Option<&str>,
+        access_key: Option<&str>,
+        secret_key: Option<&str>,
+    ) -> Result<Client> {
+        let mut config_loader = aws_config::from_env().region(region.map(|r| aws_config::Region::new(r)));
+
+        let config = if let Some(endpoint) = endpoint {
+            config_loader
+                .endpoint_url(endpoint)
+                .load()
+                .await
+        } else {
+            config_loader.load().await
+        };
+
+        let client = Client::new(&config);
+        Ok(client)
+    }
+
+    pub async fn upload_backup(
+        client: &Client,
+        bucket: &str,
+        key: &str,
+        data: &[u8],
+    ) -> Result<()> {
+        let stream = ByteStream::from(data.to_vec());
+        
+        client
+            .put_object()
+            .bucket(bucket)
+            .key(key)
+            .body(stream)
+            .send()
+            .await
+            .context(format!("Failed to upload backup to s3://{}/{}", bucket, key))?;
+
+        tracing::info!(
+            "Backup uploaded to S3: s3://{}/{}",
+            bucket,
+            key
+        );
+        Ok(())
+    }
+
+    pub async fn list_backups(
+        client: &Client,
+        bucket: &str,
+        prefix: &str,
+    ) -> Result<Vec<aws_sdk_s3::types::Object>> {
+        let mut objects = Vec::new();
+        
+        let mut page_token = None;
+        loop {
+            let mut list_request = client.list_objects_v2().bucket(bucket);
+            
+            if let Some(ref token) = page_token {
+                list_request = list_request.continuation_token(token.clone());
+            }
+            
+            let response = list_request
+                .prefix(prefix)
+                .send()
+                .await
+                .context(format!("Failed to list objects in s3://{}", bucket))?;
+
+            if let Some(content) = response.contents {
+                objects.extend(content);
+            }
+
+            if let Some(token) = response.next_continuation_token {
+                page_token = Some(token);
+            } else {
+                break;
+            }
+        }
+
+        Ok(objects)
+    }
+
+    pub async fn delete_backup(client: &Client, bucket: &str, key: &str) -> Result<()> {
+        client
+            .delete_object()
+            .bucket(bucket)
+            .key(key)
+            .send()
+            .await
+            .with_context(|| {
+                format!("Failed to delete object s3://{}/{}", bucket, key)
+            })?;
+
+        tracing::info!(
+            "Deleted backup from S3: s3://{}/{}",
+            bucket,
+            key
+        );
+        Ok(())
+    }
+
+    pub async fn download_latest_backup(
+        client: &Client,
+        bucket: &str,
+        prefix: &str,
+    ) -> Result<Vec<u8>> {
+        let objects = list_backups(client, bucket, prefix).await?;
+        
+        if objects.is_empty() {
+            return Err(anyhow::anyhow!("No backups found in S3 prefix s3://{}/{}", bucket, prefix));
+        }
+
+        // Find the most recent backup (by last_modified)
+        let latest = objects
+            .into_iter()
+            .max_by_key(|o| o.last_modified.unwrap_or_default())
+            .context("Could not determine latest backup")?;
+
+        let key = latest.key().context("Object has no key")?;
+
+        let response = client
+            .get_object()
+            .bucket(bucket)
+            .key(key)
+            .send()
+            .await
+            .with_context(|| {
+                format!("Failed to download backup from s3://{}/{}", bucket, key)
+            })?;
+
+        let bytes = response.body.collect().await?.into_bytes();
+        Ok(bytes.to_vec())
+    }
+
+    pub async fn apply_s3_retention(
+        client: &Client,
+        bucket: &str,
+        prefix: &str,
+        keep_count: usize,
+    ) -> Result<u32> {
+        let objects = list_backups(client, bucket, prefix).await?;
+        
+        if objects.len() <= keep_count {
+            return Ok(0);
+        }
+
+        // Sort by last_modified (oldest first) and delete excess
+        let mut objects: Vec<_> = objects;
+        objects.sort_by(|a, b| {
+            a.last_modified
+                .cmp(&b.last_modified)
+                .then_with(|| a.key().cmp(b.key()))
+        });
+
+        let to_delete = objects.len() - keep_count;
+        let mut deleted = 0u32;
+
+        for object in objects.into_iter().take(to_delete) {
+            if let Some(key) = object.key() {
+                if let Err(e) = delete_backup(client, bucket, key).await {
+                    tracing::warn!(
+                        error = %e,
+                        "Failed to delete old S3 backup"
+                    );
+                } else {
+                    deleted += 1;
+                }
+            }
+        }
+
+        Ok(deleted)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct BackupManager {
     config: BackupConfig,
@@ -100,6 +310,8 @@ impl BackupManager {
     /// Creates a consistent backup using SQLite online backup API.
     /// This ensures a consistent snapshot even during concurrent writes.
     /// The backup is then optionally encrypted and stored with checksums.
+    /// If S3 is enabled, the backup is also uploaded to S3 after local
+    /// verification.
     pub async fn create_backup(&self) -> Result<PathBuf> {
         tokio::fs::create_dir_all(&self.config.backup_dir)
             .await
@@ -118,7 +330,7 @@ impl BackupManager {
         // (unlike a raw file copy, which can capture a torn WAL state).
         tokio::fs::metadata(&self.config.db_path)
             .await
-            .with_context(|| format!("Source database '{}' not found", self.config.db_path))?;
+            .with_context(|| format!("Source database '{}' not found", self.config.db_path))?; // ...rest of the method continues...
 
         let source_opts = sqlx::sqlite::SqliteConnectOptions::new()
             .filename(&self.config.db_path)
@@ -485,27 +697,71 @@ impl BackupManager {
         }
 
         // Verify the backup we just created
-        match self.verify_backup(&backup_path).await {
-            Ok(result) if result.integrity_ok && result.checksum_ok => {
-                tracing::info!(
-                    backup = %backup_path.display(),
-                    size_bytes = result.size_bytes,
-                    removed_old_backups = cleaned,
-                    "Backup run completed and verified"
-                );
+        let verification = self.verify_backup(&backup_path).await?;
+        
+        if verification.integrity_ok && verification.checksum_ok {
+            // Upload to S3 if enabled
+            #[cfg(feature = "s3-backup")]
+            {
+                if self.config.s3_enabled {
+                    let Some(ref bucket) = self.config.s3_bucket else {
+                        tracing::warn!("S3 backup enabled but bucket not configured");
+                        return Err(anyhow::anyhow!("S3 bucket not configured"));
+                    };
+                    
+                    let client = match s3_client::build_client(
+                        self.config.s3_endpoint.as_deref(),
+                        self.config.s3_region.as_deref(),
+                        self.config.s3_access_key.as_deref(),
+                        self.config.s3_secret_key.as_deref(),
+                    ).await {
+                        Ok(c) => c,
+                        Err(e) => {
+                            tracing::error!(error = %e, "Failed to build S3 client");
+                            return Err(e);
+                        }
+                    };
+                    
+                    let filename = backup_path.file_name()
+                        .context("Backup path has no filename")?
+                        .to_string_lossy()
+                        .into_owned();
+                    let s3_key = format!("backups/{}", filename);
+                    
+                    let bytes = tokio::fs::read(&backup_path).await?;
+                    
+                    if let Err(e) = s3_client::upload_backup(&client, bucket, &s3_key, &bytes).await {
+                        tracing::error!(error = %e, "Failed to upload backup to S3");
+                        return Err(e);
+                    }
+                    
+                    // Apply S3 retention
+                    if let Err(e) = s3_client::apply_s3_retention(
+                        &client, 
+                        bucket, 
+                        "backups/payraider_", 
+                        self.config.s3_keep_count
+                    ).await {
+                        tracing::warn!(error = %e, "Failed to apply S3 retention");
+                    }
+                }
             }
-            Ok(result) => {
-                tracing::error!(
-                    backup = %backup_path.display(),
-                    checksum_ok = result.checksum_ok,
-                    integrity_ok = result.integrity_ok,
-                    error = ?result.error,
-                    "Backup created but verification FAILED"
-                );
-            }
-            Err(e) => {
-                tracing::error!(error = %e, backup = %backup_path.display(), "Backup verification error");
-            }
+            
+            tracing::info!(
+                backup = %backup_path.display(),
+                size_bytes = verification.size_bytes,
+                removed_old_backups = cleaned,
+                "Backup run completed and verified"
+            );
+        } else {
+            tracing::error!(
+                backup = %backup_path.display(),
+                checksum_ok = verification.checksum_ok,
+                integrity_ok = verification.integrity_ok,
+                error = ?verification.error,
+                "Backup created but verification FAILED"
+            );
+            return Err(anyhow::anyhow!("Backup verification failed"));
         }
 
         Ok(())
@@ -626,8 +882,8 @@ impl BackupManager {
                 )
             })?;
 
-        // Find the latest backup
-        let backup_path = self.find_latest_backup().await?;
+        // Find the latest backup (prefer remote if S3 is enabled)
+        let backup_path = self.find_latest_backup_remote().await?;
 
         // Create scratch database path
         let scratch_db = scratch_dir.join("drill_restore.db");
@@ -731,6 +987,37 @@ impl BackupManager {
 
         latest_path
             .ok_or_else(|| anyhow::anyhow!("No backup files found in '{}'", self.config.backup_dir))
+    }
+
+    /// Find the latest backup in S3 if enabled, otherwise fall back to local
+    async fn find_latest_backup_remote(&self) -> Result<PathBuf> {
+        #[cfg(feature = "s3-backup")]
+        {
+            if self.config.s3_enabled {
+                let bucket = self.config.s3_bucket.as_ref()
+                    .context("S3 bucket not configured")?;
+                let prefix = "backups/payraider_";
+                
+                let client = s3_client::build_client(
+                    self.config.s3_endpoint.as_deref(),
+                    self.config.s3_region.as_deref(),
+                    self.config.s3_access_key.as_deref(),
+                    self.config.s3_secret_key.as_deref(),
+                ).await?;
+                
+                let bytes = s3_client::download_latest_backup(&client, bucket, prefix).await?;
+                
+                let temp_dir = std::env::temp_dir().join("stellar_insights_s3_restore");
+                tokio::fs::create_dir_all(&temp_dir).await?;
+                
+                let temp_path = temp_dir.join("latest_remote.db");
+                tokio::fs::write(&temp_path, &bytes).await?;
+                
+                return Ok(temp_path);
+            }
+        }
+        
+        self.find_latest_backup().await
     }
 
     /// Alerts on a failed backup run (metric + log + webhook).
@@ -915,10 +1202,19 @@ mod tests {
             keep_days: 30,
             schedule_hour_utc: 2,
             encryption_key: None,
+            s3_enabled: false,
+            s3_bucket: None,
+            s3_endpoint: None,
+            s3_region: None,
+            s3_access_key: None,
+            s3_secret_key: None,
+            s3_keep_count: 10,
         };
         assert!(!config.enabled);
         assert_eq!(config.keep_days, 30);
         assert_eq!(config.schedule_hour_utc, 2);
+        assert!(!config.s3_enabled);
+        assert_eq!(config.s3_keep_count, 10);
     }
 
     #[test]
@@ -1039,6 +1335,13 @@ mod tests {
             encryption_key: Some(
                 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
             ),
+            s3_enabled: false,
+            s3_bucket: None,
+            s3_endpoint: None,
+            s3_region: None,
+            s3_access_key: None,
+            s3_secret_key: None,
+            s3_keep_count: 10,
         };
 
         let manager = BackupManager::new(config);
@@ -1104,10 +1407,17 @@ mod tests {
             keep_days: 30,
             schedule_hour_utc: 2,
             encryption_key: None,
+            s3_enabled: false,
+            s3_bucket: None,
+            s3_endpoint: None,
+            s3_region: None,
+            s3_access_key: None,
+            s3_secret_key: None,
+            s3_keep_count: 10,
         };
 
         let manager = BackupManager::new(config);
-        let latest = manager.find_latest_backup().await.unwrap();
+        let latest = manager.find_latest_backup_remote().await.unwrap();
         assert!(latest.file_name().is_some());
     }
 
@@ -1171,6 +1481,13 @@ mod tests {
             keep_days: 30,
             schedule_hour_utc: 2,
             encryption_key: None,
+            s3_enabled: false,
+            s3_bucket: None,
+            s3_endpoint: None,
+            s3_region: None,
+            s3_access_key: None,
+            s3_secret_key: None,
+            s3_keep_count: 10,
         }));
 
         let alerts = || {
