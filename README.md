@@ -359,3 +359,6 @@ MIT — see [`LICENSE`](LICENSE) for details.
 
 <!-- handsoff-issue-2883 -->
 - #2883: Notification center: unified inbox across alerts, digests and system notices
+
+<!-- handsoff-issue-3040 -->
+- #3040: GraphQL: query depth and complexity limits
