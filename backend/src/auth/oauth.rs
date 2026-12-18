@@ -2,10 +2,12 @@
 /// Handles authorization code flow, token generation, and scope validation
 use anyhow::{anyhow, Result};
 use chrono::{Duration, Utc};
-use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
+use jsonwebtoken::{decode, encode, Header, Validation};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use uuid::Uuid;
+
+use super::{jwt_decoding_key, jwt_encoding_key};
 
 /// OAuth Claims - extended JWT with additional Zapier fields
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -170,7 +172,7 @@ impl OAuthService {
 
         let decoded = decode::<OAuthClaims>(
             token,
-            &DecodingKey::from_secret(self.jwt_secret.as_bytes()),
+            &jwt_decoding_key(&self.jwt_secret)?,
             &validation,
         )
         .map_err(|e| anyhow!("Failed to decode token: {e}"))?;
@@ -214,7 +216,7 @@ impl OAuthService {
         encode(
             &Header::default(),
             &claims,
-            &EncodingKey::from_secret(self.jwt_secret.as_bytes()),
+            &jwt_encoding_key(&self.jwt_secret)?,
         )
         .map_err(|e| anyhow!("Failed to generate access token: {e}"))
     }
@@ -245,7 +247,7 @@ impl OAuthService {
         encode(
             &Header::default(),
             &claims,
-            &EncodingKey::from_secret(self.jwt_secret.as_bytes()),
+            &jwt_encoding_key(&self.jwt_secret)?,
         )
         .map_err(|e| anyhow!("Failed to generate refresh token: {e}"))
     }

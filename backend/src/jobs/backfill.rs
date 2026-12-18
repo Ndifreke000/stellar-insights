@@ -417,7 +417,7 @@ pub fn events_from_ledger_close_meta(
                     continue;
                 }
                 let Some(cid) = &event.contract_id else { continue };
-                let cid = stellar_strkey::Contract(cid.0 .0).to_string();
+                let cid = format!("{}", stellar_strkey::Contract(cid.0 .0));
                 if contract_id.is_some_and(|want| want != cid) {
                     continue;
                 }

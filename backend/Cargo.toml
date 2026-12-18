@@ -188,6 +188,11 @@ path = "tests/gdpr_integration.rs"
 required-features = ["gdpr"]
 
 [[test]]
+name = "governance_test"
+path = "tests/governance_test.rs"
+required-features = ["governance"]
+
+[[test]]
 name = "testnet_smoke"
 path = "tests/testnet/mod.rs"
 required-features = ["testnet-smoke"]
