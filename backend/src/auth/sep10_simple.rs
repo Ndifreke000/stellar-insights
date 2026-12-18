@@ -429,9 +429,10 @@ fn manage_data_op(
     Ok(Operation {
         source_account: Some(muxed(source)),
         body: OperationBody::ManageData(ManageDataOp {
-            data_name: name
-                .try_into()
-                .map_err(|_| anyhow!("ManageData name too long: {name}"))?,
+            data_name: stellar_xdr::curr::String64(
+                stellar_xdr::curr::StringM::try_from(name)
+                    .map_err(|_| anyhow!("ManageData name too long: {name}"))?,
+            ),
             data_value: Some(DataValue(
                 value
                     .to_vec()

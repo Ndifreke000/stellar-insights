@@ -1,8 +1,19 @@
 use anyhow::Result;
+use axum::{
+    body::to_bytes,
+    extract::{Path, Query, State},
+    response::IntoResponse,
+    Extension, Json,
+};
+use payraider_backend::api::verification_rewards::{
+    self, LeaderboardQuery, ReviewQueueQuery, VerificationsQuery,
+};
+use payraider_backend::auth::Sep10User;
 use payraider_backend::database::Database;
 use payraider_backend::services::verification_rewards::{
     VerificationRewardsService, VerifySnapshotRequest,
 };
+use serde_json::Value;
 use sqlx::SqlitePool;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -14,7 +25,9 @@ async fn setup_test_db() -> Result<SqlitePool> {
         r#"
         CREATE TABLE users (
             id TEXT PRIMARY KEY,
-            username TEXT NOT NULL
+            username TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT '2000-01-01 00:00:00',
+            updated_at TEXT NOT NULL DEFAULT '2000-01-01 00:00:00'
         )
         "#,
     )
@@ -143,9 +156,18 @@ async fn setup_test_db() -> Result<SqlitePool> {
 }
 
 async fn create_test_user(pool: &SqlitePool, user_id: &str) -> Result<()> {
-    sqlx::query("INSERT INTO users (id, username) VALUES (?, ?)")
+    create_test_user_with_created_at(pool, user_id, "2000-01-01 00:00:00").await
+}
+
+async fn create_test_user_with_created_at(
+    pool: &SqlitePool,
+    user_id: &str,
+    created_at: &str,
+) -> Result<()> {
+    sqlx::query("INSERT INTO users (id, username, created_at) VALUES (?, ?, ?)")
         .bind(user_id)
         .bind(format!("user_{}", user_id))
+        .bind(created_at)
         .execute(pool)
         .await?;
     Ok(())
@@ -157,9 +179,26 @@ async fn create_test_snapshot(
     hash: &str,
     epoch: i64,
 ) -> Result<()> {
+    create_test_snapshot_with_created_at(
+        pool,
+        snapshot_id,
+        hash,
+        epoch,
+        &chrono::Utc::now().to_rfc3339(),
+    )
+    .await
+}
+
+async fn create_test_snapshot_with_created_at(
+    pool: &SqlitePool,
+    snapshot_id: &str,
+    hash: &str,
+    epoch: i64,
+    created_at: &str,
+) -> Result<()> {
     sqlx::query(
-        "INSERT INTO snapshots (id, entity_id, entity_type, data, hash, epoch, timestamp) 
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO snapshots (id, entity_id, entity_type, data, hash, epoch, timestamp, created_at) 
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(snapshot_id)
     .bind("test-entity")
@@ -168,9 +207,32 @@ async fn create_test_snapshot(
     .bind(hash)
     .bind(epoch)
     .bind(chrono::Utc::now().to_rfc3339())
+    .bind(created_at)
     .execute(pool)
     .await?;
     Ok(())
+}
+
+fn sep10_user(account: &str) -> Extension<Sep10User> {
+    Extension(Sep10User {
+        account: account.to_string(),
+        client_domain: None,
+    })
+}
+
+async fn response_json(response: axum::response::Response) -> Value {
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("response body");
+    serde_json::from_slice(&bytes).expect("response JSON")
+}
+
+async fn setup_api_service() -> Result<(SqlitePool, Arc<VerificationRewardsService>)> {
+    let pool = setup_test_db().await?;
+    let service = Arc::new(VerificationRewardsService::new(Arc::new(Database::new(
+        pool.clone(),
+    ))));
+    Ok((pool, service))
 }
 
 #[tokio::test]
@@ -453,6 +515,339 @@ async fn test_sybil_cluster_cap_and_review_queue() -> Result<()> {
 
     let stats = service.get_user_stats(user2).await?;
     assert_eq!(stats.total_points, 10); // Base points granted upon review approval
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_late_snapshot_gets_base_reward_without_early_bonus() -> Result<()> {
+    let pool = setup_test_db().await?;
+    let db = Arc::new(Database::new(pool.clone()));
+    let service = VerificationRewardsService::new(db);
+
+    let user_id = "late-verifier";
+    let snapshot_id = "snapshot-late";
+    let hash = "late_hash";
+    let created_at = (chrono::Utc::now() - chrono::Duration::hours(2)).to_rfc3339();
+
+    create_test_user(&pool, user_id).await?;
+    create_test_snapshot_with_created_at(&pool, snapshot_id, hash, 1_001, &created_at).await?;
+
+    let response = service
+        .verify_and_reward(
+            user_id,
+            VerifySnapshotRequest {
+                snapshot_id: snapshot_id.to_string(),
+                submitted_hash: hash.to_string(),
+            },
+        )
+        .await?;
+
+    assert!(response.is_match);
+    assert_eq!(response.reward_points, 10);
+    assert_eq!(response.total_points, 10);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_new_account_first_success_is_flagged_for_review() -> Result<()> {
+    let pool = setup_test_db().await?;
+    let db = Arc::new(Database::new(pool.clone()));
+    let service = VerificationRewardsService::new(db);
+
+    let user_id = "brand-new-verifier";
+    let snapshot_id = "snapshot-new-account";
+    let hash = "new_account_hash";
+    let created_at = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+
+    create_test_user_with_created_at(&pool, user_id, &created_at).await?;
+    create_test_snapshot(&pool, snapshot_id, hash, 1_002).await?;
+
+    let response = service
+        .verify_and_reward(
+            user_id,
+            VerifySnapshotRequest {
+                snapshot_id: snapshot_id.to_string(),
+                submitted_hash: hash.to_string(),
+            },
+        )
+        .await?;
+
+    assert!(response.is_match);
+    assert_eq!(response.reward_points, 0);
+    assert!(response.message.contains("New account velocity check triggered"));
+
+    let queue = service.get_review_queue(Some("pending"), 10).await?;
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue[0].reason, "New account velocity check triggered");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_cluster_cap_exact_fit_then_withholds_next_claim() -> Result<()> {
+    let pool = setup_test_db().await?;
+    let db = Arc::new(Database::new(pool.clone()));
+    let service = VerificationRewardsService::new(db);
+
+    let user1 = "cap-user-1";
+    let user2 = "cap-user-2";
+    let funding_parent = "cap-funder";
+    create_test_user(&pool, user1).await?;
+    create_test_user(&pool, user2).await?;
+
+    let cluster_id = service
+        .set_account_funding_source(user1, funding_parent)
+        .await?;
+    service
+        .set_account_funding_source(user2, funding_parent)
+        .await?;
+
+    sqlx::query(
+        "INSERT INTO cluster_reward_caps (cluster_id, daily_reward_cap, current_day_rewards, last_reset_date) VALUES (?, 100, 85, DATE('now'))",
+    )
+    .bind(&cluster_id)
+    .execute(&pool)
+    .await?;
+
+    create_test_snapshot(&pool, "snapshot-cap-1", "cap_hash_1", 1_003).await?;
+    let first = service
+        .verify_and_reward(
+            user1,
+            VerifySnapshotRequest {
+                snapshot_id: "snapshot-cap-1".to_string(),
+                submitted_hash: "cap_hash_1".to_string(),
+            },
+        )
+        .await?;
+    assert_eq!(first.reward_points, 15);
+
+    let current_rewards: i32 =
+        sqlx::query_scalar("SELECT current_day_rewards FROM cluster_reward_caps WHERE cluster_id = ?")
+            .bind(&cluster_id)
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(current_rewards, 100);
+
+    create_test_snapshot(&pool, "snapshot-cap-2", "cap_hash_2", 1_004).await?;
+    let second = service
+        .verify_and_reward(
+            user2,
+            VerifySnapshotRequest {
+                snapshot_id: "snapshot-cap-2".to_string(),
+                submitted_hash: "cap_hash_2".to_string(),
+            },
+        )
+        .await?;
+    assert_eq!(second.reward_points, 0);
+    assert!(second.message.contains("Cluster reward cap exceeded"));
+
+    let current_rewards: i32 =
+        sqlx::query_scalar("SELECT current_day_rewards FROM cluster_reward_caps WHERE cluster_id = ?")
+            .bind(&cluster_id)
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(current_rewards, 100);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_api_verify_snapshot_success_and_double_claim_error() -> Result<()> {
+    let (pool, service) = setup_api_service().await?;
+    let user_id = "api-verifier";
+    let snapshot_id = "api-snapshot";
+    let hash = "api_hash";
+
+    create_test_user(&pool, user_id).await?;
+    create_test_snapshot(&pool, snapshot_id, hash, 2_001).await?;
+
+    let request = || VerifySnapshotRequest {
+        snapshot_id: snapshot_id.to_string(),
+        submitted_hash: hash.to_string(),
+    };
+
+    let response = verification_rewards::verify_snapshot(
+        State(service.clone()),
+        sep10_user(user_id),
+        Json(request()),
+    )
+    .await?;
+
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let body = response_json(response).await;
+    assert_eq!(body["is_match"], true);
+    assert_eq!(body["reward_points"], 15);
+    assert_eq!(body["total_points"], 15);
+    assert!(body["verification_id"].is_string());
+
+    let err = verification_rewards::verify_snapshot(
+        State(service),
+        sep10_user(user_id),
+        Json(request()),
+    )
+    .await
+    .expect_err("second claim must be rejected");
+    let response = err.into_response();
+    assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
+
+    let body = response_json(response).await;
+    assert!(body["error"]
+        .as_str()
+        .expect("error message")
+        .contains("already claimed"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_api_stats_history_and_leaderboard_handlers() -> Result<()> {
+    let (pool, service) = setup_api_service().await?;
+    let user_id = "api-stats-user";
+    let snapshot_id = "api-stats-snapshot";
+    let hash = "api_stats_hash";
+
+    create_test_user(&pool, user_id).await?;
+    create_test_snapshot(&pool, snapshot_id, hash, 2_002).await?;
+    service
+        .verify_and_reward(
+            user_id,
+            VerifySnapshotRequest {
+                snapshot_id: snapshot_id.to_string(),
+                submitted_hash: hash.to_string(),
+            },
+        )
+        .await?;
+
+    let stats_response = verification_rewards::get_user_stats(
+        State(service.clone()),
+        sep10_user(user_id),
+    )
+    .await?;
+    assert_eq!(stats_response.status(), axum::http::StatusCode::OK);
+    let stats = response_json(stats_response).await;
+    assert_eq!(stats["user_id"], user_id);
+    assert_eq!(stats["successful_verifications"], 1);
+    assert_eq!(stats["total_points"], 15);
+
+    let history_response = verification_rewards::get_user_verifications(
+        State(service.clone()),
+        sep10_user(user_id),
+        Query(VerificationsQuery { limit: 10 }),
+    )
+    .await?;
+    assert_eq!(history_response.status(), axum::http::StatusCode::OK);
+    let history = response_json(history_response).await;
+    assert_eq!(history.as_array().expect("history array").len(), 1);
+    assert_eq!(history[0]["snapshot_id"], snapshot_id);
+
+    let leaderboard_response = verification_rewards::get_leaderboard(
+        State(service.clone()),
+        Query(LeaderboardQuery { limit: 0 }),
+    )
+    .await?;
+    assert_eq!(
+        leaderboard_response.status(),
+        axum::http::StatusCode::OK
+    );
+    let leaderboard = response_json(leaderboard_response).await;
+    assert_eq!(leaderboard.as_array().expect("leaderboard array").len(), 1);
+    assert_eq!(leaderboard[0]["username"], format!("user_{}", user_id));
+
+    let public_stats_response = verification_rewards::get_public_user_stats(
+        State(service),
+        Path(user_id.to_string()),
+    )
+    .await?;
+    assert_eq!(
+        public_stats_response.status(),
+        axum::http::StatusCode::OK
+    );
+    let public_stats = response_json(public_stats_response).await;
+    assert_eq!(public_stats["user_id"], user_id);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_api_review_queue_cluster_and_review_actions() -> Result<()> {
+    let (pool, service) = setup_api_service().await?;
+    let created_at = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+
+    let mut pending_ids = Vec::new();
+    for (index, user_id) in ["api-review-1", "api-review-2"].iter().enumerate() {
+        let snapshot_id = format!("api-review-snapshot-{index}");
+        let hash = format!("api_review_hash_{index}");
+        create_test_user_with_created_at(&pool, user_id, &created_at).await?;
+        create_test_snapshot(&pool, &snapshot_id, &hash, 2_010 + index as i64).await?;
+        service
+            .verify_and_reward(
+                user_id,
+                VerifySnapshotRequest {
+                    snapshot_id,
+                    submitted_hash: hash,
+                },
+            )
+            .await?;
+    }
+
+    let queue_response = verification_rewards::get_review_queue(
+        State(service.clone()),
+        Query(ReviewQueueQuery {
+            status: Some("pending".to_string()),
+            limit: 10,
+        }),
+    )
+    .await?;
+    assert_eq!(queue_response.status(), axum::http::StatusCode::OK);
+    let queue = response_json(queue_response).await;
+    let items = queue.as_array().expect("review queue array");
+    assert_eq!(items.len(), 2);
+    pending_ids.extend(
+        items
+            .iter()
+            .map(|item| item["id"].as_str().expect("review id").to_string()),
+    );
+
+    let approve_response = verification_rewards::approve_review(
+        State(service.clone()),
+        Path(pending_ids[0].clone()),
+    )
+    .await?;
+    assert_eq!(approve_response.status(), axum::http::StatusCode::OK);
+    let approved = response_json(approve_response).await;
+    assert_eq!(approved["status"], "approved");
+
+    let reject_response = verification_rewards::reject_review(
+        State(service.clone()),
+        Path(pending_ids[1].clone()),
+    )
+    .await?;
+    assert_eq!(reject_response.status(), axum::http::StatusCode::OK);
+    let rejected = response_json(reject_response).await;
+    assert_eq!(rejected["status"], "rejected");
+
+    let pending_response = verification_rewards::get_review_queue(
+        State(service.clone()),
+        Query(ReviewQueueQuery {
+            status: Some("pending".to_string()),
+            limit: 10,
+        }),
+    )
+    .await?;
+    let pending = response_json(pending_response).await;
+    assert_eq!(pending.as_array().expect("pending array").len(), 0);
+
+    let cluster_response = verification_rewards::get_cluster_info(
+        State(service),
+        Path("api-review-1".to_string()),
+    )
+    .await?;
+    assert_eq!(cluster_response.status(), axum::http::StatusCode::OK);
+    let cluster = response_json(cluster_response).await;
+    assert_eq!(cluster["user_id"], "api-review-1");
+    assert_eq!(cluster["accounts_in_cluster"], 1);
 
     Ok(())
 }
