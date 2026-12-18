@@ -467,8 +467,7 @@ impl LiquidityPoolAnalyzer {
     }
 
     /// Look up the earliest snapshot for a pool to use as "initial" reserves.
-    #[allow(dead_code)] // retained for single-pool callers; sync uses batch load
-    async fn compute_impermanent_loss_for_pool(
+    pub async fn compute_impermanent_loss_for_pool(
         &self,
         pool_id: &str,
         current_base_reserve: f64,

@@ -706,8 +706,6 @@ pub struct RateLimitInfo {
 #[derive(Debug, sqlx::FromRow)]
 struct UserSubscriptionRecord {
     pub tier: String,
-    #[allow(dead_code)]
-    pub expires_at: Option<String>,
 }
 
 /// Add rate limit headers to a response according to standards

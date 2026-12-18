@@ -432,14 +432,10 @@ impl AggregationDb {
 #[derive(sqlx::FromRow)]
 struct PaymentRecordRow {
     id: String,
-    #[allow(dead_code)] // Fetched from DB but not used in conversion to PaymentRecord
-    transaction_hash: String,
     // Used in the PaymentRecord conversion below to let callers exclude
     // merged accounts from corridor stats (#2664).
     source_account: String,
     destination_account: String,
-    #[allow(dead_code)] // Fetched from DB but not used in conversion to PaymentRecord
-    asset_type: String,
     asset_code: Option<String>,
     asset_issuer: Option<String>,
     amount: f64,

@@ -493,7 +493,6 @@ impl VerificationRewardsService {
         .context("Snapshot not found")?;
 
         Ok(SnapshotRecord {
-            id: row.try_get("id")?,
             hash: row.try_get("hash")?,
             epoch: row.try_get("epoch")?,
             created_at: row.try_get("created_at")?,
@@ -895,8 +894,6 @@ struct ClusterCapStatus {
 
 #[derive(Debug)]
 struct SnapshotRecord {
-    #[allow(dead_code)]
-    id: String,
     hash: String,
     epoch: i64,
     created_at: String,

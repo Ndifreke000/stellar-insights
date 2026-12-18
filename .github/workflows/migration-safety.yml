@@ -4,11 +4,15 @@ on:
   pull_request:
     paths:
       - 'backend/migrations/**'
+      - 'backend/src/database.rs'
+      - 'backend/tests/query_plan_guard_test.rs'
   push:
     branches:
       - main
     paths:
       - 'backend/migrations/**'
+      - 'backend/src/database.rs'
+      - 'backend/tests/query_plan_guard_test.rs'
 
 jobs:
   lint-migrations:
@@ -85,6 +89,13 @@ jobs:
           cd backend
           # Create a temporary SQLite database for testing
           DATABASE_URL=sqlite::memory: cargo test --test schema_compatibility -- --test-threads=1
+        env:
+          DATABASE_URL: "sqlite::memory:"
+
+      - name: Verify EXPLAIN QUERY PLAN index usage for hot queries
+        run: |
+          cd backend
+          DATABASE_URL=sqlite::memory: cargo test --test query_plan_guard_test -- --test-threads=1
         env:
           DATABASE_URL: "sqlite::memory:"
       
