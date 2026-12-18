@@ -251,6 +251,7 @@ impl GovernanceService {
         }
 
         info!("Activated governance proposal {}", proposal_id);
+        let _ = self.invalidate_proposal_cache(proposal_id).await;
         self.get_proposal(proposal_id).await
     }
 
@@ -389,6 +390,9 @@ impl GovernanceService {
         .context("Failed to cast vote (may have already voted)")?;
 
         tx.commit().await?;
+
+        // Tallies are cached; a new vote must not be hidden behind a stale entry.
+        let _ = self.invalidate_proposal_cache(proposal_id).await;
 
         info!(
             "Vote cast on proposal {} by {}: {}",
@@ -542,6 +546,7 @@ impl GovernanceService {
         }
 
         info!("Updated proposal {} status to {}", proposal_id, status);
+        let _ = self.invalidate_proposal_cache(proposal_id).await;
         Ok(())
     }
 
