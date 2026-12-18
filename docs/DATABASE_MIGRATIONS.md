@@ -32,6 +32,10 @@ NNN_description.down.sql    (rollback migration)
 035_add_token_revocations.down.sql
 ```
 
+### Reversibility Requirement
+
+Every forward migration **must** have a corresponding `.down.sql` script. This is enforced in CI: the migration safety workflow fails if any `NNN_description.sql` file is missing its matching `NNN_description.down.sql`. Down scripts must reverse exactly what the forward migration created (drop indexes, tables, and columns added by the forward script, using `IF EXISTS` for idempotency).
+
 ### Authoring a New Migration
 
 1. **Determine the next migration number**:
@@ -144,6 +148,8 @@ The `database-migrations-test` CI workflow runs on every push to `backend/` and 
 1. Forward migrations apply cleanly against a fresh database
 2. Rollbacks execute without errors
 3. Schema after rollback matches the state before the migration
+4. Every forward migration has a matching `.down.sql` script (the workflow fails otherwise)
+5. An up→down→up round-trip succeeds on a fresh SQLite database
 
 **Trigger:**
 - Any push to `backend/**`
