@@ -15,6 +15,15 @@ Each expensive operation is assigned a cost in "units" based on its resource req
 | Corridor export (single) | `10 + (days * 1)` | 30-day range = 40 units |
 | Corridor export (all) | `10000 + (days * 1)` | 30-day range = 10030 units |
 | Analytics dashboard | 5 units per request | N/A |
+| Batch endpoint | 1 unit per item | 100-item batch = 100 units |
+
+### Batch Endpoints
+
+Batch requests are charged per item, not per HTTP request, so batching cannot be used to bypass rate limits:
+
+- **Per-item cost accounting**: A batch of 100 items counts as 100 units against the client's budget.
+- **Per-item authorization**: Each sub-request is authorized independently. An unauthorized item fails individually (with its own error entry in the batch response) without failing the whole batch or bypassing auth.
+- **Batch size cap**: The number of items in a single batch is capped at the request boundary; oversized batches are rejected with a validation error before any item is executed.
 
 ### Client Budgets
 
@@ -116,6 +125,10 @@ A premium client with 10,000 units budget can export:
 - 9 single-corridor 365-day exports (9 × 375 = 3375 units)
 - Or various combinations within their 10,000 unit budget
 
+### Example 4: Batch Request (100 items)
+
+A batch of 100 items is charged 100 units (1 unit per item). If the client is authenticated (1,000 units/day), the batch consumes 10% of their daily budget. Items the client is not authorized to access fail individually in the batch response rather than being executed.
+
 ## Migration Guide
 
 ### For API Clients
@@ -124,6 +137,7 @@ A premium client with 10,000 units budget can export:
 2. **Monitor `X-Remaining-Budget`** to track your usage
 3. **Handle 429 responses** gracefully with exponential backoff (24h retry)
 4. **Consider upgrading** to Premium tier for higher limits
+5. **For batch requests**, account for per-item cost (1 unit per item) and expect per-item authorization failures
 
 ### For Developers
 
@@ -132,6 +146,7 @@ The cost-based rate limiter is automatically applied to:
 - `GET /api/v1/export/anchors`
 - `GET /api/v1/export/payments` (when implemented)
 - `GET /analytics/dashboard`
+- Batch endpoints (per-item cost and authorization)
 
 No code changes required - the middleware handles everything.
 
@@ -207,3 +222,4 @@ cargo test --lib middleware::cost_rate_limiter
 
 - Issue: #2387 (Permalink pinned to commit b17fcc2)
 - Related: #2669 (Export row limits)
+- Related: #3042 (Batch endpoints: per-item auth and cost accounting)
