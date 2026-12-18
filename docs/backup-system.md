@@ -2,21 +2,23 @@
 
 This document describes how the PayRaider SQLite database is protected against
 data loss: persistent storage, continuous replication, and periodic local
-snapshots. It replaces an earlier version of this document that described an
-RDS PostgreSQL backup system; that infrastructure was never actually used by
-the application (see `docs/adr/0001-sqlite-vs-postgres.md`) and has since been
-removed from Terraform entirely.
+snapshots with optional S3-compatible off-host storage. It replaces an earlier
+version of this document that described an RDS PostgreSQL backup system; that
+infrastructure was never actually used by the application (see
+`docs/adr/0001-sqlite-vs-postgres.md`) and has since been removed from
+Terraform entirely.
 
 ## Overview
 
-Three independent layers protect the database, from "survives a restart" to
-"survives losing the volume":
+Four independent layers protect the database, from "survives a restart" to
+"survives losing the entire node":
 
 | Layer | What it protects against | Mechanism |
 |---|---|---|
 | **Persistent volume** | Pod/task restarts, redeploys | EFS (ECS) / PVC (k8s), mounted at `/data` |
 | **Continuous replication** | Volume loss, corruption, point-in-time recovery | Litestream sidecar → S3 |
 | **Periodic local snapshots** | Fast local rollback without touching S3 | `backup.rs`, scheduled daily |
+| **Periodic remote snapshots** | Local volume loss, filesystem corruption | `backup.rs` → S3-compatible (optional) |
 
 None of these existed as a coherent story before this work — the database
 lived on ephemeral Fargate/pod storage with no volume at all, and the only
@@ -84,6 +86,7 @@ Independent of Litestream, `backup.rs` runs a daily scheduled job
 2. Deletes snapshots older than `BACKUP_RETENTION_DAYS` (default 30)
    (`cleanup_old_backups`).
 3. Verifies the resulting file (`verify_backup`).
+4. If S3 backup is enabled, uploads to S3 and applies S3 retention.
 
 **Caveat, same one the ADR raises**: this is a raw file copy
 (`tokio::fs::copy`), not SQLite's online backup API. Under WAL mode a copy
@@ -97,6 +100,39 @@ directory, which is *not* the `/data` EFS/PVC mount unless explicitly
 configured to write there. As shipped, these local snapshots do not survive
 a pod/task restart any better than the database itself would without the
 volume — set `BACKUP_DIR=/data/backups` if you want them to.
+
+### S3-compatible Backup
+
+When `S3_BACKUP_ENABLED=true`, the backup system uploads each verified backup
+to an S3-compatible endpoint after successful local verification. This
+provides off-host durability independent of the local filesystem or storage
+volume.
+
+**Configuration:**
+
+| Variable | Required | Description |
+|---|---|---|
+| `S3_BACKUP_ENABLED` | No | Set to `true` to enable S3 uploads (default: `false`) |
+| `S3_BACKUP_BUCKET` | Yes if S3 enabled | S3 bucket name for backup storage |
+| `S3_ENDPOINT` | No | S3-compatible endpoint URL (e.g., `https://s3.us-east-1.amazonaws.com`) |
+| `S3_REGION` | No | AWS region (defaults to `AWS_DEFAULT_REGION` if not set) |
+| `S3_ACCESS_KEY` | No | Access key for authentication (uses IAM role if not set) |
+| `S3_SECRET_KEY` | No | Secret key for authentication |
+| `S3_BACKUP_KEEP_COUNT` | No | Number of remote backups to retain (default: 10) |
+
+**Example:**
+
+```bash
+BACKUP_ENABLED=true \
+S3_BACKUP_ENABLED=true \
+S3_BACKUP_BUCKET=payraider-db-backups-123456789012 \
+S3_BACKUP_KEEP_COUNT=10 \
+./payraider-backend
+```
+
+With S3 enabled, the backup retention policy applies to both local and remote
+snapshots. Local backups are deleted based on age (`BACKUP_RETENTION_DAYS`),
+while remote backups are deleted based on count (`S3_BACKUP_KEEP_COUNT`).
 
 ### Manual snapshot / restore
 
@@ -155,7 +191,20 @@ onto the staging PVC (keeping the old file as `payraider.db.pre-restore` and cle
 Litestream's local state so staging's sidecar starts a fresh generation), scales back up
 and checks `/health`. It refuses to run against a namespace without `staging` in its name.
 
-## Monitoring
+## Restore Drill
+
+The backup system includes a nightly restore drill that verifies backups can
+actually be restored:
+
+1. Restores the latest backup (local or S3, depending on configuration)
+2. Runs `PRAGMA integrity_check`
+3. Reports results and alerts on failure
+
+This ensures that restore operations work end-to-end, not just that backups
+exist. The drill runs at 4 AM UTC (2 hours after the default backup time of
+2 AM UTC).
+
+### Monitoring
 
 - Backup size is exported as a Prometheus gauge
   (`crate::observability::metrics::set_backup_size_bytes`).

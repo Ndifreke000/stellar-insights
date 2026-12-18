@@ -234,12 +234,20 @@ concurrent writes.
 | `BACKUP_SCHEDULE_HOUR_UTC` | `2` | Hour (UTC) to run backup |
 | `BACKUP_ENCRYPTION_KEY` | (none) | 64-char hex AES-256 key for encrypted backups |
 | `BACKUP_ALERT_WEBHOOK_URL` | (falls back to `SLACK_WEBHOOK_URL`) | Slack-compatible webhook for backup failure / missed-schedule alerts; failures and panics never stop the scheduler, and are counted in `backup_runs_total`, `backup_missed_schedules_total`, `backup_alerts_total` |
+| `S3_BACKUP_ENABLED` | `false` | Enable S3-compatible backup uploads |
+| `S3_BACKUP_BUCKET` | (none) | S3 bucket name for remote backups (required if S3 enabled) |
+| `S3_ENDPOINT` | (none) | S3-compatible endpoint URL (e.g., `https://s3.us-east-1.amazonaws.com`) |
+| `S3_REGION` | (none) | AWS region (falls back to `AWS_DEFAULT_REGION`) |
+| `S3_ACCESS_KEY` | (none) | Access key for S3 authentication |
+| `S3_SECRET_KEY` | (none) | Secret key for S3 authentication |
+| `S3_BACKUP_KEEP_COUNT` | `10` | Number of remote backups to retain |
 
 ### What Backups Include
 
 1. **Consistent snapshot** via SQLite `BACKUP TO` command
 2. **SHA-256 checksum** in `.sha256` sidecar file
 3. **Optional encryption** with AES-256-GCM when `BACKUP_ENCRYPTION_KEY` is set
+4. **Optional S3 upload** when `S3_BACKUP_ENABLED=true` and bucket configured
 
 ### Verification Process
 
@@ -247,11 +255,12 @@ Every backup is verified automatically:
 1. Compute SHA-256 and compare to sidecar
 2. Open as read-only SQLite and run `PRAGMA integrity_check`
 3. For encrypted backups, decrypt to temp file first
+4. If S3 backup is enabled, upload verified backup to S3 and apply retention policy
 
 ### Restore Drill
 
 The nightly restore drill job:
-1. Finds the latest backup
+1. Finds the latest backup (prefers remote if S3 is enabled)
 2. Restores to a scratch database in the temp directory
 3. Runs `PRAGMA integrity_check` on the restored DB
 4. Reports results and alerts on failure
@@ -271,6 +280,11 @@ If a backup fails verification or the restore drill detects corruption:
 2. **Alerts** are sent via the configured webhook system
 3. **Retry** with the previous backup (rotation happens daily)
 4. **Investigate** the source of corruption before accepting a failed backup
+
+For S3-backed backups, verify that the S3 endpoint is accessible and that
+the bucket policy allows read/write access. Remote backups are uploaded only
+after successful local verification, so if S3 upload fails, the local backup
+is still available.
 
 ### Alerting
 

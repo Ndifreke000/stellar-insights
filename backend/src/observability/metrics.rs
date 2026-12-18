@@ -261,7 +261,8 @@ lazy_static! {
             "stellar_transaction_success_rate",
             "Stellar transaction success rate (rolling 5 minutes)"
         )
-        .expect("Failed to register http_requests_total counter");
+    )
+    .expect("Failed to register stellar_transaction_success_rate histogram");
         pub static ref HTTP_REQUEST_DURATION_SECONDS: Histogram = Histogram::with_opts(
             HistogramOpts::new(
                 "http_request_duration_seconds",
