@@ -54,6 +54,14 @@ When resolving anchor metadata from remote `stellar.toml` files, the backend enf
 - **Timeouts:** short connect and read timeouts are applied to every remote fetch.
 - **Caching:** `Cache-Control: max-age` is honored, clamped between a minimum and maximum TTL so stale or overly aggressive caching is avoided.
 
+## RPC Provider Selection
+
+The backend's RPC provider pool scores providers by health instead of selecting them round-robin:
+
+- **EWMA metrics:** each provider tracks an exponentially weighted moving average of latency and error rate.
+- **Weighted selection:** healthy, low-latency providers receive proportionally more traffic; slow or failing providers are deprioritized.
+- **Observability:** per-provider health metrics (latency, error rate, weight) are exposed for monitoring.
+
 ## API
 
 Try the core preflight endpoint:
