@@ -214,12 +214,18 @@ minute by default) and is paid in USDC on Stellar, from any wallet:
    `{"api_key_id": "<key id>"}`. The invoice gives `destination`,
    `asset_code`/`asset_issuer`, `amount_usdc` and a `memo`, and stays payable
    for 24 hours.
-3. Send that USDC amount to `destination` with `memo` as a text memo.
+3. Send that USDC amount to `destination` with `memo` as a text memo. The
+   payment may be split across several transactions that all carry the memo.
 4. `POST /api/billing/invoices/{id}/confirm` with
-   `{"transaction_hash": "<hash>"}`. The server reads the transaction from
-   Horizon, checks memo, asset, issuer, amount and destination, marks the
-   invoice paid and extends the key's plan by one period. Each transaction can
-   pay only one invoice.
+   `{"transaction_hash": "<hash>"}` once per transaction. The server reads
+   each transaction from Horizon, checks memo, asset, issuer and destination,
+   and adds the amount to the invoice's `paid_amount`. It also scans the
+   treasury account's recent payments for the same memo, so split payments
+   count even if only one hash is submitted. While the total is below
+   `amount_usdc` the invoice is `partially_paid` and the subscription is not
+   touched; once it reaches the amount the invoice is `paid` (or `overpaid`
+   if more was sent) and the key's plan is extended by one period. Each
+   transaction can pay only one invoice.
 
 `GET /api/billing/subscriptions/{api_key_id}` shows when the plan runs out.
 Renewing early adds a period to the current end date.
