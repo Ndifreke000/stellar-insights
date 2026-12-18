@@ -51,24 +51,41 @@ export interface PlatformInfo {
 // ─── Pagination ───────────────────────────────────────────────────────────────
 
 export interface PaginationParams {
+  /** Deprecated page number; prefer `cursor`. */
   page?: number;
   limit?: number;
   sort?: string;
   order?: "asc" | "desc";
   /** Opaque cursor from a previous response's `pagination.next_cursor`. */
   cursor?: string;
-  /** Deprecated offset pagination; prefer `cursor`. */
+  /** Deprecated offset paging; prefer `cursor`. */
   offset?: number;
+}
+
+/** Mirrors the backend `PageMeta` envelope included in every list response. */
+export interface PageMeta {
+  limit: number;
+  total: number | null;
+  has_next: boolean;
+  has_prev: boolean;
+  next_cursor: string | null;
+  prev_cursor: string | null;
+  /** Deprecated; null for cursor-paged endpoints such as contract events. */
+  offset: number | null;
+  next_offset: number | null;
+  prev_offset: number | null;
+}
+
+export interface PageLinks {
+  self: string;
+  next: string | null;
+  prev: string | null;
 }
 
 export interface PaginatedResponse<T> {
   data: T[];
-  pagination: {
-    page: number;
-    limit: number;
-    total: number;
-    pages: number;
-  };
+  pagination: PageMeta;
+  links?: PageLinks;
 }
 
 // ─── Error ────────────────────────────────────────────────────────────────────
@@ -373,6 +390,35 @@ export interface VerifiedAsset {
   asset_issuer: string;
   verified: boolean;
   verification_date?: string;
+}
+
+// ─── Contract Events ─────────────────────────────────────────────────────────
+
+/** Indexed smart-contract event as returned by `/api/analytics/contract-events`. */
+export interface ContractEvent {
+  id: string;
+  contract_id: string;
+  event_type: string;
+  epoch?: number | null;
+  hash?: string | null;
+  timestamp?: number | null;
+  ledger: number;
+  transaction_hash: string;
+  created_at: string;
+  verification_status?: string | null;
+  op_index: number;
+  event_index: number;
+}
+
+/** Query parameters accepted by the contract-events list endpoint. */
+export interface ContractEventListParams {
+  /** Page size; the backend clamps this to 1..=1000. */
+  limit?: number;
+  /** Opaque cursor from a previous response's `pagination.next_cursor`. */
+  cursor?: string;
+  event_type?: string;
+  verification_status?: string;
+  contract_ids?: string[];
 }
 
 // ─── Soroban Contract Types ───────────────────────────────────────────────
