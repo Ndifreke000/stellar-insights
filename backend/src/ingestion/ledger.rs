@@ -513,4 +513,73 @@ mod tests {
         assert_eq!(counts.total_failures(), 0);
         assert_eq!(counts.successful, 0);
     }
+
+    // ── failure-path tests (issue #3046) ─────────────────────────────────────
+
+    #[test]
+    fn multiple_failures_in_one_ledger_all_tallied() {
+        let mut counts = CorridorFailureBreakdown::new("USDC", "NGN");
+        // Two ops in the same transaction: one success, two different failures.
+        let xdr = tx_result_xdr(
+            vec![
+                strict_receive(Some(PathPaymentFailureCode::TooFewOffers)),
+                strict_send(Some(PathPaymentFailureCode::Underfunded)),
+                strict_receive(None),
+            ],
+            true,
+        );
+        let failed = tally_ledger_transaction(&xdr, &mut counts);
+        assert_eq!(failed, 2, "should report 2 failures");
+        assert_eq!(counts.count(PathPaymentFailureCode::TooFewOffers), 1);
+        assert_eq!(counts.count(PathPaymentFailureCode::Underfunded), 1);
+        assert_eq!(counts.successful, 1);
+        assert_eq!(counts.total_failures(), 2);
+    }
+
+    #[test]
+    fn purely_successful_xdr_counts_zero_failures() {
+        let mut counts = CorridorFailureBreakdown::new("XLM", "USDC");
+        let xdr = tx_result_xdr(vec![strict_receive(None), strict_send(None)], false);
+        let failed = tally_ledger_transaction(&xdr, &mut counts);
+        assert_eq!(failed, 0, "no failures in success tx");
+        assert_eq!(counts.successful, 2);
+        assert_eq!(counts.total_failures(), 0);
+    }
+
+    #[test]
+    fn undecodable_xdr_does_not_mutate_counts() {
+        let mut counts = CorridorFailureBreakdown::new("USDC", "BTC");
+        counts.record_failure(PathPaymentFailureCode::LineFull); // baseline
+        tally_ledger_transaction("not-valid-xdr", &mut counts);
+        // Counts must be unchanged after a failed decode.
+        assert_eq!(counts.total_failures(), 1);
+        assert_eq!(counts.successful, 0);
+    }
+
+    #[test]
+    fn empty_xdr_string_does_not_panic() {
+        let mut counts = CorridorFailureBreakdown::default();
+        // An empty string is invalid XDR and should be silently skipped.
+        let n = tally_ledger_transaction("", &mut counts);
+        assert_eq!(n, 0);
+    }
+
+    #[tokio::test]
+    async fn persist_batch_with_empty_slice_returns_zero() {
+        let svc = test_service().await;
+        let n = svc.persist_batch(&[]).await.unwrap();
+        assert_eq!(n, 0, "empty batch should insert nothing");
+    }
+
+    #[tokio::test]
+    async fn persist_batch_idempotent_on_duplicate_sequence() {
+        let svc = test_service().await;
+        let batch = vec![ledger(200), ledger(201)];
+        let first = svc.persist_batch(&batch).await.unwrap();
+        assert_eq!(first, 2);
+        // Replaying the identical batch must not insert again.
+        let second = svc.persist_batch(&batch).await.unwrap();
+        assert_eq!(second, 0, "duplicate sequences should be skipped");
+        assert_eq!(count(&svc).await, 2);
+    }
 }
