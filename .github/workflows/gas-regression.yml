@@ -50,7 +50,7 @@ jobs:
       - name: Test the regression checker
         run: python3 -m unittest discover -s scripts/tests -p 'test_check_gas_regression.py'
 
-      # Host-budget CPU instructions / memory bytes per payraider entrypoint.
+      # Host-budget CPU instructions / memory bytes per public contract entrypoint.
       # Deterministic, unlike wall-clock timings, so a tight threshold is safe.
       - name: Measure gas per entrypoint
         working-directory: ./contracts
