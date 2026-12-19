@@ -223,3 +223,4 @@ cargo test --lib middleware::cost_rate_limiter
 - Issue: #2387 (Permalink pinned to commit b17fcc2)
 - Related: #2669 (Export row limits)
 - Related: #3042 (Batch endpoints: per-item auth and cost accounting)
+- Related: #3053 (Cost calculator: fee model per network with tests)
