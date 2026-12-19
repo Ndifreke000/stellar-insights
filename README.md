@@ -62,6 +62,30 @@ The backend's RPC provider pool scores providers by health instead of selecting 
 - **Weighted selection:** healthy, low-latency providers receive proportionally more traffic; slow or failing providers are deprioritized.
 - **Observability:** per-provider health metrics (latency, error rate, weight) are exposed for monitoring.
 
+## Cost Calculator
+
+Cost estimates are derived from live Horizon `fee_stats` rather than fixed fee assumptions:
+
+- **Live fee stats:** the calculator fetches `fee_stats` from Horizon and uses the reported base fee and surge-pricing percentiles.
+- **Surge pricing:** fee percentiles (p50/p90/p99) are modeled so estimates rise when network fees spike.
+- **Fallback:** if Horizon is unavailable, the calculator falls back to conservative defaults.
+
+## Search API
+
+Asset search ranks results instead of returning raw substring matches:
+
+- **Ranking:** results are ordered by verification status, trading volume, and exact-match quality, so a verified asset like `USDC` ranks first.
+- **Issuer and domain search:** queries can match an issuer prefix or an asset's home domain in addition to the asset code.
+- **Match reason:** each result includes the reason it matched (e.g. exact code, issuer prefix, home domain) so clients can explain and filter results.
+
+## Corridor Insights
+
+Corridor success rates are reported with their sample size and a Wilson score confidence interval:
+
+- **Sample size:** each corridor includes the number of payments the success rate is based on, so a 99% rate from 3 payments is distinguishable from one based on 3,000.
+- **Wilson interval:** success rates include a Wilson score confidence interval (`success_rate_ci_low` / `success_rate_ci_high`), which stays within 0–100% and widens for small samples.
+- **Low-confidence badge:** the UI flags corridors with small samples or wide intervals so users can judge reliability at a glance.
+
 ## API
 
 Try the core preflight endpoint:
