@@ -112,8 +112,8 @@ MIT — see [`LICENSE`](LICENSE) for details.
 <!-- handsoff-issue-3040 -->
 - #3040: GraphQL: query depth and complexity limits
 
-<!-- handsoff-issue-3054 -->
-- #3054: Search API: rank results and support issuer search
+<!-- handsoff-issue-3057 -->
+- #3057: Contract: bound `verify_range` to avoid exceeding resource limits
 
-<!-- handsoff-issue-3055 -->
-- #3055: Corridor insights: confidence intervals for success rate
+<!-- handsoff-issue-3058 -->
+- #3058: Contract: two-step submitter rotation tests and docs
