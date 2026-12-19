@@ -36,6 +36,85 @@ export async function getSWStatus(): Promise<'supported' | 'unsupported' | 'no-p
   }
 }
 
+/**
+ * Build id used to version service worker caches. Falls back to a stable
+ * value when no build id is injected at build time.
+ */
+export function getBuildId(): string {
+  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  return env?.VITE_BUILD_ID || env?.VITE_APP_VERSION || 'dev';
+}
+
+/**
+ * Register the service worker with a build-id query string so a new deploy
+ * installs a fresh worker and cache namespace instead of serving stale JS.
+ */
 export function registerSW(): Promise<ServiceWorkerRegistration> {
-  return navigator.serviceWorker.register('/sw.js');
+  const buildId = getBuildId();
+  return navigator.serviceWorker.register(`/sw.js?build=${encodeURIComponent(buildId)}`);
+}
+
+/**
+ * Subscribe to service worker updates. When a new worker is waiting (or a
+ * controller change occurs after an update), the callback is invoked so the
+ * UI can prompt the user to reload.
+ */
+export function onSWUpdate(callback: () => void): () => void {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    return () => {};
+  }
+
+  let notified = false;
+  const notify = () => {
+    if (notified) return;
+    notified = true;
+    callback();
+  };
+
+  const handleControllerChange = () => notify();
+  navigator.serviceWorker.addEventListener('controllerchange', handleControllerChange);
+
+  let registration: ServiceWorkerRegistration | undefined;
+  const checkWaiting = (reg: ServiceWorkerRegistration) => {
+    if (reg.waiting) notify();
+    reg.addEventListener('updatefound', () => {
+      const installing = reg.installing;
+      if (!installing) return;
+      installing.addEventListener('statechange', () => {
+        if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+          notify();
+        }
+      });
+    });
+  };
+
+  navigator.serviceWorker.ready.then((reg) => {
+    registration = reg;
+    checkWaiting(reg);
+    reg.update().catch(() => {});
+  });
+
+  return () => {
+    navigator.serviceWorker.removeEventListener('controllerchange', handleControllerChange);
+    if (registration) {
+      registration.update().catch(() => {});
+    }
+  };
+}
+
+/**
+ * Apply a pending service worker update and reload the page so the new build
+ * is served. Safe to call from a reload prompt.
+ */
+export async function applySWUpdate(): Promise<void> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+    window.location.reload();
+    return;
+  }
+
+  const registration = await navigator.serviceWorker.ready;
+  if (registration.waiting) {
+    registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+  }
+  window.location.reload();
 }

@@ -52,9 +52,9 @@ Corridor success rates are reported with their sample size and a Wilson score co
 - **Wilson interval:** success rates include a Wilson score confidence interval (`success_rate_ci_low` / `success_rate_ci_high`), which stays within 0–100% and widens for small samples.
 - **Low-confidence badge:** the UI flags corridors with small samples or wide intervals so users can judge reliability at a glance.
 
-## API
+### Smoke suite
 
-Try the core preflight endpoint:
+A fast smoke subset runs on pull requests and is expected to complete in under five minutes:
 
 ```bash
 git clone https://github.com/Ndifreke000/stellar-insights.git
@@ -71,7 +71,7 @@ cd ../python && pip install -e .[dev] && pytest
 cd ../../contracts && cargo test --workspace
 ```
 
-(Port per your `.env`.)
+The full suite continues to run nightly via `.github/workflows/e2e-nightly.yml`.
 
 ## Contributing
 

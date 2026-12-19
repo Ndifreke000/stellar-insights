@@ -10,6 +10,25 @@ import type {
   ProposalStatus,
 } from "@/types/governance";
 
+export interface ProposalOnChainState {
+  status: ProposalStatus;
+  quorum_required: number;
+  votes_for: number;
+  votes_against: number;
+  votes_abstain: number;
+  total_votes: number;
+  quorum_progress: number;
+  transaction_hash?: string | null;
+  executed_at?: string | null;
+}
+
+export interface ProposalVoter {
+  address: string;
+  vote: Vote;
+  weight?: number;
+  timestamp?: string;
+}
+
 export async function getProposals(
   status?: ProposalStatus,
   limit?: number,
@@ -26,6 +45,20 @@ export async function getProposals(
 
 export async function getProposal(id: string): Promise<Proposal> {
   return api.get<Proposal>(`/governance/proposals/${id}`);
+}
+
+export async function getProposalOnChainState(
+  id: string,
+): Promise<ProposalOnChainState> {
+  return api.get<ProposalOnChainState>(
+    `/governance/proposals/${id}/on-chain-state`,
+  );
+}
+
+export async function getProposalVoters(
+  id: string,
+): Promise<ProposalVoter[]> {
+  return api.get<ProposalVoter[]>(`/governance/proposals/${id}/voters`);
 }
 
 export async function createProposal(
