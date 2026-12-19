@@ -6,6 +6,8 @@ import { getProposal } from "@/lib/governance-api";
 import { ProposalDetail } from "@/components/governance/ProposalDetail";
 import type { Proposal } from "@/types/governance";
 
+const POLL_INTERVAL_MS = 15000;
+
 export default function GovernanceProposalPage() {
   const params = useParams();
   const id = params.id as string;
@@ -29,6 +31,15 @@ export default function GovernanceProposalPage() {
 
   useEffect(() => {
     fetchProposal();
+  }, [fetchProposal]);
+
+  // Poll for live on-chain state (status, quorum, votes) while the page is open.
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      fetchProposal();
+    }, POLL_INTERVAL_MS);
+    return () => clearInterval(interval);
   }, [fetchProposal]);
 
   if (loading) {
