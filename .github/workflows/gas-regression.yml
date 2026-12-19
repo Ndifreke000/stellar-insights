@@ -2,39 +2,21 @@ name: Gas Regression
 
 on:
   push:
-    branches: [main, develop]
-    paths:
-      - 'contracts/**'
-      - '!contracts/archive/**'
-      - 'scripts/check_gas_regression.py'
-      - 'scripts/tests/test_check_gas_regression.py'
-      - '.github/workflows/gas-regression.yml'
-      - 'docs/GAS_COSTS.md'
+    branches: [main]
   pull_request:
-    branches: [main, develop]
-    paths:
-      - 'contracts/**'
-      - '!contracts/archive/**'
-      - 'scripts/check_gas_regression.py'
-      - 'scripts/tests/test_check_gas_regression.py'
-      - '.github/workflows/gas-regression.yml'
-      - 'docs/GAS_COSTS.md'
+    branches: [main]
 
 jobs:
-  gas-benchmarks:
+  gas-regression:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write # push the refreshed docs/GAS_COSTS.md baseline on main
-      pull-requests: write # post the gas diff table on PRs
-
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust
+      - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo registry
-        uses: actions/cache@v6
+        uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry

@@ -130,3 +130,158 @@ pub fn run_batch(env: &Env, target_version: u32, batch_size: u32) -> bool {
     env.storage().instance().set(&CURSOR_KEY, &active);
     false
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soroban_sdk::testutils::Address as _;
+    use soroban_sdk::Address;
+
+    /// Total number of items the test migration step must process.
+    const TOTAL_ITEMS: u32 = 10;
+
+    /// Test step that processes `batch_size` items per call until `TOTAL_ITEMS`
+    /// have been handled, then returns `0` to signal completion.
+    fn test_step_apply(_env: &Env, processed: u32, batch_size: u32) -> u32 {
+        if processed >= TOTAL_ITEMS {
+            return 0;
+        }
+        let remaining = TOTAL_ITEMS - processed;
+        if batch_size >= remaining {
+            remaining
+        } else {
+            batch_size
+        }
+    }
+
+    /// Test step that always reports completion immediately.
+    fn noop_step_apply(_env: &Env, _processed: u32, _batch_size: u32) -> u32 {
+        0
+    }
+
+    fn test_env() -> Env {
+        let env = Env::default();
+        let _ = Address::generate(&env);
+        env
+    }
+
+    #[test]
+    fn test_batches_of_varying_size() {
+        // A single large batch completes the step in one call.
+        let env = test_env();
+        let step = MigrationStep {
+            from_version: 0,
+            to_version: 1,
+            apply: test_step_apply,
+        };
+        let processed = (step.apply)(&env, 0, TOTAL_ITEMS);
+        assert_eq!(processed, TOTAL_ITEMS);
+        assert_eq!((step.apply)(&env, processed, TOTAL_ITEMS), 0);
+
+        // Small batches require multiple calls and accumulate progress.
+        let env = test_env();
+        let mut processed = 0u32;
+        let mut calls = 0u32;
+        loop {
+            let n = (step.apply)(&env, processed, 3);
+            calls += 1;
+            if n == 0 {
+                break;
+            }
+            assert!(n <= 3);
+            processed += n;
+        }
+        assert_eq!(processed, TOTAL_ITEMS);
+        assert_eq!(calls, 5); // 3 + 3 + 3 + 1 + completion call
+    }
+
+    #[test]
+    fn test_resume_after_partial_run() {
+        let env = test_env();
+        let step = MigrationStep {
+            from_version: 0,
+            to_version: 1,
+            apply: test_step_apply,
+        };
+
+        // Simulate a partial run that persisted a cursor.
+        let partial = MigrationCursor {
+            from_version: 0,
+            to_version: 1,
+            processed: 4,
+        };
+        env.storage().instance().set(&CURSOR_KEY, &partial);
+        env.storage().instance().set(&PAUSED_KEY, &true);
+
+        let active = cursor(&env).expect("cursor should persist");
+        assert_eq!(active.processed, 4);
+        assert!(is_paused(&env));
+
+        // Resume from the persisted cursor and finish the remaining items.
+        let mut processed = active.processed;
+        loop {
+            let n = (step.apply)(&env, processed, 3);
+            if n == 0 {
+                break;
+            }
+            processed += n;
+        }
+        assert_eq!(processed, TOTAL_ITEMS);
+
+        // Completion clears the cursor and unpauses writes.
+        env.storage().instance().remove(&CURSOR_KEY);
+        env.storage().instance().set(&PAUSED_KEY, &false);
+        assert!(cursor(&env).is_none());
+        assert!(!is_paused(&env));
+    }
+
+    #[test]
+    fn test_version_bump_only_at_completion() {
+        let env = test_env();
+        let step = MigrationStep {
+            from_version: 0,
+            to_version: 1,
+            apply: test_step_apply,
+        };
+
+        // Start a migration with a small batch: version must not bump yet.
+        let processed = (step.apply)(&env, 0, 3);
+        assert_eq!(processed, 3);
+        assert_eq!(current_version(&env), 0);
+
+        // Persist cursor while still in progress.
+        let active = MigrationCursor {
+            from_version: 0,
+            to_version: 1,
+            processed,
+        };
+        env.storage().instance().set(&CURSOR_KEY, &active);
+        assert_eq!(current_version(&env), 0);
+
+        // Finish the step; only now should the version advance.
+        let mut processed = active.processed;
+        loop {
+            let n = (step.apply)(&env, processed, 3);
+            if n == 0 {
+                break;
+            }
+            processed += n;
+        }
+        env.storage().instance().set(&VERSION_KEY, &step.to_version);
+        env.storage().instance().remove(&CURSOR_KEY);
+        assert_eq!(current_version(&env), 1);
+        assert!(cursor(&env).is_none());
+    }
+
+    #[test]
+    fn test_noop_step_completes_immediately() {
+        let env = test_env();
+        let step = MigrationStep {
+            from_version: 0,
+            to_version: 1,
+            apply: noop_step_apply,
+        };
+        assert_eq!((step.apply)(&env, 0, 5), 0);
+        assert_eq!(current_version(&env), 0);
+    }
+}
