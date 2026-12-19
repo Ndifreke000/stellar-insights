@@ -1,89 +1,70 @@
 # Stellar Insights
 
-Stellar Insights is a platform for monitoring and analyzing the Stellar network, providing real-time insights into transactions, assets, anchors, and network health.
+Stellar Insights is a full-stack analytics and operations platform for the Stellar network, with a Rust backend, a React frontend, TypeScript and Python SDKs, and Soroban contracts.
 
-## Features
+## Repository layout
 
-- Real-time transaction monitoring
-- Asset and anchor analytics
-- Network health metrics
-- Preflight checks for cross-border payments
-- Stellar TOML (SEP-1) discovery for anchors
+- `backend/` — Rust API and SQLite persistence
+- `frontend/` — React + Vite web application
+- `sdk/typescript/` — TypeScript SDK
+- `sdk/python/` — Python SDK
+- `contracts/` — Soroban smart contracts
+- `docs/` — architecture and contributor documentation
 
-## Getting Started
-
-### Backend
-
-```bash
-cd backend
-cp .env.example .env
-cargo run
-```
-
-The SQLite database is created automatically on first start.
-
-### Frontend
+## Getting started
 
 ```bash
-cd frontend
-npm install
-npm run dev
+git clone https://github.com/Ndifreke000/stellar-insights.git
+cd stellar-insights
+
+# backend (Rust, SQLite created on first start)
+cd backend && cp .env.example .env && cargo run
+cargo test
+
+# frontend
+cd ../frontend && npm install && npm run dev
+
+# SDKs
+cd ../sdk/typescript && npm install && npm test
+cd ../python && pip install -e .[dev] && pytest
+
+# contracts
+cd ../../contracts && cargo test --workspace
 ```
 
-### SDKs
-
-```bash
-# TypeScript
-cd sdk/typescript && npm install && npm test
-
-# Python
-cd python && pip install -e .[dev] && pytest
-```
-
-### Contracts
-
-```bash
-cd contracts && cargo test --workspace
-```
-
-## Stellar TOML Fetching
-
-When resolving anchor metadata from remote `stellar.toml` files, the backend enforces bounded fetches to protect workers from oversized or slow responses:
-
-- **Body size cap:** responses larger than 100 KB are rejected.
-- **Timeouts:** short connect and read timeouts are applied to every remote fetch.
-- **Caching:** `Cache-Control: max-age` is honored, clamped between a minimum and maximum TTL so stale or overly aggressive caching is avoided.
-
-## RPC Provider Selection
-
-The backend's RPC provider pool scores providers by health instead of selecting them round-robin:
-
-- **EWMA metrics:** each provider tracks an exponentially weighted moving average of latency and error rate.
-- **Weighted selection:** healthy, low-latency providers receive proportionally more traffic; slow or failing providers are deprioritized.
-- **Observability:** per-provider health metrics (latency, error rate, weight) are exposed for monitoring.
-
-## API
-
-Try the core preflight endpoint:
+Try the core endpoint:
 
 ```bash
 curl -s "http://localhost:8080/api/v1/preflight?source_asset=USDC&destination_asset=NGN&amount_usd=2500"
 ```
 
-(Port per your `.env`.)
+## End-to-end tests
+
+The frontend uses Playwright for end-to-end coverage of the core user flows:
+
+- preflight checks
+- corridor detail views
+- alert creation
+
+### Running locally
+
+```bash
+cd frontend
+npx playwright install
+npm run test:e2e
+```
+
+### Smoke suite
+
+A fast smoke subset runs on pull requests and is expected to complete in under five minutes:
+
+```bash
+cd frontend
+npm run test:e2e:smoke
+```
+
+The full suite continues to run nightly via `.github/workflows/e2e-nightly.yml`.
 
 ## Contributing
 
-See the issue tracker for open tasks. Run `cargo test` in `backend/` before submitting a PR.
-
-## License
-
-MIT — see [`LICENSE`](LICENSE) for details.
-
-## Handsoff notes
-
-<!-- handsoff-issue-2883 -->
-- #2883: Notification center: unified inbox across alerts, digests and system notices
-
-<!-- handsoff-issue-3040 -->
-- #3040: GraphQL: query depth and complexity limits
+See `docs/` for architecture notes and contributor guidance. Please run the relevant lint, type-check, and test commands before opening a pull request.
