@@ -58,7 +58,8 @@ pub struct ConfirmInvoiceRequest {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ConfirmInvoiceResponse {
     pub invoice: Invoice,
-    pub subscription: Subscription,
+    /// Present only once the summed payments cover the invoice amount.
+    pub subscription: Option<Subscription>,
 }
 
 fn error(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
@@ -189,14 +190,17 @@ pub async fn get_invoice(
     }
 }
 
-/// Confirm payment of an invoice by transaction hash.
+/// Confirm payment of an invoice by transaction hash. Payments may be split
+/// across transactions sharing the invoice memo; each confirmed hash adds to
+/// the invoice's paid amount. The subscription is returned once the invoice
+/// is fully paid.
 #[utoipa::path(
     post,
     path = "/api/billing/invoices/{id}/confirm",
     params(("id" = String, Path, description = "Invoice id")),
     request_body = ConfirmInvoiceRequest,
     responses(
-        (status = 200, description = "Invoice paid; subscription extended", body = ConfirmInvoiceResponse),
+        (status = 200, description = "Payment recorded; subscription extended once fully paid", body = ConfirmInvoiceResponse),
         (status = 409, description = "Invoice already paid, expired, or transaction already used"),
         (status = 422, description = "The transaction does not pay this invoice"),
         (status = 502, description = "Horizon could not be reached")
@@ -509,13 +513,14 @@ mod tests {
         let memo = invoice["memo"].as_str().unwrap().to_string();
 
         let hash = "c".repeat(64);
-        let horizon = horizon_paying(&hash, &memo, "50.0000000").await;
+        let horizon = horizon_paying(&hash, &memo, "49").await;
         let s = BillingState {
             config: Some(config(horizon.uri())),
             ..placeholder
         };
 
-        // A transaction that underpays is rejected without changing anything.
+        // A transaction that underpays is recorded as a partial payment and
+        // does not activate the subscription.
         let short = "d".repeat(64);
         let underpaid = horizon_paying(&short, &memo, "1").await;
         let cheap = BillingState {
@@ -525,12 +530,14 @@ mod tests {
         let confirm = ConfirmInvoiceRequest {
             transaction_hash: short,
         };
-        let (status, err) = body(
+        let (status, partial) = body(
             confirm_invoice(State(cheap), user(WALLET), Path(id.clone()), Json(confirm)).await,
         )
         .await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(err["error"], "PAYMENT_NOT_VALID");
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(partial["invoice"]["status"], "partially_paid");
+        assert_eq!(partial["invoice"]["paid_amount"], "1");
+        assert!(partial["subscription"].is_null());
 
         let confirm = ConfirmInvoiceRequest {
             transaction_hash: hash.clone(),
@@ -547,6 +554,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(paid["invoice"]["status"], "paid");
+        assert_eq!(paid["invoice"]["paid_amount"], "50");
         assert_eq!(paid["subscription"]["limit_per_minute"], 1000);
 
         // Paying twice is a conflict.
