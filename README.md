@@ -1,16 +1,17 @@
 # Stellar Insights
 
-Stellar Insights is a platform for monitoring and analyzing the Stellar network, providing real-time insights into transactions, assets, anchors, and network health.
+Stellar Insights is a full-stack application for analyzing Stellar network data, including a Rust backend, a Next.js frontend, TypeScript and Python SDKs, and Soroban contracts.
 
-## Features
+## Repository layout
 
-- Real-time transaction monitoring
-- Asset and anchor analytics
-- Network health metrics
-- Preflight checks for cross-border payments
-- Stellar TOML (SEP-1) discovery for anchors
+- `backend/` — Rust API and SQLite persistence
+- `frontend/` — Next.js application
+- `sdk/typescript/` — TypeScript SDK
+- `sdk/python/` — Python SDK
+- `contracts/` — Soroban smart contracts
+- `.github/workflows/` — CI, including performance budget checks
 
-## Getting Started
+## Getting started
 
 ### Backend
 
@@ -18,9 +19,8 @@ Stellar Insights is a platform for monitoring and analyzing the Stellar network,
 cd backend
 cp .env.example .env
 cargo run
+cargo test
 ```
-
-The SQLite database is created automatically on first start.
 
 ### Frontend
 
@@ -33,57 +33,33 @@ npm run dev
 ### SDKs
 
 ```bash
-# TypeScript
-cd sdk/typescript && npm install && npm test
+cd sdk/typescript
+npm install
+npm test
 
-# Python
-cd python && pip install -e .[dev] && pytest
+cd ../python
+pip install -e .[dev]
+pytest
 ```
 
 ### Contracts
 
 ```bash
-cd contracts && cargo test --workspace
+cd contracts
+cargo test --workspace
 ```
 
-## Stellar TOML Fetching
+## Performance budgets
 
-When resolving anchor metadata from remote `stellar.toml` files, the backend enforces bounded fetches to protect workers from oversized or slow responses:
+Frontend JavaScript bundle sizes are enforced per route in CI by `.github/workflows/performance-budget.yml`. The workflow compares built route bundles against the configured budgets and fails when a route exceeds its limit. Pull requests also receive a bundle-size diff report so regressions are visible during review.
 
-- **Body size cap:** responses larger than 100 KB are rejected.
-- **Timeouts:** short connect and read timeouts are applied to every remote fetch.
-- **Caching:** `Cache-Control: max-age` is honored, clamped between a minimum and maximum TTL so stale or overly aggressive caching is avoided.
+Heavy chart libraries are loaded lazily so they do not inflate the initial JavaScript payload for routes that do not need them.
 
-## RPC Provider Selection
-
-The backend's RPC provider pool scores providers by health instead of selecting them round-robin:
-
-- **EWMA metrics:** each provider tracks an exponentially weighted moving average of latency and error rate.
-- **Weighted selection:** healthy, low-latency providers receive proportionally more traffic; slow or failing providers are deprioritized.
-- **Observability:** per-provider health metrics (latency, error rate, weight) are exposed for monitoring.
-
-## API
-
-Try the core preflight endpoint:
+To check budgets locally, build the frontend and run the same budget check used by CI:
 
 ```bash
-curl -s "http://localhost:8080/api/v1/preflight?source_asset=USDC&destination_asset=NGN&amount_usd=2500"
+cd frontend
+npm run build
 ```
 
-(Port per your `.env`.)
-
-## Contributing
-
-See the issue tracker for open tasks. Run `cargo test` in `backend/` before submitting a PR.
-
-## License
-
-MIT — see [`LICENSE`](LICENSE) for details.
-
-## Handsoff notes
-
-<!-- handsoff-issue-2883 -->
-- #2883: Notification center: unified inbox across alerts, digests and system notices
-
-<!-- handsoff-issue-3040 -->
-- #3040: GraphQL: query depth and complexity limits
+If a route exceeds its budget, reduce the route's JavaScript payload or update the budget only when the increase is intentional and justified in the pull request.
