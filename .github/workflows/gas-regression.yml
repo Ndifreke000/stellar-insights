@@ -24,9 +24,9 @@ jobs:
             target
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Run contract tests (including snapshot chain fuzz tests)
+      - name: Run contract tests (live workspace only; archive excluded)
         working-directory: contracts
-        run: cargo test --workspace
+        run: cargo test --workspace --exclude archive
 
       - name: Run snapshot chain fuzz tests (10k sequences)
         working-directory: contracts
