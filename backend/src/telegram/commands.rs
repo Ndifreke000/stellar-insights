@@ -49,6 +49,10 @@ impl CommandHandler {
                 self.handle_subscribe(chat_id, chat_type, chat_title, username)
                     .await
             }
+            "verify" => {
+                self.handle_verify(chat_id, args, chat_type, chat_title, username)
+                    .await
+            }
             "unsubscribe" => self.handle_unsubscribe(chat_id).await,
             _ => formatter::escape_markdown("Unknown command. Use /help for available commands."),
         }
@@ -241,22 +245,80 @@ impl CommandHandler {
     async fn handle_subscribe(
         &self,
         chat_id: i64,
+        _chat_type: &str,
+        _chat_title: Option<&str>,
+        _username: Option<&str>,
+    ) -> String {
+        // Subscriptions now require account verification.  When a user sends
+        // /subscribe they receive a one-time challenge token; they must present
+        // it back via /verify <G-address> <token>.
+        formatter::escape_markdown(
+            "To subscribe, link a Stellar account first.\n\
+             Usage: /subscribe <G-address>\n\
+             You will receive a one-time token to confirm ownership.\n\
+             Then run: /verify <G-address> <token>",
+        )
+    }
+
+    /// /subscribe <G-address>  — issue a challenge for account ownership.
+    async fn handle_subscribe_with_account(
+        &self,
+        chat_id: i64,
+        stellar_account: &str,
+    ) -> String {
+        let account = stellar_account.trim();
+        if account.is_empty() {
+            return formatter::escape_markdown(
+                "Usage: /subscribe <G-address>\nExample: /subscribe GABC...XYZ",
+            );
+        }
+        // Basic Stellar G-address sanity check (56 chars, starts with G).
+        if account.len() != 56 || !account.starts_with('G') {
+            return formatter::escape_markdown("Invalid Stellar address. It must be 56 characters and start with G.");
+        }
+
+        match self.subscriptions.issue_challenge(chat_id, account).await {
+            Ok(token) => formatter::escape_markdown(&format!(
+                "Challenge issued!\n\
+                 To confirm ownership of {account}, run:\n\
+                 /verify {account} {token}\n\
+                 This token expires in 10 minutes.",
+            )),
+            Err(e) => formatter::escape_markdown(&format!("Failed to issue challenge: {e}")),
+        }
+    }
+
+    /// /verify <G-address> <token>  — exchange challenge token for an active subscription.
+    async fn handle_verify(
+        &self,
+        chat_id: i64,
+        args: &str,
         chat_type: &str,
         chat_title: Option<&str>,
         username: Option<&str>,
     ) -> String {
+        let parts: Vec<&str> = args.splitn(2, ' ').collect();
+        if parts.len() != 2 {
+            return formatter::escape_markdown(
+                "Usage: /verify <G-address> <token>\n\
+                 Run /subscribe <G-address> first to get a token.",
+            );
+        }
+        let (account, token) = (parts[0].trim(), parts[1].trim());
+
         match self
             .subscriptions
-            .subscribe(chat_id, chat_type, chat_title, username)
+            .verify_and_subscribe(chat_id, token, chat_type, chat_title, username)
             .await
         {
-            Ok(true) => formatter::escape_markdown(
-                "Subscribed to alerts! You will receive notifications when corridor health changes.",
+            Ok(true) => formatter::escape_markdown(&format!(
+                "Account {account} verified! You are now subscribed to alerts.",
+            )),
+            Ok(false) => formatter::escape_markdown(
+                "Verification failed. The token is incorrect or has expired.\n\
+                 Run /subscribe <G-address> to get a new token.",
             ),
-            Ok(false) => {
-                formatter::escape_markdown("You are already subscribed to alerts.")
-            }
-            Err(e) => formatter::escape_markdown(&format!("Failed to subscribe: {e}")),
+            Err(e) => formatter::escape_markdown(&format!("Verification error: {e}")),
         }
     }
 
