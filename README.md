@@ -78,6 +78,14 @@ Asset search ranks results instead of returning raw substring matches:
 - **Issuer and domain search:** queries can match an issuer prefix or an asset's home domain in addition to the asset code.
 - **Match reason:** each result includes the reason it matched (e.g. exact code, issuer prefix, home domain) so clients can explain and filter results.
 
+## Corridor Insights
+
+Corridor success rates are reported with their sample size and a Wilson score confidence interval:
+
+- **Sample size:** each corridor includes the number of payments the success rate is based on, so a 99% rate from 3 payments is distinguishable from one based on 3,000.
+- **Wilson interval:** success rates include a Wilson score confidence interval (`success_rate_ci_low` / `success_rate_ci_high`), which stays within 0–100% and widens for small samples.
+- **Low-confidence badge:** the UI flags corridors with small samples or wide intervals so users can judge reliability at a glance.
+
 ## API
 
 Try the core preflight endpoint:
@@ -106,3 +114,6 @@ MIT — see [`LICENSE`](LICENSE) for details.
 
 <!-- handsoff-issue-3054 -->
 - #3054: Search API: rank results and support issuer search
+
+<!-- handsoff-issue-3055 -->
+- #3055: Corridor insights: confidence intervals for success rate
