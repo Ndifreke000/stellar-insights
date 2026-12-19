@@ -52,6 +52,7 @@ pub mod sep10;
 pub mod sep24_proxy;
 pub mod sep31_proxy;
 pub mod snapshots;
+pub mod ssrf_guard;
 pub mod transactions;
 pub mod trustlines;
 pub mod v1;
