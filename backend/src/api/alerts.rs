@@ -36,6 +36,47 @@ pub fn router() -> Router<AppState> {
 
 // Rule Handlers
 
+/// Reject rules the engine could never evaluate (unknown metric or
+/// condition, non-finite threshold, malformed corridor key). Free-form values
+/// used to be stored and then silently never fire.
+fn validate_rule_fields(
+    corridor_id: Option<&str>,
+    metric_type: Option<&str>,
+    condition: Option<&str>,
+    threshold: Option<f64>,
+) -> ApiResult<()> {
+    use crate::services::alert_rule_engine::{
+        canonical_metric, SUPPORTED_CONDITIONS, SUPPORTED_METRICS,
+    };
+    if let Some(m) = metric_type {
+        if canonical_metric(m).is_none() {
+            return Err(crate::error::ApiError::bad_request(
+                "INVALID_METRIC",
+                format!("metric_type must be one of {}", SUPPORTED_METRICS.join(", ")),
+            ));
+        }
+    }
+    if let Some(c) = condition {
+        if !SUPPORTED_CONDITIONS.contains(&c) {
+            return Err(crate::error::ApiError::bad_request(
+                "INVALID_CONDITION",
+                format!("condition must be one of {}", SUPPORTED_CONDITIONS.join(", ")),
+            ));
+        }
+    }
+    if threshold.is_some_and(|t| !t.is_finite()) {
+        return Err(crate::error::ApiError::bad_request(
+            "INVALID_THRESHOLD",
+            "threshold must be a finite number",
+        ));
+    }
+    if let Some(key) = corridor_id.filter(|k| !k.is_empty()) {
+        crate::services::corridor_series::validate_corridor_key(key)
+            .map_err(|m| crate::error::ApiError::bad_request("INVALID_CORRIDOR_FORMAT", m))?;
+    }
+    Ok(())
+}
+
 /// GET /api/alerts/rules - List all alert rules for the authenticated user
 #[utoipa::path(
     get,
@@ -76,6 +117,12 @@ async fn create_rule(
     auth_user: AuthUser,
     ValidatedJson(payload): ValidatedJson<CreateAlertRuleRequest>,
 ) -> ApiResult<impl IntoResponse> {
+    validate_rule_fields(
+        payload.corridor_id.as_deref(),
+        Some(&payload.metric_type),
+        Some(&payload.condition),
+        Some(payload.threshold),
+    )?;
     let rule = state
         .db
         .create_alert_rule(&auth_user.user_id, payload)
@@ -106,6 +153,12 @@ async fn update_rule(
     Path(id): Path<String>,
     ValidatedJson(payload): ValidatedJson<UpdateAlertRuleRequest>,
 ) -> ApiResult<impl IntoResponse> {
+    validate_rule_fields(
+        payload.corridor_id.as_deref(),
+        payload.metric_type.as_deref(),
+        payload.condition.as_deref(),
+        payload.threshold,
+    )?;
     let rule = state
         .db
         .update_alert_rule(&id, &auth_user.user_id, payload)

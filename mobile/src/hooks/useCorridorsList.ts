@@ -5,6 +5,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { apiClient } from '@services/api';
 import { CACHE_KEYS } from '@config/constants';
 import { CorridorDataSource, CorridorMetrics } from '@app-types/corridor';
+import {
+  assertMockFallbackAllowed,
+  NoDataAvailableError,
+} from '../utils/mockFallback';
 
 export interface CorridorsListData {
   corridors: CorridorMetrics[];
@@ -154,6 +158,10 @@ function applyFallbackResult(
   warning: string,
   cachedData?: CorridorsListData | null,
 ): void {
+  if (dataSource === 'mock') {
+    // Release builds never show sample data (#3001).
+    assertMockFallbackAllowed(warning.startsWith('Offline'));
+  }
   const data =
     dataSource === 'cache' && cachedData
       ? cachedData
@@ -245,8 +253,8 @@ export function useCorridorsList(): UseCorridorsListReturn {
           'Live data unavailable. Showing sample corridors.',
         );
       }
-    } catch {
-      setError('Failed to load corridors');
+    } catch (err) {
+      setError(err instanceof NoDataAvailableError ? err.message : 'Failed to load corridors');
       setCorridors([]);
       setTotal(0);
       setDataSource(null);

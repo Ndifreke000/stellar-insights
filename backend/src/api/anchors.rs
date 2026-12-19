@@ -18,12 +18,16 @@ use crate::cache::keys;
 use crate::cache::CacheManager;
 use crate::database::Database;
 use crate::error::{ApiError, ApiResult};
-use crate::models::{AnchorDetailResponse, CreateAnchorRequest};
+use crate::models::{
+    AnchorDetailResponse, AnchorHealthScoreExplanation, AnchorSettlementStagesResponse,
+    CreateAnchorRequest,
+};
 use crate::pagination::{Page, PaginatedResponse, PaginationParams};
 use crate::rpc::circuit_breaker::rpc_circuit_breaker;
 use crate::rpc::error::{with_retry, RetryConfig, RpcError};
 use crate::rpc::StellarRpcClient;
 use crate::services::price_feed::PriceFeedClient;
+use crate::services::stellar_toml::TomlValidationReport;
 use crate::state::AppState;
 use tracing::warn;
 
@@ -221,6 +225,31 @@ pub async fn update_anchor_metrics(
     Path(id): Path<Uuid>,
     Json(req): Json<UpdateMetricsRequest>,
 ) -> ApiResult<Json<crate::models::Anchor>> {
+    // Reject impossible counters: negative values or more successes+failures
+    // than transactions produce success/failure rates outside 0..=100% and a
+    // reliability score that is persisted and broadcast to every client.
+    if req.total_transactions < 0
+        || req.successful_transactions < 0
+        || req.failed_transactions < 0
+        || req
+            .successful_transactions
+            .checked_add(req.failed_transactions)
+            .is_none_or(|sum| sum > req.total_transactions)
+    {
+        return Err(ApiError::bad_request(
+            "INVALID_METRICS",
+            "Transaction counts must be non-negative and successful + failed must not exceed total",
+        ));
+    }
+    if req.avg_settlement_time_ms.is_some_and(|ms| ms < 0)
+        || req.volume_usd.is_some_and(|v| !v.is_finite() || v < 0.0)
+    {
+        return Err(ApiError::bad_request(
+            "INVALID_METRICS",
+            "avg_settlement_time_ms and volume_usd must be non-negative",
+        ));
+    }
+
     // Verify anchor exists
     if app_state.db.get_anchor_by_id(id).await?.is_none() {
         let mut details = HashMap::new();
@@ -382,17 +411,22 @@ impl ListAnchorsQuery {
     }
 }
 
+/// Anchor metrics derived from the anchor account's Horizon payment history
+/// (issue #2995), behind the shared RPC circuit breaker.
 pub async fn get_anchor_metrics_with_rpc(
     anchor_id: Uuid,
+    stellar_account: &str,
     rpc_client: Arc<StellarRpcClient>,
 ) -> anyhow::Result<AnchorMetrics> {
     let circuit_breaker = rpc_circuit_breaker();
     let rpc = Arc::clone(&rpc_client);
+    let account: Arc<str> = Arc::from(stellar_account);
 
     let metrics = with_retry(
         move || {
             let rpc = Arc::clone(&rpc);
-            async move { rpc.fetch_anchor_metrics(anchor_id) }
+            let account = Arc::clone(&account);
+            async move { rpc.fetch_anchor_metrics(anchor_id, &account).await }
         },
         RetryConfig::default(),
         circuit_breaker,
@@ -410,10 +444,11 @@ pub async fn get_anchor_metrics_with_rpc(
 
 pub async fn get_anchor_metrics_with_fallback(
     anchor_id: Uuid,
+    stellar_account: &str,
     rpc_client: Arc<StellarRpcClient>,
     cache: Arc<CacheManager>,
 ) -> anyhow::Result<AnchorMetrics> {
-    match get_anchor_metrics_with_rpc(anchor_id, rpc_client).await {
+    match get_anchor_metrics_with_rpc(anchor_id, stellar_account, rpc_client).await {
         Ok(metrics) => Ok(metrics),
         Err(e) if e.to_string().contains("Circuit breaker open") => {
             warn!("Circuit breaker open, using cached data");
@@ -501,7 +536,7 @@ pub async fn get_anchors(
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     let page = params.page()?;
-    let cache_key = keys::anchor_list(page.limit, page.offset);
+    let cache_key = keys::anchor_list(keys::active_network(), page.limit, page.offset);
 
     let response = cached_query(
         &cache,
@@ -629,13 +664,114 @@ pub async fn get_anchors(
     Ok(response)
 }
 
+/// GET /api/anchors/:id/score - Get transparent anchor health score explanation (#2816)
+#[utoipa::path(
+    get,
+    path = "/api/anchors/{id}/score",
+    params(
+        ("id" = String, Path, description = "Anchor UUID")
+    ),
+    responses(
+        (status = 200, description = "Transparent health score explanation", body = AnchorHealthScoreExplanation),
+        (status = 404, description = "Anchor not found"),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = "Anchors"
+)]
+pub async fn get_anchor_health_score(
+    State(app_state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<crate::models::AnchorHealthScoreExplanation>> {
+    let explanation = crate::services::anchor_monitor::AnchorMonitor::get_score_explanation_for_db(
+        &app_state.db,
+        &id,
+    )
+    .await
+    .map_err(|e| ApiError::internal("ANCHOR_SCORE_FAILED", e.to_string()))?;
+
+    Ok(Json(explanation))
+}
+
+/// GET /api/anchors/:id/settlement-stages - Get end-to-end settlement stage latencies (#2814)
+#[utoipa::path(
+    get,
+    path = "/api/anchors/{id}/settlement-stages",
+    params(
+        ("id" = String, Path, description = "Anchor UUID")
+    ),
+    responses(
+        (status = 200, description = "Stage latency statistics retrieved successfully", body = AnchorSettlementStagesResponse),
+        (status = 404, description = "Anchor not found"),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = "Anchors"
+)]
+pub async fn get_anchor_settlement_stages(
+    State(app_state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<crate::models::AnchorSettlementStagesResponse>> {
+    let stages = crate::services::anchor_monitor::AnchorMonitor::get_settlement_stages_for_db(
+        &app_state.db,
+        &id,
+    )
+    .await
+    .map_err(|e| ApiError::internal("SETTLEMENT_STAGES_FAILED", e.to_string()))?;
+
+    Ok(Json(stages))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ValidateTomlRequest {
+    pub content: String,
+}
+
+/// POST /api/toml/validate - Validate raw stellar.toml text (#2818)
+#[utoipa::path(
+    post,
+    path = "/api/toml/validate",
+    request_body = ValidateTomlRequest,
+    responses(
+        (status = 200, description = "Validation report", body = TomlValidationReport)
+    ),
+    tag = "StellarToml"
+)]
+pub async fn validate_toml_content(
+    Json(payload): Json<ValidateTomlRequest>,
+) -> ApiResult<Json<crate::services::stellar_toml::TomlValidationReport>> {
+    let report = crate::services::stellar_toml::validate_sep1_content(&payload.content);
+    Ok(Json(report))
+}
+
+/// GET /api/toml/validate/{domain} - Fetch and validate stellar.toml for a domain (#2818)
+#[utoipa::path(
+    get,
+    path = "/api/toml/validate/{domain}",
+    params(
+        ("domain" = String, Path, description = "Home domain of anchor/organization")
+    ),
+    responses(
+        (status = 200, description = "Validation report", body = TomlValidationReport),
+        (status = 500, description = "Validation or network error")
+    ),
+    tag = "StellarToml"
+)]
+pub async fn validate_toml_domain(
+    Path(domain): Path<String>,
+) -> ApiResult<Json<crate::services::stellar_toml::TomlValidationReport>> {
+    let report = crate::services::stellar_toml::validate_domain_toml(&domain)
+        .await
+        .map_err(|e| ApiError::internal("TOML_VALIDATION_FAILED", e.to_string()))?;
+    Ok(Json(report))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cache::{CacheConfig, CacheManager};
     use crate::rpc::circuit_breaker::rpc_circuit_breaker;
     use crate::rpc::StellarRpcClient;
-    use failsafe::CircuitBreaker as _;
+
+    const TEST_ACCOUNT: &str = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
 
     #[tokio::test]
     async fn test_circuit_breaker_opens_on_failures() {
@@ -645,15 +781,16 @@ mod tests {
 
         let circuit_breaker = rpc_circuit_breaker();
         while matches!(
-            circuit_breaker.call(|| Err::<(), anyhow::Error>(anyhow::anyhow!("forced failure"))),
-            Err(failsafe::Error::Inner(_))
+            circuit_breaker
+                .call_sync(|| Err::<(), anyhow::Error>(anyhow::anyhow!("forced failure"))),
+            Err(crate::rpc::CallError::Inner(_))
         ) {}
 
         for _ in 0..5 {
-            let _ = get_anchor_metrics_with_rpc(anchor_id, rpc_client.clone()).await;
+            let _ = get_anchor_metrics_with_rpc(anchor_id, TEST_ACCOUNT, rpc_client.clone()).await;
         }
 
-        let result = get_anchor_metrics_with_rpc(anchor_id, rpc_client.clone()).await;
+        let result = get_anchor_metrics_with_rpc(anchor_id, TEST_ACCOUNT, rpc_client.clone()).await;
         assert!(result.is_err());
         assert!(result
             .unwrap_err()
@@ -662,11 +799,8 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "StellarRpcClient::fetch_anchor_metrics is currently a stub that always \
-        returns Ok(..) with hardcoded data (see rpc/stellar.rs), so the circuit breaker \
-        can never trip and this test can't exercise the cache-fallback path. Un-ignore \
-        once fetch_anchor_metrics does real Horizon-derived aggregation with a failure path."]
     async fn test_circuit_breaker_fallback() {
+        let _guard = crate::lock_env_test();
         let rpc_client = Arc::new(StellarRpcClient::new_with_defaults(false));
         let cache = Arc::new(CacheManager::new_in_memory_for_tests(CacheConfig::default()));
         let anchor_id = Uuid::new_v4();
@@ -684,13 +818,21 @@ mod tests {
             .await
             .unwrap();
 
-        // Trigger circuit breaker
-        for _ in 0..6 {
-            let _ = get_anchor_metrics_with_rpc(anchor_id, rpc_client.clone()).await;
-        }
+        // Open the shared breaker with repeated failures.
+        let circuit_breaker = rpc_circuit_breaker();
+        while matches!(
+            circuit_breaker
+                .call_sync(|| Err::<(), anyhow::Error>(anyhow::anyhow!("forced failure"))),
+            Err(crate::rpc::CallError::Inner(_))
+        ) {}
 
-        // Verify fallback works
-        let result = get_anchor_metrics_with_fallback(anchor_id, rpc_client, cache).await;
+        // The live path now fails fast instead of returning canned data...
+        let live = get_anchor_metrics_with_rpc(anchor_id, TEST_ACCOUNT, rpc_client.clone()).await;
+        assert!(live.unwrap_err().to_string().contains("Circuit breaker open"));
+
+        // ...and the fallback serves the cached metrics.
+        let result =
+            get_anchor_metrics_with_fallback(anchor_id, TEST_ACCOUNT, rpc_client, cache).await;
         assert!(result.is_ok());
         let returned_metrics = result.unwrap();
         assert_eq!(returned_metrics.total_payments, 100);
@@ -698,8 +840,8 @@ mod tests {
 
     #[test]
     fn test_cache_key_generation() {
-        let key = keys::anchor_list(50, 0);
-        assert_eq!(key, "anchor:list:50:0");
+        let key = keys::anchor_list(crate::network::StellarNetwork::Mainnet, 50, 0);
+        assert_eq!(key, "mainnet:anchor:list:50:0");
     }
 
     #[test]

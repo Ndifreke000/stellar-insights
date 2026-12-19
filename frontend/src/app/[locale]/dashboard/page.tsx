@@ -27,6 +27,20 @@ import {
   CustomiseButton,
   type WidgetDefinition,
 } from "@/components/DashboardWidgets";
+import { LivePaymentsWidget } from "@/components/dashboard/widgets/LivePaymentsWidget";
+import { AnomaliesWidget } from "@/components/dashboard/widgets/AnomaliesWidget";
+import { applyCorridorUpdate } from "@/lib/dashboard-realtime";
+import { useDashboardLayoutSync, type SyncStatus } from "@/hooks/useDashboardLayoutSync";
+
+const LAYOUT_STORAGE_KEY = "dashboard_widget_layout";
+
+const SYNC_LABEL: Record<SyncStatus, string> = {
+  local: "Layout saved on this device",
+  loading: "Loading your layout…",
+  synced: "Layout synced to your account",
+  saving: "Saving layout…",
+  error: "Layout sync failed; saved on this device",
+};
 
 interface CorridorData {
   id: string;
@@ -58,23 +72,23 @@ interface DashboardData {
   kpi: {
     successRate: {
       value: number;
-      trend: number;
-      trendDirection: "up" | "down";
+      trend: number | null;
+      trendDirection: "up" | "down" | "flat" | null;
     };
     activeCorridors: {
       value: number;
-      trend: number;
-      trendDirection: "up" | "down";
+      trend: number | null;
+      trendDirection: "up" | "down" | "flat" | null;
     };
     liquidityDepth: {
       value: number;
-      trend: number;
-      trendDirection: "up" | "down";
+      trend: number | null;
+      trendDirection: "up" | "down" | "flat" | null;
     };
     settlementSpeed: {
       value: number;
-      trend: number;
-      trendDirection: "up" | "down";
+      trend: number | null;
+      trendDirection: "up" | "down" | "flat" | null;
     };
   };
   corridors: CorridorData[];
@@ -113,14 +127,7 @@ export default function DashboardPage() {
   const onCorridorUpdate = useCallback((update: CorridorUpdate) => {
     logger.debug("Received corridor update:", { update: JSON.stringify(update) });
     markUpdated();
-    setData((prevData) => {
-      if (!prevData) return prevData;
-      const updatedData = { ...prevData };
-      if (update.success_rate !== undefined) {
-        updatedData.kpi.successRate.value = update.success_rate;
-      }
-      return updatedData;
-    });
+    setData((prevData) => applyCorridorUpdate(prevData, update));
   }, [markUpdated]);
 
   const onHealthAlert = useCallback((alert: HealthAlert) => {
@@ -132,6 +139,7 @@ export default function DashboardPage() {
     isConnecting: corridorsConnecting,
     connectionAttempts: corridorAttempts,
     reconnect: reconnectCorridors,
+    recentPayments,
   } = useRealtimeCorridors({
     enablePaymentStream: true,
     onCorridorUpdate,
@@ -170,6 +178,7 @@ export default function DashboardPage() {
   }, [fetchDashboard]);
 
   const [customizerOpen, setCustomizerOpen] = useState(false);
+  const layoutSync = useDashboardLayoutSync(LAYOUT_STORAGE_KEY);
 
   if (loading) {
     return (
@@ -228,10 +237,12 @@ export default function DashboardPage() {
 
   // ── Widget definitions (#2109) ───────────────────────────────────────────
   const WIDGET_DEFS: WidgetDefinition[] = [
-    { id: "liquidity-chart", title: "Liquidity Chart", description: "24-hour liquidity flow across corridors.", colSpan: "lg:col-span-8", minH: "min-h-[300px]", defaultVisible: true },
-    { id: "assets-table", title: "Top Assets", description: "Top performing assets by volume.", colSpan: "lg:col-span-8", minH: "min-h-[300px]", defaultVisible: true },
-    { id: "corridor-health", title: "Corridor Health", description: "Real-time status for active corridors.", colSpan: "lg:col-span-4", minH: "min-h-[300px]", defaultVisible: true },
-    { id: "settlement-speed", title: "Settlement Speed", description: "Average payment settlement times.", colSpan: "lg:col-span-4", minH: "min-h-[300px]", defaultVisible: true },
+    { id: "liquidity-chart", title: "Liquidity Chart", description: "24-hour liquidity flow across corridors.", defaultSize: "lg", minH: "min-h-[300px]", defaultVisible: true },
+    { id: "assets-table", title: "Top Assets", description: "Top performing assets by volume.", defaultSize: "lg", minH: "min-h-[300px]", defaultVisible: true },
+    { id: "corridor-health", title: "Corridor Health", description: "Real-time status for active corridors.", defaultSize: "sm", minH: "min-h-[300px]", defaultVisible: true },
+    { id: "settlement-speed", title: "Settlement Speed", description: "Average payment settlement times.", defaultSize: "sm", minH: "min-h-[300px]", defaultVisible: true },
+    { id: "anomalies", title: "Anomalies", description: "Unusual volume, failure and latency moves across corridors.", defaultSize: "md", minH: "min-h-[300px]", defaultVisible: true },
+    { id: "live-payments", title: "Live Payments", description: "Payments streaming in over the WebSocket.", defaultSize: "md", minH: "min-h-[300px]", defaultVisible: true },
   ];
 
   const renderWidget = (id: string) => {
@@ -284,13 +295,22 @@ export default function DashboardPage() {
             )}
           </div>
         );
+      case "anomalies":
+        return <AnomaliesWidget />;
+      case "live-payments":
+        return <LivePaymentsWidget payments={recentPayments} connected={corridorsConnected} />;
       default:
         return null;
     }
   };
 
   return (
-    <WidgetProvider definitions={WIDGET_DEFS} storageKey="dashboard_widget_layout">
+    <WidgetProvider
+      definitions={WIDGET_DEFS}
+      storageKey={LAYOUT_STORAGE_KEY}
+      remoteLayout={layoutSync.remoteLayout}
+      onLayoutChange={layoutSync.onLayoutChange}
+    >
       <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border/50 pb-6">
           <div>
@@ -302,11 +322,13 @@ export default function DashboardPage() {
             </h2>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            <CustomiseButton
-              onClick={() => setCustomizerOpen(true)}
-              activeCount={WIDGET_DEFS.length}
-              totalCount={WIDGET_DEFS.length}
-            />
+            <CustomiseButton onClick={() => setCustomizerOpen(true)} totalCount={WIDGET_DEFS.length} />
+            <span
+              role="status"
+              className={`font-mono text-[10px] ${layoutSync.status === "error" ? "text-amber-500" : "text-muted-foreground"}`}
+            >
+              {SYNC_LABEL[layoutSync.status]}
+            </span>
             <WebSocketStatus
               isConnected={corridorsConnected && anchorsConnected}
               isConnecting={corridorsConnecting}
@@ -333,25 +355,33 @@ export default function DashboardPage() {
             value={`${data.kpi.successRate.value}%`}
             trend={data.kpi.successRate.trend}
             trendDirection={data.kpi.successRate.trendDirection}
+            dataAsOf={lastUpdated}
           />
           <MetricCard
             label={t("activeCorridors")}
             value={data.kpi.activeCorridors.value}
             trend={data.kpi.activeCorridors.trend}
             trendDirection={data.kpi.activeCorridors.trendDirection}
+            dataAsOf={lastUpdated}
           />
           <MetricCard
             label={t("liquidityDepth")}
             value={formatVolume(data.kpi.liquidityDepth.value)}
             trend={data.kpi.liquidityDepth.trend}
             trendDirection={data.kpi.liquidityDepth.trendDirection}
+            dataAsOf={lastUpdated}
           />
           <MetricCard
             label={t("avgSettlementSpeed")}
             value={`${data.kpi.settlementSpeed.value}s`}
-            trend={Math.abs(data.kpi.settlementSpeed.trend)}
+            trend={
+              data.kpi.settlementSpeed.trend === null
+                ? null
+                : Math.abs(data.kpi.settlementSpeed.trend)
+            }
             trendDirection={data.kpi.settlementSpeed.trendDirection}
             inverse={true}
+            dataAsOf={lastUpdated}
           />
           <BookmarksDashboardWidget />
         </div>

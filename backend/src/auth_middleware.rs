@@ -49,6 +49,13 @@ where
     }
 }
 
+/// The API key a request was authenticated with, if any. Only the key's
+/// identifier is carried; the secret itself is never stored in extensions.
+#[derive(Debug, Clone)]
+pub struct ApiKeyIdentity {
+    pub key_id: String,
+}
+
 /// Like AuthUser, but only resolves for a user with is_admin = true.
 /// Rejects with AuthError::Forbidden for a valid, authenticated non-admin
 /// -- distinct from AuthError::MissingToken/InvalidToken, which mean "we
@@ -116,6 +123,39 @@ pub async fn auth_middleware(
     Ok(next.run(req).await)
 }
 
+/// Best-effort, verified JWT resolution for endpoints that accept both public
+/// and authenticated callers (such as `POST /api/v1/batch`).
+///
+/// Validates the JWT signature, `token_type == "access"`, expiry, and the
+/// token revocation table. Returns `None` if no token is present or if
+/// validation fails — never grants elevated privileges on error.
+pub async fn resolve_optional_auth_user(
+    headers: &axum::http::HeaderMap,
+    jwt_secret: &JwtSecret,
+    revocation_store: &TokenRevocationStore,
+) -> Option<AuthUser> {
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.strip_prefix("Bearer "))?;
+
+    let claims = validate_access_token(token, jwt_secret.0.as_ref()).ok()?;
+
+    if let Some(ref jti) = claims.jti {
+        match is_token_revoked(revocation_store, jti).await {
+            Ok(true) | Err(_) => return None,
+            Ok(false) => {}
+        }
+    }
+
+    Some(AuthUser {
+        user_id: claims.sub,
+        username: claims.username,
+        session_id: claims.session_id,
+        is_admin: claims.is_admin,
+    })
+}
+
 /// Returns true when the jti is in the revocations table and has not yet expired.
 ///
 /// pub(crate) so AuthService::complete_2fa_login (auth.rs) can also use it
@@ -166,12 +206,9 @@ fn validate_access_token(token: &str, secret: &str) -> Result<Claims, AuthError>
     use jsonwebtoken::{decode, DecodingKey, Validation};
 
     let validation = Validation::default();
+    let key = DecodingKey::from_secret(secret.as_bytes()).map_err(|_| AuthError::InvalidToken)?;
 
-    decode::<Claims>(
-        token,
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &validation,
-    )
+    decode::<Claims>(token, &key, &validation)
     .map(|data| {
         if data.claims.token_type != "access" {
             return Err(AuthError::InvalidToken);

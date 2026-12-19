@@ -96,7 +96,7 @@ impl EventStorage {
                 DateTime<Utc>,
                 String,
             ),
-        >(&query)
+        >(sqlx::AssertSqlSafe(query.as_str()))
         .bind(start_ledger as i64)
         .bind(end_ledger as i64);
 
@@ -131,6 +131,7 @@ impl EventStorage {
                         transaction_hash: tx_hash,
                         contract_id,
                         event_type,
+                        topics: Vec::new(),
                         data,
                         timestamp,
                         network,
@@ -260,16 +261,10 @@ impl ReplayStorage {
 
     /// List all replay sessions
     pub async fn list_sessions(&self, limit: Option<usize>) -> Result<Vec<ReplayMetadata>> {
-        let limit_clause = limit.map(|l| format!(" LIMIT {l}")).unwrap_or_default();
-
-        let query = format!(
-            r"
-            SELECT session_id, config, status, started_at, ended_at, checkpoint
-            FROM replay_sessions
-            ORDER BY started_at DESC
-            {limit_clause}
-            "
-        );
+        // A negative LIMIT means "no limit" in SQLite. Values that do not fit
+        // in i64 are clamped rather than formatted into the SQL text, where
+        // they would make the statement fail.
+        let limit = limit.map_or(-1, |l| i64::try_from(l).unwrap_or(i64::MAX));
 
         let rows: Vec<(
             String,
@@ -278,7 +273,17 @@ impl ReplayStorage {
             DateTime<Utc>,
             Option<DateTime<Utc>>,
             String,
-        )> = sqlx::query_as(&query).fetch_all(&self.pool).await?;
+        )> = sqlx::query_as(
+            r"
+            SELECT session_id, config, status, started_at, ended_at, checkpoint
+            FROM replay_sessions
+            ORDER BY started_at DESC
+            LIMIT ?
+            ",
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
 
         let sessions = rows
             .into_iter()

@@ -9,12 +9,19 @@ use std::sync::Arc;
     path = "/api/admin/analytics/overview",
     responses(
         (status = 200, description = "API analytics overview", body = ApiAnalyticsOverview),
+        (status = 401, description = "Missing or invalid token"),
+        (status = 403, description = "Not an admin"),
         (status = 500, description = "Internal server error")
     ),
     tag = "Analytics"
 )]
 #[allow(clippy::cast_precision_loss)]
-pub async fn get_analytics_overview(State(db): State<Arc<Database>>) -> Json<ApiAnalyticsOverview> {
+pub async fn get_analytics_overview(
+    State(db): State<Arc<Database>>,
+    // Platform-wide traffic (top endpoints, error rates) is operator data;
+    // this route used to be mounted with no authentication at all.
+    _admin: crate::auth_middleware::AdminUser,
+) -> Json<ApiAnalyticsOverview> {
     // 1. Total Requests
     let total_requests: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM api_usage_stats")
         .fetch_one(db.pool())
@@ -73,8 +80,28 @@ pub async fn get_analytics_overview(State(db): State<Arc<Database>>) -> Json<Api
     })
 }
 
+/// Default retention window for sampled request logs (in days).
+pub const DEFAULT_LOG_RETENTION_DAYS: i64 = 30;
+
+/// Prune sampled request logs older than the retention window. Returns the
+/// number of rows removed. Safe to call periodically (e.g. from a cron task).
+pub async fn prune_request_logs(db: &Database, retention_days: i64) -> Result<u64, sqlx::Error> {
+    let days = retention_days.max(1);
+    let result = sqlx::query(
+        "DELETE FROM api_request_logs
+         WHERE created_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)",
+    )
+    .bind(format!("-{days} days"))
+    .execute(db.pool())
+    .await?;
+
+    Ok(result.rows_affected())
+}
+
+/// Routes relative to the API root (mounted under /api and /api/v1); must
+/// sit behind `auth_middleware`.
 pub fn routes(db: Arc<Database>) -> Router {
     Router::new()
-        .route("/api/admin/analytics/overview", get(get_analytics_overview))
+        .route("/admin/analytics/overview", get(get_analytics_overview))
         .with_state(db)
 }

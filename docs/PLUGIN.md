@@ -83,6 +83,32 @@ range) returns `400`.
 Any `fail` gives `hold`. Otherwise any `warn` gives `caution`. Otherwise
 `proceed`.
 
+### Batch
+
+`POST /api/v1/preflight/batch` checks up to 100 payments in one request. Every
+item takes the same fields as the single check and is scored against the same
+corridor snapshot:
+
+```bash
+curl -s -X POST "$PAYRAIDER_BASE_URL/api/v1/preflight/batch" \
+  -H 'content-type: application/json' \
+  -d '{"items":[{"source_asset":"USDC","destination_asset":"NGN","amount_usd":2500},{"source_asset":"USDC","destination_asset":"NGN","amount_usd":-1}]}'
+```
+
+```json
+{
+  "results": [
+    { "index": 0, "result": { "decision": "proceed", "...": "..." }, "error": null },
+    { "index": 1, "result": null, "error": { "code": "INVALID_AMOUNT", "message": "amount_usd must be a positive number" } }
+  ],
+  "evaluated_at": "2026-01-01T00:00:00+00:00"
+}
+```
+
+`results` is in request order and has one entry per item; exactly one of
+`result` and `error` is set. An invalid item does not fail the batch. An empty
+`items` (`EMPTY_BATCH`) or more than 100 (`BATCH_TOO_LARGE`) returns `400`.
+
 ## 2. SDK
 
 TypeScript ([`sdk/typescript`](../sdk/typescript)):
@@ -119,8 +145,10 @@ async with PayRaider(base_url=os.environ["PAYRAIDER_BASE_URL"]) as client:
 ## 3. MCP server (for AI agents and hosted use)
 
 [`sdk/mcp-server`](../sdk/mcp-server) exposes the check as the
-`preflight_payment` tool, alongside read-only corridor, anchor, price and
-asset-verification tools. It runs over stdio for a local client, or over
+`preflight_payment` tool (and `preflight_batch` for up to 100 payouts at
+once), alongside read-only corridor, anchor, price and asset-verification
+tools. Both preflight tools return `structuredContent` with the decision and
+reason codes. It runs over stdio for a local client, or over
 streamable HTTP as a hosted service that several apps can share:
 
 ```bash
@@ -145,6 +173,10 @@ Clients connect to `POST https://your-host/mcp` with
 
 Then `/preflight USDC NGN 2500`, or ask in plain language. See the
 [plugin README](../plugins/payraider/README.md).
+
+The marketplace entry installs from the `plugin-dist` branch, which CI builds
+from `sdk/mcp-server` on every push to `main`. The bundled server is not
+committed to `main`.
 
 ## Getting an API key
 
@@ -182,12 +214,18 @@ minute by default) and is paid in USDC on Stellar, from any wallet:
    `{"api_key_id": "<key id>"}`. The invoice gives `destination`,
    `asset_code`/`asset_issuer`, `amount_usdc` and a `memo`, and stays payable
    for 24 hours.
-3. Send that USDC amount to `destination` with `memo` as a text memo.
+3. Send that USDC amount to `destination` with `memo` as a text memo. The
+   payment may be split across several transactions that all carry the memo.
 4. `POST /api/billing/invoices/{id}/confirm` with
-   `{"transaction_hash": "<hash>"}`. The server reads the transaction from
-   Horizon, checks memo, asset, issuer, amount and destination, marks the
-   invoice paid and extends the key's plan by one period. Each transaction can
-   pay only one invoice.
+   `{"transaction_hash": "<hash>"}` once per transaction. The server reads
+   each transaction from Horizon, checks memo, asset, issuer and destination,
+   and adds the amount to the invoice's `paid_amount`. It also scans the
+   treasury account's recent payments for the same memo, so split payments
+   count even if only one hash is submitted. While the total is below
+   `amount_usdc` the invoice is `partially_paid` and the subscription is not
+   touched; once it reaches the amount the invoice is `paid` (or `overpaid`
+   if more was sent) and the key's plan is extended by one period. Each
+   transaction can pay only one invoice.
 
 `GET /api/billing/subscriptions/{api_key_id}` shows when the plan runs out.
 Renewing early adds a period to the current end date.

@@ -1,13 +1,16 @@
 import React from 'react';
 import { ArrowUpRight, ArrowDownRight, Activity } from 'lucide-react';
+import { FreshnessBadge } from '@/components/ui/FreshnessBadge';
 
 interface MetricCardProps {
   label: string;
   value: string | number;
-  trend?: number;
-  trendDirection?: 'up' | 'down';
+  /** Percent change vs the previous window; null = no previous data. */
+  trend?: number | null;
+  trendDirection?: 'up' | 'down' | 'flat' | null;
   subLabel?: string;
   inverse?: boolean; // If true, "down" is good (e.g., latency)
+  dataAsOf?: string | Date | number | null;
 }
 
 export const MetricCard: React.FC<MetricCardProps> = ({
@@ -16,7 +19,8 @@ export const MetricCard: React.FC<MetricCardProps> = ({
   trend,
   trendDirection,
   subLabel,
-  inverse = false
+  inverse = false,
+  dataAsOf
 }) => {
   const isPositive = inverse
     ? trendDirection === 'down'
@@ -38,7 +42,14 @@ export const MetricCard: React.FC<MetricCardProps> = ({
           {value}
         </div>
 
-        {trend !== undefined && (
+        {trend !== undefined && (trend === null || trendDirection === 'flat' || !trendDirection) && (
+          <div className="text-[10px] font-mono flex items-center mt-2 text-muted-foreground">
+            <span className="font-bold">{trend === null ? 'No data' : '0%'}</span>
+            <span className="text-muted-foreground/50 ml-2 uppercase tracking-tighter">vs prev window</span>
+          </div>
+        )}
+
+        {trend !== undefined && trend !== null && (trendDirection === 'up' || trendDirection === 'down') && (
           <div className={`text-[10px] font-mono flex items-center mt-2 ${trendColor}`}>
             {trendDirection === 'up'
               ? <ArrowUpRight className="h-3 w-3 mr-1" aria-hidden="true" />
@@ -49,6 +60,10 @@ export const MetricCard: React.FC<MetricCardProps> = ({
         )}
 
         {subLabel && <p className="text-[10px] font-mono text-muted-foreground/50 mt-2 uppercase tracking-tighter">{subLabel}</p>}
+
+        <div className="mt-3 pt-2 border-t border-border/30 flex items-center justify-between">
+          <FreshnessBadge timestamp={dataAsOf} />
+        </div>
       </div>
     </div>
   );

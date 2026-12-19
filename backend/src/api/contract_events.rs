@@ -3,11 +3,13 @@
 //! Provides REST API endpoints for querying contract events,
 //! verification status, and on-chain audit trails.
 
-use crate::pagination::{PaginatedResponse, PaginationParams};
-use crate::services::event_indexer::{EventIndexer, EventOrderBy, EventQuery, VerificationSummary};
+use crate::error::{ApiError, ApiResult};
+use crate::pagination::PaginatedResponse;
+use crate::services::event_indexer::{
+    EventCursor, EventIndexer, EventOrderBy, EventQuery, VerificationSummary, resolve_page_limit,
+};
 use axum::{
     extract::{OriginalUri, Path, Query, State},
-    http::StatusCode,
     response::Json,
     routing::get,
     Router,
@@ -36,10 +38,10 @@ pub struct VerificationSummaryResponse {
 /// Query parameters for event listing
 #[derive(Debug, Deserialize)]
 pub struct EventListQuery {
+    /// Maximum number of events to return; clamped to 1..=1000.
     pub limit: Option<i64>,
+    /// Opaque cursor from a previous response's `pagination.next_cursor`.
     pub cursor: Option<String>,
-    /// Deprecated: prefer `cursor`.
-    pub offset: Option<i64>,
     pub event_type: Option<String>,
     pub verification_status: Option<String>,
     /// Filter by one or more contract IDs (repeated query param, e.g. contract_ids=a&contract_ids=b)
@@ -58,7 +60,7 @@ pub struct EventListQuery {
 )]
 pub async fn get_verification_summary(
     State(event_indexer): State<Arc<EventIndexer>>,
-) -> Result<Json<VerificationSummaryResponse>, (StatusCode, String)> {
+) -> ApiResult<Json<VerificationSummaryResponse>> {
     info!("Fetching verification summary");
 
     let summaries = event_indexer
@@ -66,9 +68,9 @@ pub async fn get_verification_summary(
         .await
         .map_err(|e| {
             error!("Failed to get verification summary: {}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Failed to fetch verification summary: {e}"),
+            ApiError::internal(
+                "VERIFICATION_SUMMARY_FAILED",
+                "Failed to fetch verification summary",
             )
         })?;
 
@@ -87,19 +89,22 @@ pub async fn get_verification_summary(
 }
 
 /// Handler for GET /api/analytics/contract-events
+///
+/// Returns one bounded page of events plus an opaque `next_cursor` built from
+/// the `(ledger, id)` of the last event in the page. Walking pages with that
+/// cursor returns every event exactly once, without an offset scan.
 #[utoipa::path(
     get,
     path = "/api/analytics/contract-events",
     params(
-        ("limit" = Option<i64>, Query, description = "Maximum number of events to return (default 50, max 200)"),
-        ("cursor" = Option<String>, Query, description = "Opaque cursor from `pagination.next_cursor` / `prev_cursor`"),
-        ("offset" = Option<i64>, Query, description = "Deprecated: number of events to skip. Prefer `cursor`"),
+        ("limit" = Option<i64>, Query, description = "Maximum number of events to return (default 50, max 1000)"),
+        ("cursor" = Option<String>, Query, description = "Opaque cursor from `pagination.next_cursor`; returns events after that position"),
         ("event_type" = Option<String>, Query, description = "Filter by event type"),
         ("verification_status" = Option<String>, Query, description = "Filter by verification status"),
         ("contract_ids" = Option<Vec<String>>, Query, description = "Filter by one or more contract IDs (repeated query param)")
     ),
     responses(
-        (status = 200, description = "Paginated list of contract events (`PaginatedResponse<IndexedEvent>`; `total` is null)"),
+        (status = 200, description = "One cursor-paginated page of contract events (`PaginatedResponse<IndexedEvent>`; `total` and `offset` are null)"),
         (status = 400, description = "Invalid pagination cursor"),
         (status = 500, description = "Internal server error")
     ),
@@ -109,41 +114,42 @@ pub async fn list_contract_events(
     State(event_indexer): State<Arc<EventIndexer>>,
     OriginalUri(uri): OriginalUri,
     Query(params): Query<EventListQuery>,
-) -> Result<
-    Json<PaginatedResponse<crate::services::event_indexer::IndexedEvent>>,
-    (StatusCode, String),
-> {
+) -> ApiResult<Json<PaginatedResponse<crate::services::event_indexer::IndexedEvent>>> {
     info!("Listing contract events with params: {:?}", params);
 
-    let page = PaginationParams {
-        limit: params.limit,
-        cursor: params.cursor,
-        offset: params.offset,
-    }
-    .resolve(50, 200)
-    .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    // Validate the cursor at the boundary: malformed tokens get the standard
+    // 400 error shape rather than reaching the query layer.
+    let cursor = params
+        .cursor
+        .as_deref()
+        .filter(|c| !c.is_empty())
+        .map(EventCursor::decode)
+        .transpose()
+        .map_err(ApiError::from)?;
+
+    let page_limit = resolve_page_limit(params.limit);
 
     let query = EventQuery {
         event_type: params.event_type,
         verification_status: params.verification_status,
         contract_ids: params.contract_ids.unwrap_or_default(),
-        // Fetch one extra row to learn whether a next page exists without a COUNT(*).
-        limit: Some(page.limit + 1),
-        offset: Some(page.offset),
-        order_by: Some(EventOrderBy::CreatedAtDesc),
+        limit: Some(page_limit),
+        cursor,
+        order_by: Some(EventOrderBy::LedgerDesc),
         ..Default::default()
     };
 
-    let events = event_indexer.query_events(query).await.map_err(|e| {
-        error!("Failed to query events: {}", e);
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Failed to query events: {e}"),
-        )
-    })?;
+    let (events, next_cursor) = event_indexer
+        .query_events_with_cursor(query)
+        .await
+        .map_err(|e| {
+            error!("Failed to query events: {}", e);
+            ApiError::internal("QUERY_EVENTS_FAILED", "Failed to query events")
+        })?;
 
+    let next_cursor = next_cursor.map(|c| c.encode());
     Ok(Json(
-        PaginatedResponse::from_probe(events, page).with_links(&uri),
+        PaginatedResponse::from_tokens(events, page_limit, next_cursor, None).with_links(&uri),
     ))
 }
 
@@ -164,7 +170,7 @@ pub async fn list_contract_events(
 pub async fn get_contract_event(
     State(event_indexer): State<Arc<EventIndexer>>,
     Path(id): Path<String>,
-) -> Result<Json<crate::services::event_indexer::IndexedEvent>, (StatusCode, String)> {
+) -> ApiResult<Json<crate::services::event_indexer::IndexedEvent>> {
     info!("Fetching contract event: {}", id);
 
     let event = event_indexer
@@ -172,12 +178,9 @@ pub async fn get_contract_event(
         .await
         .map_err(|e| {
             error!("Failed to get event: {}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Failed to get event: {e}"),
-            )
+            ApiError::internal("GET_EVENT_FAILED", "Failed to get event")
         })?
-        .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Event not found: {id}")))?;
+        .ok_or_else(|| ApiError::not_found("EVENT_NOT_FOUND", format!("Event not found: {id}")))?;
 
     Ok(Json(event))
 }
@@ -198,7 +201,7 @@ pub async fn get_contract_event(
 pub async fn get_events_for_epoch(
     State(event_indexer): State<Arc<EventIndexer>>,
     Path(epoch): Path<u64>,
-) -> Result<Json<Vec<crate::services::event_indexer::IndexedEvent>>, (StatusCode, String)> {
+) -> ApiResult<Json<Vec<crate::services::event_indexer::IndexedEvent>>> {
     info!("Fetching events for epoch: {}", epoch);
 
     let events = event_indexer
@@ -206,10 +209,7 @@ pub async fn get_events_for_epoch(
         .await
         .map_err(|e| {
             error!("Failed to get events for epoch: {}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Failed to get events for epoch: {e}"),
-            )
+            ApiError::internal("GET_EPOCH_EVENTS_FAILED", "Failed to get events for epoch")
         })?;
 
     Ok(Json(events))
@@ -227,15 +227,12 @@ pub async fn get_events_for_epoch(
 )]
 pub async fn get_event_stats(
     State(event_indexer): State<Arc<EventIndexer>>,
-) -> Result<Json<crate::services::event_indexer::EventStats>, (StatusCode, String)> {
+) -> ApiResult<Json<crate::services::event_indexer::EventStats>> {
     info!("Fetching event statistics");
 
     let stats = event_indexer.get_event_stats().await.map_err(|e| {
         error!("Failed to get event stats: {}", e);
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Failed to get event stats: {e}"),
-        )
+        ApiError::internal("GET_EVENT_STATS_FAILED", "Failed to get event stats")
     })?;
 
     Ok(Json(stats))

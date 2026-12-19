@@ -14,6 +14,128 @@ use tracing::{debug, info, warn};
 use super::ContractEvent;
 use crate::replay::LedgerProtocolVersion;
 
+/// Version of the contract event schema this backend understands.
+///
+/// Mirrors `contracts/payraider/src/events.rs::EVENT_SCHEMA_VERSION`. Bump
+/// both together whenever a topic/data shape changes so decoders can reject
+/// or migrate events produced by an incompatible contract build.
+pub const EVENT_SCHEMA_VERSION: u32 = 1;
+
+/// Versioned schema descriptor for a single contract event kind.
+///
+/// The contract crate is the source of truth for these shapes; this registry
+/// is the backend's mirror so decoders no longer hard-code topic/data layouts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EventSchema {
+    /// Event kind name (matches the contract's event symbol).
+    pub name: &'static str,
+    /// Schema version this descriptor describes.
+    pub version: u32,
+    /// Ordered topic symbols (excluding the leading event-name topic).
+    pub topics: &'static [&'static str],
+    /// Ordered data field names.
+    pub data_fields: &'static [&'static str],
+}
+
+/// Registry of known event schemas, keyed by event name.
+///
+/// Keep in sync with `contracts/payraider/src/events.rs`. Adding a field is a
+/// backwards-compatible change (decoders tolerate unknown trailing fields);
+/// removing or reordering fields requires a version bump.
+pub const EVENT_SCHEMAS: &[EventSchema] = &[
+    EventSchema {
+        name: "init",
+        version: 1,
+        topics: &["admin"],
+        data_fields: &["fee_bps"],
+    },
+    EventSchema {
+        name: "payment",
+        version: 1,
+        topics: &["from", "to"],
+        data_fields: &["amount", "asset", "memo"],
+    },
+    EventSchema {
+        name: "refund",
+        version: 1,
+        topics: &["from", "to"],
+        data_fields: &["amount", "asset"],
+    },
+];
+
+/// Look up the schema for an event name at the current schema version.
+#[must_use]
+pub fn schema_for(name: &str) -> Option<&'static EventSchema> {
+    EVENT_SCHEMAS
+        .iter()
+        .find(|s| s.name == name && s.version == EVENT_SCHEMA_VERSION)
+}
+
+/// Error returned when an event cannot be decoded against the registry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SchemaError {
+    /// No schema is registered for the event name.
+    UnknownEvent(String),
+    /// The event was produced by a newer schema version than we support.
+    UnsupportedVersion { name: String, version: u32 },
+    /// A required topic or data field is missing.
+    MissingField { name: String, field: String },
+}
+
+impl std::fmt::Display for SchemaError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownEvent(name) => write!(f, "unknown event schema: {name}"),
+            Self::UnsupportedVersion { name, version } => write!(
+                f,
+                "event {name} uses unsupported schema version {version} (backend supports {EVENT_SCHEMA_VERSION})"
+            ),
+            Self::MissingField { name, field } => {
+                write!(f, "event {name} missing required field {field}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SchemaError {}
+
+/// Decode an event's topic/data payload against the versioned registry.
+///
+/// Returns the ordered topic values and a map of data fields. Unknown trailing
+/// fields are tolerated (forward-compatible additions); missing required
+/// fields are rejected so silent decoder breakage becomes a loud error.
+pub fn decode_event(
+    event: &ContractEvent,
+) -> std::result::Result<(Vec<String>, serde_json::Map<String, serde_json::Value>), SchemaError> {
+    let schema = schema_for(&event.event_type)
+        .ok_or_else(|| SchemaError::UnknownEvent(event.event_type.clone()))?;
+
+    let topics = event.topics.clone();
+    if topics.len() < schema.topics.len() {
+        let field = schema.topics[topics.len()].to_string();
+        return Err(SchemaError::MissingField {
+            name: event.event_type.clone(),
+            field,
+        });
+    }
+
+    let data = match &event.data {
+        serde_json::Value::Object(map) => map.clone(),
+        _ => serde_json::Map::new(),
+    };
+
+    for field in schema.data_fields {
+        if !data.contains_key(*field) {
+            return Err(SchemaError::MissingField {
+                name: event.event_type.clone(),
+                field: (*field).to_string(),
+            });
+        }
+    }
+
+    Ok((topics, data))
+}
+
 /// Context provided to event processors
 #[derive(Debug, Clone)]
 pub struct ProcessingContext {
@@ -200,8 +322,34 @@ pub trait EventProcessor: Send + Sync {
 }
 
 /// Composite processor that delegates to specific processors based on event type
+///
+/// Processors are registered for a protocol-version range (#2768) and only
+/// those whose range contains `ProcessingContext::protocol_version` are
+/// tried, so event decoding rules can change across upgrades (e.g. CAP-67
+/// in protocol 23) without one handler branching on every version.
 pub struct CompositeEventProcessor {
-    processors: Vec<Arc<dyn EventProcessor>>,
+    processors: Vec<VersionedProcessor>,
+}
+
+/// Inclusive protocol range a processor handles; `max: None` is open-ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProtocolRange {
+    pub min: u32,
+    pub max: Option<u32>,
+}
+
+impl ProtocolRange {
+    pub const ALL: Self = Self { min: 0, max: None };
+
+    #[must_use]
+    pub fn contains(self, version: u32) -> bool {
+        version >= self.min && self.max.is_none_or(|m| version <= m)
+    }
+}
+
+struct VersionedProcessor {
+    range: ProtocolRange,
+    processor: Arc<dyn EventProcessor>,
 }
 
 impl CompositeEventProcessor {
@@ -213,9 +361,27 @@ impl CompositeEventProcessor {
         }
     }
 
-    /// Add a processor
+    /// Add a processor that handles every protocol version.
     pub fn add_processor(mut self, processor: Arc<dyn EventProcessor>) -> Self {
-        self.processors.push(processor);
+        self.processors.push(VersionedProcessor {
+            range: ProtocolRange::ALL,
+            processor,
+        });
+        self
+    }
+
+    /// Add a processor that only handles ledgers closed under a protocol
+    /// version in `[min, max]` (`max: None` = no upper bound).
+    pub fn add_versioned_processor(
+        mut self,
+        min: u32,
+        max: Option<u32>,
+        processor: Arc<dyn EventProcessor>,
+    ) -> Self {
+        self.processors.push(VersionedProcessor {
+            range: ProtocolRange { min, max },
+            processor,
+        });
         self
     }
 
@@ -272,8 +438,13 @@ impl CompositeEventProcessor {
     ) -> Result<ProcessingResult> {
         let start = std::time::Instant::now();
 
-        // Find appropriate processor
-        for processor in &self.processors {
+        // Find appropriate processor for this ledger's protocol version
+        for versioned in self
+            .processors
+            .iter()
+            .filter(|p| p.range.contains(context.protocol_version))
+        {
+            let processor = &versioned.processor;
             // Check idempotency
             if processor.is_processed(event).await? {
                 debug!("Event {} already processed, skipping", event.unique_id());
@@ -516,6 +687,19 @@ mod tests {
 
         let versioned = replay_ctx.with_protocol_version(21);
         assert_eq!(versioned.protocol_version, 21);
+    }
+
+    #[test]
+    fn protocol_range_contains() {
+        let r = ProtocolRange {
+            min: 20,
+            max: Some(22),
+        };
+        assert!(!r.contains(19));
+        assert!(r.contains(20) && r.contains(22));
+        assert!(!r.contains(23));
+        assert!(ProtocolRange { min: 23, max: None }.contains(30));
+        assert!(ProtocolRange::ALL.contains(0));
     }
 
     #[test]

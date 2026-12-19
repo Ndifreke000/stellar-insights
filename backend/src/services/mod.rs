@@ -1,15 +1,25 @@
+pub mod account_lineage;
 pub mod account_merge_detector;
 pub mod aggregation;
 pub mod alert_manager;
+pub mod alert_rule_engine;
 pub mod alert_service;
+pub mod amm_simulation;
+pub mod anchor_registry;
 pub mod analytics;
 pub mod anchor_monitor;
+pub mod asset_impersonation_detector;
 pub mod asset_verifier;
 pub mod broadcaster_port;
 pub mod contract;
 pub mod contract_listener;
 pub mod corridor_performance_monitor;
+pub mod corridor_anomalies;
+pub mod corridor_health;
+pub mod corridor_series;
 pub mod data_port;
+pub mod envelope_policy;
+pub mod erasure;
 pub mod event_indexer;
 pub mod fee_bump_tracker;
 #[cfg(feature = "gdpr")]
@@ -17,11 +27,17 @@ pub mod gdpr;
 #[cfg(feature = "governance")]
 pub mod governance;
 pub mod indexing;
+pub mod ledger_coverage;
 pub mod liquidity_pool_analyzer;
+pub mod path_simulation;
+pub mod preflight;
 pub mod price_feed;
 pub mod realtime_broadcaster;
 pub mod request_signing;
+pub mod retention;
+pub mod route_stats;
 pub mod service_container;
+pub mod signature_audit;
 /// Optional Slack notification bot. Excluded from the default build to keep
 /// the default binary smaller and its attack surface reduced; enable with
 /// `--features slack-bot`.
@@ -29,7 +45,9 @@ pub mod service_container;
 pub mod slack_bot;
 pub mod snapshot;
 pub mod stellar_toml;
+pub mod transaction_signer;
 pub mod trustline_analyzer;
+pub mod user_keys;
 pub mod verification_rewards;
 pub mod webhook_dispatcher;
 pub mod webhook_event_service;

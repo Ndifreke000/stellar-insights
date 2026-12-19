@@ -31,6 +31,9 @@ pub struct SendDigestResponse {
 
 pub async fn send_digest_manual(
     State(scheduler): State<Arc<DigestScheduler>>,
+    // Triggering a send emails every configured recipient; any logged-in
+    // user could previously fire it repeatedly. It is an operator action.
+    _admin: crate::auth_middleware::AdminUser,
     Json(req): Json<SendDigestRequest>,
 ) -> ApiResult<Json<SendDigestResponse>> {
     match scheduler.send_digest(&req.period).await {

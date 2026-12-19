@@ -113,6 +113,135 @@ pub fn compute_combined_liquidity_depth(
     order_book_depth + amm_depth
 }
 
+/// Default k-anonymity threshold: buckets with fewer than this many
+/// distinct accounts are suppressed from public aggregates (#2876).
+pub const DEFAULT_K_ANONYMITY_THRESHOLD: usize = 5;
+
+/// Default per-request privacy budget (epsilon) for Laplace noise on
+/// public aggregates (#2876).
+pub const DEFAULT_PRIVACY_EPSILON: f64 = 1.0;
+
+/// Privacy configuration for public analytics aggregates (#2876).
+///
+/// `k_threshold` controls k-anonymity suppression: any bucket backed by
+/// fewer than `k_threshold` distinct accounts is dropped entirely rather
+/// than reported. `epsilon` controls optional Laplace noise added to
+/// surviving numeric aggregates; `None` disables noise (suppression only).
+#[derive(Debug, Clone, Copy)]
+pub struct PrivacyConfig {
+    pub k_threshold: usize,
+    pub epsilon: Option<f64>,
+}
+
+impl Default for PrivacyConfig {
+    fn default() -> Self {
+        Self {
+            k_threshold: DEFAULT_K_ANONYMITY_THRESHOLD,
+            epsilon: None,
+        }
+    }
+}
+
+impl PrivacyConfig {
+    /// Build a config with k-anonymity suppression and optional Laplace
+    /// noise. `epsilon` values that are non-finite or non-positive are
+    /// treated as "noise disabled" so a bad config can never weaken
+    /// privacy guarantees silently.
+    #[must_use]
+    pub fn new(k_threshold: usize, epsilon: Option<f64>) -> Self {
+        let epsilon = epsilon.filter(|e| e.is_finite() && *e > 0.0);
+        Self {
+            k_threshold: k_threshold.max(1),
+            epsilon,
+        }
+    }
+
+    /// Whether a bucket with `distinct_accounts` distinct accounts should
+    /// be published. Buckets below the k-anonymity threshold are
+    /// suppressed.
+    #[must_use]
+    pub fn is_publishable(&self, distinct_accounts: usize) -> bool {
+        distinct_accounts >= self.k_threshold
+    }
+}
+
+/// Tracks the cumulative privacy budget spent on noisy public aggregates
+/// (#2876). Each noisy query consumes `epsilon`; once the budget is
+/// exhausted, callers should stop adding noise (or stop serving noisy
+/// aggregates) to preserve the differential-privacy guarantee.
+#[derive(Debug, Clone)]
+pub struct PrivacyBudget {
+    total: f64,
+    spent: f64,
+}
+
+impl PrivacyBudget {
+    #[must_use]
+    pub fn new(total: f64) -> Self {
+        Self {
+            total: total.max(0.0),
+            spent: 0.0,
+        }
+    }
+
+    #[must_use]
+    pub fn remaining(&self) -> f64 {
+        (self.total - self.spent).max(0.0)
+    }
+
+    /// Attempt to charge `epsilon` against the budget. Returns `true` if
+    /// the charge succeeded (budget available) and `false` if it would
+    /// exceed the remaining budget, in which case nothing is charged.
+    pub fn try_charge(&mut self, epsilon: f64) -> bool {
+        if !epsilon.is_finite() || epsilon <= 0.0 {
+            return false;
+        }
+        if epsilon > self.remaining() {
+            return false;
+        }
+        self.spent += epsilon;
+        true
+    }
+}
+
+/// Draw a sample from the Laplace distribution with mean 0 and scale
+/// `sensitivity / epsilon` using inverse-CDF sampling. Returns 0.0 when
+/// `epsilon` is non-positive or non-finite (noise disabled).
+#[must_use]
+pub fn laplace_noise(sensitivity: f64, epsilon: f64, uniform: f64) -> f64 {
+    if !epsilon.is_finite() || epsilon <= 0.0 || sensitivity <= 0.0 {
+        return 0.0;
+    }
+    let scale = sensitivity / epsilon;
+    // Map uniform in [0, 1) to (-0.5, 0.5] to avoid ln(0).
+    let u = uniform.clamp(f64::EPSILON, 1.0 - f64::EPSILON) - 0.5;
+    -scale * u.signum() * (1.0 - 2.0 * u.abs()).ln()
+}
+
+/// Apply k-anonymity suppression and optional Laplace noise to a single
+/// numeric aggregate. Returns `None` when the bucket is suppressed.
+///
+/// `sensitivity` is the L1 sensitivity of the aggregate (e.g. the max
+/// contribution of a single account). `uniform` is a caller-supplied
+/// uniform sample in [0, 1) so the function stays deterministic and
+/// testable without an RNG dependency.
+#[must_use]
+pub fn privatize_aggregate(
+    value: f64,
+    distinct_accounts: usize,
+    config: &PrivacyConfig,
+    sensitivity: f64,
+    uniform: f64,
+) -> Option<f64> {
+    if !config.is_publishable(distinct_accounts) {
+        return None;
+    }
+    match config.epsilon {
+        Some(eps) => Some(value + laplace_noise(sensitivity, eps, uniform)),
+        None => Some(value),
+    }
+}
+
 /// Computes corridor metrics from transactions, calculating average and median settlement latency with optional liquidity depth.
 #[must_use]
 pub fn compute_corridor_metrics(
@@ -217,59 +346,54 @@ pub fn compute_metrics_from_payments(payments: &[PaymentRecord]) -> Vec<Corridor
         let first = corridor_payments[0];
         let corridor = first.get_corridor();
 
-        let total_transactions = corridor_payments.len() as i64;
-        let mut successful_transactions = 0;
-        let mut failed_transactions = 0;
-        let mut volume_usd = 0.0;
-        let mut latency_sum = 0i64;
-        let mut latency_values: Vec<i64> = Vec::new();
+        let mut successful = 0i64;
+        let mut failed = 0i64;
+        let mut volume = 0.0;
+        let mut latencies: Vec<i64> = Vec::new();
 
         for p in &corridor_payments {
             if p.successful {
-                successful_transactions += 1;
-                volume_usd += p.amount; // Assuming amount is already USD or normalized.
-                                        // Compute settlement latency from submission/confirmation times
-                if let Some(latency_ms) = p.settlement_latency_ms() {
-                    // Filter out negative latencies which might be due to data synchronization issues
-                    if latency_ms >= 0 {
-                        latency_sum += latency_ms;
-                        latency_values.push(latency_ms);
+                successful += 1;
+                volume += p.amount.max(0.0);
+                if let Some(ms) = p.settlement_latency_ms() {
+                    if ms >= 0 {
+                        latencies.push(ms);
                     }
                 }
             } else {
-                failed_transactions += 1;
+                failed += 1;
             }
         }
 
-        let success_rate = if total_transactions > 0 {
-            (successful_transactions as f64 / total_transactions as f64) * 100.0
+        let total = successful + failed;
+        let success_rate = if total > 0 {
+            (successful as f64 / total as f64) * 100.0
         } else {
             0.0
         };
-
-        let avg_settlement_latency_ms = if latency_values.is_empty() {
+        let avg_latency = if latencies.is_empty() {
             None
         } else {
-            Some((latency_sum / latency_values.len() as i64) as i32)
+            Some((latencies.iter().sum::<i64>() / latencies.len() as i64) as i32)
         };
-        let median_settlement_latency_ms = compute_median(&mut latency_values).map(|v| v as i32);
+        let median_latency = compute_median(&mut latencies).map(|v| v as i32);
 
         results.push(CorridorMetrics {
-            id: uuid::Uuid::new_v4().to_string(), // Generate new ID for this snapshot
+            id: uuid::Uuid::nil().to_string(),
             corridor_key: key,
-            source_asset_code: corridor.source_asset_code,
-            source_asset_issuer: corridor.source_asset_issuer,
-            destination_asset_code: corridor.destination_asset_code,
-            destination_asset_issuer: corridor.destination_asset_issuer,
+            source_asset_code: corridor.source_asset_code.clone(),
+            source_asset_issuer: corridor.source_asset_issuer.clone(),
+            destination_asset_code: corridor.destination_asset_code.clone(),
+            destination_asset_issuer: corridor.destination_asset_issuer.clone(),
             date: chrono::Utc::now(),
-            total_transactions,
-            successful_transactions,
-            failed_transactions,
+            total_transactions: total,
+            successful_transactions: successful,
+            failed_transactions: failed,
             success_rate,
-            volume_usd,
-            avg_settlement_latency_ms,
-            median_settlement_latency_ms,
-            liquidity_depth_usd: 0.0, // Needs order book
+            volume_usd: volume,
+            avg_settlement_latency_ms: avg_latency,
+            median_settlement_latency_ms: median_latency,
+            liquidity_depth_usd: 0.0,
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),
         });
@@ -336,6 +460,54 @@ pub fn filter_merged_accounts(
         .collect();
 
     (retained, excluded)
+}
+
+#[cfg(test)]
+mod privacy_tests {
+    use super::*;
+
+    #[test]
+    fn buckets_below_k_are_suppressed() {
+        let config = PrivacyConfig::new(5, None);
+        assert!(privatize_aggregate(100.0, 4, &config, 1.0, 0.5).is_none());
+        assert!(privatize_aggregate(100.0, 5, &config, 1.0, 0.5).is_some());
+    }
+
+    #[test]
+    fn suppression_ignores_noise_setting() {
+        let config = PrivacyConfig::new(3, Some(1.0));
+        assert!(privatize_aggregate(42.0, 2, &config, 1.0, 0.1).is_none());
+    }
+
+    #[test]
+    fn no_noise_when_epsilon_disabled() {
+        let config = PrivacyConfig::new(1, None);
+        let out = privatize_aggregate(42.0, 10, &config, 1.0, 0.9).unwrap();
+        assert!((out - 42.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn laplace_noise_is_zero_for_invalid_epsilon() {
+        assert_eq!(laplace_noise(1.0, 0.0, 0.5), 0.0);
+        assert_eq!(laplace_noise(1.0, f64::NAN, 0.5), 0.0);
+    }
+
+    #[test]
+    fn privacy_budget_tracks_spend() {
+        let mut budget = PrivacyBudget::new(2.0);
+        assert!(budget.try_charge(1.0));
+        assert!(budget.try_charge(1.0));
+        assert!(!budget.try_charge(1.0));
+        assert_eq!(budget.remaining(), 0.0);
+    }
+
+    #[test]
+    fn privacy_budget_rejects_invalid_charge() {
+        let mut budget = PrivacyBudget::new(1.0);
+        assert!(!budget.try_charge(-1.0));
+        assert!(!budget.try_charge(f64::INFINITY));
+        assert_eq!(budget.remaining(), 1.0);
+    }
 }
 
 #[cfg(test)]
@@ -608,8 +780,9 @@ mod tests {
 
         assert_eq!(excluded, 2);
         assert_eq!(retained.len(), 2);
-        assert!(retained.iter().all(|p| p.source_account != "GMERGEDAWAY"
-            && p.destination_account != "GMERGEDAWAY"));
+        assert!(retained
+            .iter()
+            .all(|p| p.source_account != "GMERGEDAWAY" && p.destination_account != "GMERGEDAWAY"));
 
         // Confirms the distortion the issue describes: without filtering, the
         // 5,000 XLM merge dump would dominate corridor volume.
@@ -622,7 +795,8 @@ mod tests {
     #[test]
     fn test_filter_merged_accounts_noop_when_set_empty() {
         let payments = vec![payment_with_accounts("GALICE", "GBOB", 100.0)];
-        let (retained, excluded) = filter_merged_accounts(&payments, &std::collections::HashSet::new());
+        let (retained, excluded) =
+            filter_merged_accounts(&payments, &std::collections::HashSet::new());
         assert_eq!(excluded, 0);
         assert_eq!(retained.len(), 1);
     }

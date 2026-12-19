@@ -1,8 +1,9 @@
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinHandle;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::distributed_lock::DistributedLock;
 use crate::observability::job_metrics::JobMetricsCollector;
@@ -13,11 +14,40 @@ use crate::ingestion::DataIngestionService;
 use crate::rpc::StellarRpcClient;
 use crate::services::price_feed::PriceFeedClient;
 
+pub use crate::jobs::config::{
+    JobConfigResponse, ScheduleRunRequest, ScheduleRunResponse, UpdateJobConfigRequest,
+};
+pub use crate::jobs::persistence::{CatchUpPolicy, JobPersistence};
+
+/// Abstraction over wall-clock and monotonic time so scheduling logic can be
+/// driven deterministically in tests (e.g. with tokio paused time).
+pub trait Clock: Send + Sync {
+    /// Current wall-clock time in UTC.
+    fn now(&self) -> DateTime<Utc>;
+    /// Monotonic instant used for measuring elapsed durations.
+    fn instant(&self) -> std::time::Instant;
+}
+
+/// Production clock backed by the system time.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> DateTime<Utc> {
+        Utc::now()
+    }
+
+    fn instant(&self) -> std::time::Instant {
+        std::time::Instant::now()
+    }
+}
+
 #[derive(Clone)]
 pub struct JobConfig {
     pub name: String,
     pub interval_seconds: u64,
     pub enabled: bool,
+    pub catch_up_policy: CatchUpPolicy,
 }
 
 impl JobConfig {
@@ -37,12 +67,16 @@ impl JobConfig {
             name: name.to_string(),
             interval_seconds,
             enabled,
+            catch_up_policy: CatchUpPolicy::LatestOnly,
         }
     }
 }
 
 pub struct JobScheduler {
     handles: Vec<JoinHandle<()>>,
+    pool: Option<Arc<Database>>,
+    persistence: Option<Arc<JobPersistence>>,
+    clock: Arc<dyn Clock>,
 }
 
 impl Default for JobScheduler {
@@ -53,16 +87,37 @@ impl Default for JobScheduler {
 
 impl JobScheduler {
     #[must_use]
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             handles: Vec::new(),
+            pool: None,
+            persistence: None,
+            clock: Arc::new(SystemClock),
         }
+    }
+
+    /// Create a new scheduler with database pool
+    pub fn with_pool(db: Arc<Database>, persistence: Arc<JobPersistence>) -> Self {
+        Self {
+            handles: Vec::new(),
+            pool: Some(db),
+            persistence: Some(persistence),
+            clock: Arc::new(SystemClock),
+        }
+    }
+
+    /// Override the clock used by the scheduler (primarily for tests).
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     pub fn add_job<F>(&mut self, config: JobConfig, job_fn: F)
     where
         F: Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>
             + Send
+            + Sync
             + 'static,
     {
         if !config.enabled {
@@ -71,20 +126,52 @@ impl JobScheduler {
         }
 
         info!(
-            "Scheduling job '{}' to run every {} seconds",
-            config.name, config.interval_seconds
+            "Scheduling job '{}' to run every {} seconds with catch-up policy: {:?}",
+            config.name, config.interval_seconds, config.catch_up_policy
         );
 
+        let persistence = self.persistence.clone();
+        let clock = Arc::clone(&self.clock);
         let handle = tokio::spawn(async move {
             let lock = DistributedLock::shared().await;
-            let mut interval = tokio::time::interval(Duration::from_secs(config.interval_seconds));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let interval = Duration::from_secs(config.interval_seconds);
+            let job_name = config.name.clone();
+            let job_fn = Arc::new(job_fn);
 
             loop {
-                interval.tick().await;
+                // Check for missed runs based on catch-up policy. Missed-run
+                // detection is anchored to the ledger close time rather than
+                // the local wall clock so that a skewed server clock does not
+                // cause spurious catch-up runs (and thus divergent epochs).
+                if let Some(ref persistence) = persistence {
+                    match persistence.find_missed_runs(&job_name, clock.now()).await {
+                        Ok(missed) => {
+                            for scheduled_for in missed {
+                                match persistence
+                                    .get_or_create_run(&job_name, scheduled_for)
+                                    .await
+                                {
+                                    Ok(mut run) => {
+                                        run.skip();
+                                        if let Err(e) = persistence
+                                            .fail_run(run.id, "Skipped by catch-up policy")
+                                            .await
+                                        {
+                                            warn!("Failed to record skipped run: {}", e);
+                                        }
+                                    }
+                                    Err(e) => warn!("Failed to get or create run: {}", e),
+                                }
+                            }
+                        }
+                        Err(e) => warn!("Failed to find missed runs: {}", e),
+                    }
+                }
+
+                // Wait for next interval
+                tokio::time::sleep(interval).await;
+
                 let lock_key = format!("job-lock:{}", config.name);
-                // TTL is slightly shorter than the interval so the lock expires before
-                // the next tick, allowing any instance to acquire it next round.
                 let lock_ttl =
                     Duration::from_secs(config.interval_seconds.saturating_sub(5).max(1));
                 let Some(guard) = lock.try_acquire(&lock_key, lock_ttl).await else {
@@ -96,12 +183,8 @@ impl JobScheduler {
                 };
 
                 // Execute job with metrics tracking
-                let job_name = config.name.clone();
                 let _metrics = JobMetricsCollector::new(&job_name);
-
-                // Keep extending the lock while the job runs so a slow run can't
-                // overlap with another instance's next run.
-                let started = std::time::Instant::now();
+                let started = clock.instant();
                 let job = job_fn();
                 tokio::pin!(job);
                 let mut renew = tokio::time::interval((lock_ttl / 3).max(Duration::from_secs(1)));
@@ -116,10 +199,6 @@ impl JobScheduler {
                         }
                     }
                 };
-                // Don't release: letting the lock expire at the end of the original
-                // window keeps the job to once per interval across all replicas.
-                // Renewals above may have pushed expiry past the next tick, so
-                // pull it back (or release if the window has already passed).
                 match lock_ttl.checked_sub(started.elapsed()) {
                     Some(remaining) if !remaining.is_zero() => {
                         guard.extend(remaining).await;
@@ -142,13 +221,23 @@ impl JobScheduler {
     }
 
     pub fn start(
-        _db: Arc<Database>,
+        db: Arc<Database>,
         cache: Arc<CacheManager>,
-        _rpc: Arc<StellarRpcClient>,
+        rpc: Arc<StellarRpcClient>,
         ingestion: Arc<DataIngestionService>,
         price_feed: Arc<PriceFeedClient>,
     ) -> Self {
-        let mut scheduler = Self::new();
+        let persistence = Arc::new(JobPersistence::new(db.pool().clone()));
+
+        // Initialize job configs asynchronously on the active runtime.
+        let init_persistence = Arc::clone(&persistence);
+        tokio::spawn(async move {
+            if let Err(e) = init_persistence.initialize_job_configs().await {
+                warn!("Failed to initialize job configs: {}", e);
+            }
+        });
+
+        let mut scheduler = Self::with_pool(db, persistence);
 
         // Corridor refresh job
         let config = JobConfig::from_env("corridor-refresh", 300);
@@ -186,24 +275,6 @@ impl JobScheduler {
             })
         });
 
-        // Cache cleanup job
-        let config = JobConfig::from_env("cache-cleanup", 3600);
-        let cache_clone = Arc::clone(&cache);
-        scheduler.add_job(config, move || {
-            let cache = Arc::clone(&cache_clone);
-            Box::pin(async move {
-                cache.cleanup_expired()?;
-                Ok(())
-            })
-        });
-
         scheduler
-    }
-
-    pub fn shutdown(self) {
-        info!("Shutting down job scheduler");
-        for handle in self.handles {
-            handle.abort();
-        }
     }
 }

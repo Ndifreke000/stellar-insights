@@ -225,6 +225,10 @@ pub fn routes(
         .route("/", get(list_api_keys).post(create_api_key))
         .route("/{id}", get(get_api_key).delete(revoke_api_key))
         .route("/{id}/rotate", post(rotate_api_key))
+        .route(
+            "/{id}/usage",
+            get(crate::api::api_key_usage::get_api_key_usage),
+        )
         .layer(axum::middleware::from_fn_with_state(
             sep10_service,
             crate::auth::sep10_auth_middleware,

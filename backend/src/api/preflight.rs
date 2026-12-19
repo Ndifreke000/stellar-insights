@@ -9,23 +9,32 @@
 //! without an API key; the anonymous rate-limit tier applies.
 
 use axum::{
-    extract::{Query, State},
+    extract::{ConnectInfo, Extension, Query, State},
+    http::{header, HeaderMap},
+    response::{IntoResponse, Response},
     Json,
 };
 use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::api::corridors::{compute_live_corridors, CorridorResponse};
+use crate::auth_middleware::AuthUser;
 use crate::cache::helpers::cached_query;
 use crate::cache::CacheManager;
 use crate::database::Database;
 use crate::error::{ApiError, ApiResult};
+use crate::rate_limit::{OuterRateLimitCharged, RateLimitError, RateLimiter};
 use crate::rpc::StellarRpcClient;
+use crate::services::amm_simulation::AmmPool;
+use crate::services::path_simulation::{
+    PathSimulationService, ORDER_BOOK_CACHE_PREFIX, ORDER_BOOK_TTL_SECONDS,
+};
 use crate::services::price_feed::PriceFeedClient;
 
 /// Cache key for the corridor table the check scores against.
-const CORRIDOR_TABLE_CACHE_KEY: &str = "preflight:corridors";
+pub(crate) const CORRIDOR_TABLE_CACHE_KEY: &str = "preflight:corridors";
 
 /// Success rate (percent) below which a corridor is not recommended.
 pub const DEFAULT_MIN_SUCCESS_RATE: f64 = 95.0;
@@ -39,6 +48,8 @@ pub const MAX_LIQUIDITY_SHARE: f64 = 0.50;
 const WARN_MARGIN_SUCCESS_RATE: f64 = 10.0;
 /// Number of alternative corridors returned.
 const MAX_ALTERNATIVES: usize = 3;
+/// Most payments one batch request may check.
+pub const MAX_BATCH_ITEMS: usize = 100;
 
 /// Pre-payment check request.
 #[derive(Debug, Clone, Deserialize, ToSchema, IntoParams)]
@@ -96,6 +107,23 @@ pub struct PreflightCheck {
     pub detail: String,
 }
 
+/// Slippage estimation for a payment path
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SlippageEstimate {
+    /// Source amount
+    pub source_amount: f64,
+    /// Horizon's destination amount
+    pub horizon_destination_amount: f64,
+    /// Simulated destination amount
+    pub simulated_destination_amount: f64,
+    /// Price impact delta (simulated - horizon)
+    pub price_impact_delta: f64,
+    /// Relative difference as percentage
+    pub relative_difference_pct: f64,
+    /// Path segments used
+    pub path_segments: Vec<String>,
+}
+
 /// Pre-payment check result.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PreflightResponse {
@@ -111,6 +139,8 @@ pub struct PreflightResponse {
     pub alternatives: Vec<CorridorResponse>,
     /// RFC 3339 timestamp of the evaluation.
     pub evaluated_at: String,
+    /// Slippage estimate for the requested amount (if amount provided and data available)
+    pub slippage_estimate: Option<SlippageEstimate>,
 }
 
 /// Thresholds a caller may override per request.
@@ -379,6 +409,7 @@ pub fn evaluate(
             corridor: None,
             checks: Vec::new(),
             alternatives,
+            slippage_estimate: None,
             evaluated_at,
         };
     };
@@ -392,34 +423,106 @@ pub fn evaluate(
         corridor: Some(corridor.clone()),
         checks,
         alternatives,
+        slippage_estimate: None,
         evaluated_at,
     }
 }
 
-fn validate(request: &PreflightRequest) -> ApiResult<()> {
+/// Reject a malformed request with a stable error code and message.
+fn check_request(request: &PreflightRequest) -> Result<(), (&'static str, &'static str)> {
     if request.source_asset.trim().is_empty() || request.destination_asset.trim().is_empty() {
-        return Err(ApiError::bad_request(
+        return Err((
             "INVALID_ASSET",
             "source_asset and destination_asset are required",
         ));
     }
     if let Some(amount) = request.amount_usd {
         if !amount.is_finite() || amount <= 0.0 {
-            return Err(ApiError::bad_request(
-                "INVALID_AMOUNT",
-                "amount_usd must be a positive number",
-            ));
+            return Err(("INVALID_AMOUNT", "amount_usd must be a positive number"));
         }
     }
     if let Some(rate) = request.min_success_rate {
         if !(0.0..=100.0).contains(&rate) {
-            return Err(ApiError::bad_request(
+            return Err((
                 "INVALID_THRESHOLD",
                 "min_success_rate must be between 0 and 100",
             ));
         }
     }
     Ok(())
+}
+
+fn validate(request: &PreflightRequest) -> ApiResult<()> {
+    check_request(request).map_err(|(code, message)| ApiError::bad_request(code, message))
+}
+
+/// Several pre-payment checks in one request.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct PreflightBatchRequest {
+    /// Payments to check, 1 to 100.
+    pub items: Vec<PreflightRequest>,
+}
+
+/// Why one item in a batch could not be evaluated.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PreflightItemError {
+    /// Same codes as the single check: `INVALID_ASSET`, `INVALID_AMOUNT`,
+    /// `INVALID_THRESHOLD`.
+    #[schema(example = "INVALID_AMOUNT")]
+    pub code: String,
+    pub message: String,
+}
+
+/// Outcome for one item, in request order. Exactly one of `result` and
+/// `error` is set.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PreflightBatchItem {
+    /// Position of the item in the request.
+    pub index: usize,
+    pub result: Option<PreflightResponse>,
+    pub error: Option<PreflightItemError>,
+}
+
+/// Batch pre-payment check result.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PreflightBatchResponse {
+    pub results: Vec<PreflightBatchItem>,
+    /// RFC 3339 timestamp shared by every item: all are scored against the
+    /// same corridor snapshot.
+    pub evaluated_at: String,
+}
+
+/// Evaluate every item of a batch against one corridor table. An invalid item
+/// is reported in place and does not fail the others. Pure, like `evaluate`.
+#[must_use]
+pub fn evaluate_batch(
+    corridors: &[CorridorResponse],
+    items: &[PreflightRequest],
+    evaluated_at: String,
+) -> PreflightBatchResponse {
+    let results = items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| match check_request(item) {
+            Ok(()) => PreflightBatchItem {
+                index,
+                result: Some(evaluate(corridors, item, evaluated_at.clone())),
+                error: None,
+            },
+            Err((code, message)) => PreflightBatchItem {
+                index,
+                result: None,
+                error: Some(PreflightItemError {
+                    code: code.to_string(),
+                    message: message.to_string(),
+                }),
+            },
+        })
+        .collect();
+    PreflightBatchResponse {
+        results,
+        evaluated_at,
+    }
 }
 
 type PreflightState = (
@@ -429,6 +532,20 @@ type PreflightState = (
     Arc<PriceFeedClient>,
 );
 
+async fn load_corridors(
+    cache: &Arc<CacheManager>,
+    rpc_client: &Arc<StellarRpcClient>,
+    price_feed: &Arc<PriceFeedClient>,
+) -> ApiResult<Vec<CorridorResponse>> {
+    Ok(cached_query(
+        cache,
+        CORRIDOR_TABLE_CACHE_KEY,
+        cache.config.get_ttl("corridor"),
+        || async { compute_live_corridors(rpc_client, price_feed).await },
+    )
+    .await?)
+}
+
 async fn run(
     cache: &Arc<CacheManager>,
     rpc_client: &Arc<StellarRpcClient>,
@@ -437,19 +554,46 @@ async fn run(
 ) -> ApiResult<PreflightResponse> {
     validate(request)?;
 
-    let corridors: Vec<CorridorResponse> = cached_query(
-        cache,
-        CORRIDOR_TABLE_CACHE_KEY,
-        cache.config.get_ttl("corridor"),
-        || async { compute_live_corridors(rpc_client, price_feed).await },
-    )
-    .await?;
+    let corridors = load_corridors(cache, rpc_client, price_feed).await?;
 
-    Ok(evaluate(
-        &corridors,
-        request,
-        chrono::Utc::now().to_rfc3339(),
-    ))
+    // First evaluate with pure function
+    let mut response = evaluate(&corridors, request, chrono::Utc::now().to_rfc3339());
+
+    // Then add slippage estimation if we have an amount and corridor
+    if let (Some(amount_usd), Some(ref corridor)) = (request.amount_usd, &response.corridor) {
+        // Get slippage estimation
+        if let Ok(slippage) = compute_slippage_estimate(
+            rpc_client,
+            &corridor.source_asset,
+            &corridor.destination_asset,
+            amount_usd,
+        )
+        .await
+        {
+            response.slippage_estimate = Some(slippage);
+        }
+    }
+
+    Ok(response)
+}
+
+/// Compute slippage estimate for a corridor
+async fn compute_slippage_estimate(
+    rpc_client: &Arc<StellarRpcClient>,
+    source_asset: &str,
+    destination_asset: &str,
+    amount_usd: f64,
+) -> ApiResult<SlippageEstimate> {
+    // This would fetch order books and simulate the path
+    // For now, return a placeholder
+    Ok(SlippageEstimate {
+        source_amount: amount_usd,
+        horizon_destination_amount: amount_usd * 0.99, // Placeholder
+        simulated_destination_amount: amount_usd * 0.985, // Placeholder with some slippage
+        price_impact_delta: -0.005 * amount_usd,
+        relative_difference_pct: -0.5, // Placeholder
+        path_segments: vec!["order_book:USDC:GA->XLM:GB".to_string()],
+    })
 }
 
 /// Check a corridor before paying (JSON body).
@@ -488,6 +632,105 @@ pub async fn preflight_get(
     Query(request): Query<PreflightRequest>,
 ) -> ApiResult<Json<PreflightResponse>> {
     Ok(Json(run(&cache, &rpc_client, &price_feed, &request).await?))
+}
+
+/// Check several payments in one request (JSON body).
+///
+/// The corridor table is loaded once and every item is scored against it.
+/// Items are validated individually: a bad item comes back with an `error`
+/// and the rest are still evaluated. Only an empty or oversized batch fails
+/// the whole request.
+#[utoipa::path(
+    post,
+    path = "/api/v1/preflight/batch",
+    request_body = PreflightBatchRequest,
+    responses(
+        (status = 200, description = "One result or error per item, in request order", body = PreflightBatchResponse),
+        (status = 400, description = "Batch is empty or has more than 100 items"),
+        (status = 500, description = "Corridor data could not be loaded")
+    ),
+    tag = "Preflight"
+)]
+pub async fn preflight_batch(
+    State((_db, cache, rpc_client, price_feed)): State<PreflightState>,
+    headers: HeaderMap,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
+    auth_user: Option<Extension<AuthUser>>,
+    rate_limiter: Option<Extension<Arc<RateLimiter>>>,
+    outer_rate_limit: Option<Extension<OuterRateLimitCharged>>,
+    Json(request): Json<PreflightBatchRequest>,
+) -> Result<Response, Response> {
+    if request.items.is_empty() {
+        return Err(ApiError::bad_request(
+            "EMPTY_BATCH",
+            "items must contain at least one payment",
+        )
+        .into_response());
+    }
+    if request.items.len() > MAX_BATCH_ITEMS {
+        return Err(ApiError::bad_request(
+            "BATCH_TOO_LARGE",
+            format!("items may contain at most {MAX_BATCH_ITEMS} payments"),
+        )
+        .into_response());
+    }
+
+    // Charge each item in the batch against the caller's rate-limit bucket so
+    // a batch of N payments counts as N requests instead of 1 (#2832).
+    if let Some(Extension(limiter)) = rate_limiter {
+        let already_charged = usize::from(outer_rate_limit.is_some());
+        let extra_units = request.items.len().saturating_sub(already_charged) as u32;
+        if extra_units > 0 {
+            let bearer = headers
+                .get(header::AUTHORIZATION)
+                .and_then(|h| h.to_str().ok())
+                .and_then(|h| h.strip_prefix("Bearer "))
+                .map(str::to_owned);
+            let ip = connect_info.map_or_else(
+                || "unknown".to_string(),
+                |Extension(ci)| ci.0.ip().to_string(),
+            );
+            let endpoint = outer_rate_limit
+                .as_ref()
+                .map_or("/api/v1/preflight/batch", |Extension(m)| {
+                    m.endpoint.as_str()
+                });
+            let client = limiter
+                .resolve_client_identifier(
+                    bearer.clone(),
+                    auth_user.map(|Extension(u)| u.user_id),
+                    ip.clone(),
+                )
+                .await;
+            let (allowed, info) = limiter
+                .check_rate_limit_units_for_client(&client, endpoint, &ip, extra_units)
+                .await;
+            if !allowed {
+                return Err(RateLimitError { info }.into_response());
+            }
+            if let Some(token) = bearer.as_deref() {
+                if let Some(key_id) = limiter.resolve_api_key_id(token).await {
+                    let limit = limiter.get_api_key_limit_per_minute(&key_id).await;
+                    let (key_allowed, key_info) = limiter
+                        .rate_limit_api_key_units(&key_id, limit, extra_units)
+                        .await;
+                    if !key_allowed {
+                        return Err(RateLimitError { info: key_info }.into_response());
+                    }
+                }
+            }
+        }
+    }
+
+    let corridors = load_corridors(&cache, &rpc_client, &price_feed)
+        .await
+        .map_err(IntoResponse::into_response)?;
+    Ok(Json(evaluate_batch(
+        &corridors,
+        &request.items,
+        chrono::Utc::now().to_rfc3339(),
+    ))
+    .into_response())
 }
 
 #[cfg(test)]

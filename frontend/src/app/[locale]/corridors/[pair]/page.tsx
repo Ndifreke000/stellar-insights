@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState, Suspense } from "react";
 import { useParams } from "next/navigation";
 import {
   TrendingUp,
@@ -13,11 +13,11 @@ import {
   BarChart3,
   ChevronRight,
   Home,
+  Bell,
 } from "lucide-react";
-import {
-  generateMockCorridorData,
-  CorridorMetrics,
-} from "@/lib/api/corridors";
+import { Button } from "@/components/ui/button";
+import { CorridorMetrics } from "@/lib/api/corridors";
+import { ObservedDataNotice } from "@/components/corridors/ObservedDataError";
 import { useCorridorDetail, useRealtimeCacheSync } from "@/lib/react-query/queries";
 import { logger } from "@/lib/logger";
 import {
@@ -33,25 +33,26 @@ import { useRealtimeCorridors } from "@/hooks/useRealtimeCorridors";
 import { Link } from "@/i18n/navigation";
 import { Skeleton, SkeletonText, SkeletonCard } from "@/components/ui/Skeleton";
 import { BackButton } from "@/components/ui/BackButton";
+import { CorridorRecentFailures } from "@/components/corridors/CorridorRecentFailures";
+import { SubscribeCorridorAlertModal } from "@/components/corridors/SubscribeCorridorAlertModal";
+import { CorridorRangeBar, PeriodComparison } from "@/components/corridors/CorridorRangeExplorer";
+import { useCorridorRangeView } from "@/hooks/useCorridorRangeView";
+import { RANGE_LABEL } from "@/lib/time-series";
+import { CorridorInsightsPanel } from "@/components/corridors/CorridorInsightsPanel";
+import { insightWindowFor } from "@/lib/api/corridor-insights";
 
-export default function CorridorDetailPage() {
+function CorridorDetailContent() {
   const params = useParams();
   const corridorPair = params.pair as string;
 
   const [lastUpdate, setLastUpdate] = useState<Date>(new Date());
+  const [isAlertModalOpen, setIsAlertModalOpen] = useState(false);
   const cacheSync = useRealtimeCacheSync();
 
   const detailQuery = useCorridorDetail(corridorPair);
-  // Fall back to demo data when the backend is unreachable.
-  const data = useMemo(
-    () =>
-      detailQuery.data ??
-      (detailQuery.isError && corridorPair
-        ? generateMockCorridorData(corridorPair)
-        : null),
-    [detailQuery.data, detailQuery.isError, corridorPair],
-  );
+  const data = detailQuery.data ?? null;
   const loading = detailQuery.isPending && !detailQuery.isError;
+  const rangeView = useCorridorRangeView(data);
 
   const {
     isConnected,
@@ -111,10 +112,13 @@ export default function CorridorDetailPage() {
       <MainLayout>
         <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
           <BackButton fallbackHref="/corridors" label="Back to Corridors" className="flex items-center gap-2 text-blue-600 dark:text-link-primary hover:text-blue-700 dark:hover:text-blue-300 transition-colors font-medium mb-6 group" />
-          <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-700/50 rounded-lg p-6 text-red-800 dark:text-red-300">
-            <AlertCircle className="w-6 h-6 inline mr-2" />
-            Failed to load corridor data
-          </div>
+          <ObservedDataNotice
+            message={`Corridor ${corridorPair} is unavailable. Retry the request, or check the status page.`}
+            onRetry={() => {
+              void detailQuery.refetch();
+            }}
+            retrying={detailQuery.isFetching}
+          />
         </div>
       </MainLayout>
     );
@@ -172,7 +176,16 @@ export default function CorridorDetailPage() {
                 Pair: {corridorPair}
               </p>
             </div>
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-3">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setIsAlertModalOpen(true)}
+                className="flex items-center gap-1.5 text-xs font-medium"
+              >
+                <Bell className="w-3.5 h-3.5 text-blue-500" />
+                Subscribe to Alerts
+              </Button>
               <WebSocketStatus
                 isConnected={isConnected}
                 isConnecting={isConnecting}
@@ -324,23 +337,38 @@ export default function CorridorDetailPage() {
           </div>
         </div>
 
+        <CorridorRangeBar
+          range={rangeView.range}
+          compare={rangeView.compare}
+          onRangeChange={rangeView.setRange}
+          onCompareChange={rangeView.setCompare}
+        />
+
+        {rangeView.compare && rangeView.sliced && (
+          <PeriodComparison metrics={rangeView.sliced.metrics} range={rangeView.range} />
+        )}
+
+        <CorridorInsightsPanel corridorKey={corridorPair} window={insightWindowFor(rangeView.range)} />
+
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-          <div className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg p-6 shadow-sm">
-            <SuccessRateChart data={data.historical_success_rate} />
+          <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden">
+            <SuccessRateChart data={rangeView.sliced?.successRate ?? []} rangeLabel={RANGE_LABEL[rangeView.range]} />
           </div>
-          <div className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg p-6 shadow-sm">
-            <VolumeTrendChart data={data.historical_volume} />
+          <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden">
+            <VolumeTrendChart data={rangeView.sliced?.volume ?? []} rangeLabel={RANGE_LABEL[rangeView.range]} />
           </div>
-          <div className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg p-6 shadow-sm">
-            <SlippageTrendChart data={data.historical_slippage} />
+          <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden">
+            <SlippageTrendChart data={rangeView.sliced?.slippage ?? []} rangeLabel={RANGE_LABEL[rangeView.range]} />
           </div>
-          <div className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg p-6 shadow-sm">
+          <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden">
             <LatencyDistributionChart data={data.latency_distribution} />
           </div>
-          <div className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg p-6 shadow-sm lg:col-span-2">
-            <LiquidityTrendChart data={data.liquidity_trends} />
+          <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden lg:col-span-2">
+            <LiquidityTrendChart data={rangeView.sliced?.liquidity ?? []} rangeLabel={RANGE_LABEL[rangeView.range]} />
           </div>
         </div>
+
+        <CorridorRecentFailures corridorKey={corridorPair} />
 
         {data.related_corridors && data.related_corridors.length > 0 && (
           <div className="mt-8">
@@ -399,7 +427,22 @@ export default function CorridorDetailPage() {
             updates via WebSocket.
           </p>
         </div>
+
+        <SubscribeCorridorAlertModal
+          corridorKey={corridorPair}
+          isOpen={isAlertModalOpen}
+          onClose={() => setIsAlertModalOpen(false)}
+        />
       </div>
     </MainLayout>
+  );
+}
+export default function CorridorDetailPage() {
+  // The range explorer reads ?range=&compare= through useSearchParams,
+  // which needs a Suspense boundary for static rendering.
+  return (
+    <Suspense fallback={null}>
+      <CorridorDetailContent />
+    </Suspense>
   );
 }

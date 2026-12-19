@@ -6,8 +6,12 @@ members = [
   "tests",
 ]
 # Only payraider is integrated with the backend (SNAPSHOT_CONTRACT_ID).
-# Other contract crates remain in contracts/ for reference but are excluded
-# from the workspace so CI does not build or test dead code. See archive/README.md.
+# Every other contract crate lives under contracts/archive/ and is excluded
+# from the workspace so CI does not build, lint or test dead code.
+# See archive/README.md.
+exclude = [
+  "archive",
+]
 default-members = [
   "payraider",
 ]
@@ -19,9 +23,12 @@ expect_used = "deny"
 panic = "deny"
 
 [workspace.dependencies]
-soroban-sdk = "27.0.2"
+soroban-sdk = "30.0.0"
 soroban-token-sdk = "27.0.2"
 
+# Reproducible release profile for deployable WASM (issue #2880).
+# These flags are what make two independent builds produce an identical
+# WASM hash; do not relax them without updating the verification docs.
 [profile.release]
 opt-level = "z"
 overflow-checks = true
@@ -31,6 +38,9 @@ debug-assertions = false
 panic = "abort"
 codegen-units = 1
 lto = true
+# Deterministic output: no incremental artifacts, no build-path leakage.
+incremental = false
+rpath = false
 
 [profile.bench]
 opt-level = 3

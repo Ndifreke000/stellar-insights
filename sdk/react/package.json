@@ -26,8 +26,11 @@
   },
   "files": ["dist"],
   "scripts": {
+    "prebuild": "node ../scripts/ensure-local-sdk.mjs",
     "build": "tsup src/index.ts --format cjs,esm --dts --external react",
+    "pretest": "node ../scripts/ensure-local-sdk.mjs",
     "test": "vitest run",
+    "prelint": "node ../scripts/ensure-local-sdk.mjs",
     "lint": "tsc --noEmit"
   },
   "keywords": [
@@ -54,6 +57,9 @@
     "react-dom": "^18.3.0",
     "tsup": "8.5.1",
     "typescript": "^5.7.3",
-    "vitest": "4.1.10"
+    "vitest": "4.1.12"
+  },
+  "overrides": {
+    "esbuild": "^0.28.2"
   }
 }

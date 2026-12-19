@@ -10,6 +10,7 @@
  */
 import type { CorridorFilters } from "@/lib/api/corridors";
 import type { ListAnchorsParams } from "@/lib/api/anchor";
+import type { TransactionFilters } from "@/lib/api/transactions";
 
 export const queryKeys = {
   // Anchors
@@ -20,15 +21,34 @@ export const queryKeys = {
   anchorDetail: (address: string) => ["anchors", "detail", address] as const,
   anchor: (id: string) => ["anchors", id] as const,
   anchorAssets: (id: string) => ["anchors", id, "assets"] as const,
+  anchorScore: (id: string) => ["anchors", id, "score"] as const,
+  anchorSettlementStages: (id: string) =>
+    ["anchors", id, "settlement-stages"] as const,
 
   // Corridors
   corridors: ["corridors"] as const,
   corridorLists: ["corridors", "list"] as const,
   corridorList: (filters: CorridorFilters = {}) =>
     ["corridors", "list", filters] as const,
+  corridorInfiniteList: (filters: Omit<CorridorFilters, "cursor"> = {}) =>
+    ["corridors", "list", "infinite", filters] as const,
   corridorDetail: (id: string) => ["corridors", "detail", id] as const,
   corridor: (id: string) => ["corridors", id] as const,
   corridorMetrics: (id: string) => ["corridors", id, "metrics"] as const,
+  corridorTrends: (id: string, window: string, bucket: string) =>
+    ["corridors", id, "trends", window, bucket] as const,
+  corridorHealthScore: (id: string, window: string) =>
+    ["corridors", id, "health-score", window] as const,
+  corridorAnomalies: (id: string, lookback: string) =>
+    ["corridors", id, "anomalies", lookback] as const,
+  networkAnomalies: (opts: Record<string, unknown> = {}) =>
+    ["anomalies", opts] as const,
+
+  // Transactions
+  transactions: ["transactions"] as const,
+  transactionStreams: ["transactions", "stream"] as const,
+  transactionStream: (filters: Omit<TransactionFilters, "cursor"> = {}) =>
+    ["transactions", "stream", filters] as const,
 
   // Governance
   governance: ["governance"] as const,
@@ -61,6 +81,9 @@ export const queryKeys = {
 
   // Cache stats
   cacheStats: ["cache", "stats"] as const,
+
+  // Global search (GET /search)
+  search: (q: string) => ["search", q] as const,
 
   // Price feeds
   priceFeeds: ["price-feeds"] as const,

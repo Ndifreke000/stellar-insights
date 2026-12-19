@@ -26,12 +26,11 @@ use payraider_backend::{
     distributed_lock::{instance_id, DistributedLock},
     env_config,
     ingestion::DataIngestionService,
-    jobs::backfill::{BackfillJob, BackfillState},
+    jobs::backfill::{BackfillJob, BackfillState, GalexieS3Source},
     leader_election::{spawn_leader_task, DEFAULT_LEASE_TTL},
     middleware::{
-        concurrency_limit_middleware, panic_recovery_middleware, ApiVersioning, BatchEndpoints,
-        ConcurrencyLimitState, DatabaseSchemaSeparation, ETagCachingSupport,
-        FieldSelectionParameter, MobilePaginationEndpoints, MobileRequestLogging,
+        concurrency_limit_middleware, panic_recovery_middleware, ConcurrencyLimitState,
+        DatabaseSchemaSeparation, ETagCachingSupport, MobilePaginationEndpoints,
         NetworkAwareRpcClient, NetworkContextMiddleware, PushNotificationRegistration,
         PushNotificationService, ResponseCompression, Sep10ForMobile, WebSocketRealTimeUpdates,
     },
@@ -56,10 +55,10 @@ use payraider_backend::{
 // Telegram and Slack notification bots are optional: they're excluded from
 // the default binary (smaller artifact, smaller attack surface) and only
 // compiled in when their feature is explicitly enabled.
-#[cfg(feature = "telegram-bot")]
-use payraider_backend::telegram::{SubscriptionService, TelegramBot};
 #[cfg(feature = "slack-bot")]
 use payraider_backend::services::slack_bot::SlackBotService;
+#[cfg(feature = "telegram-bot")]
+use payraider_backend::telegram::{SubscriptionService, TelegramBot};
 
 const DB_POOL_LOG_INTERVAL: Duration = Duration::from_secs(60);
 const DB_POOL_IDLE_LOW_WATERMARK: usize = 2;
@@ -244,7 +243,6 @@ async fn main() -> anyhow::Result<()> {
     let account_merge_detector = services.account_merge_detector;
     let lp_analyzer = services.lp_analyzer;
     let price_feed = services.price_feed.clone();
-    let webhook_event_service = services.webhook_event_service.clone();
 
     // Start the realtime broadcaster background task
     let mut broadcaster = services.realtime_broadcaster;
@@ -259,11 +257,7 @@ async fn main() -> anyhow::Result<()> {
     let _mobile_pagination_endpoints = MobilePaginationEndpoints::new(Default::default());
     let _database_schema_separation = DatabaseSchemaSeparation::new(Default::default());
     let _websocket_real_time_updates = WebSocketRealTimeUpdates::new(Default::default());
-    let _api_versioning = ApiVersioning::new(Default::default());
-    let _mobile_request_logging = MobileRequestLogging::new(Default::default());
-    let _field_selection_parameter = FieldSelectionParameter::new(Default::default());
     let _etag_caching_support = ETagCachingSupport::new(Default::default());
-    let _batch_endpoints = BatchEndpoints::new(Default::default());
     let _response_compression = ResponseCompression::new(
         payraider_backend::models::response_compression::CompressionConfig::from_env(),
     );
@@ -297,18 +291,41 @@ async fn main() -> anyhow::Result<()> {
     let backup_config = BackupConfig::from_env();
     if backup_config.enabled {
         let backup_manager = Arc::new(BackupManager::new(backup_config));
-        std::mem::drop(backup_manager.spawn_scheduler());
-        tracing::info!("Backup scheduler enabled");
+
+        // Spawn the backup scheduler (runs daily at configured hour)
+        std::mem::drop(Arc::clone(&backup_manager).spawn_scheduler());
+
+        // Spawn the restore drill job (runs nightly at 4 AM UTC to verify backups)
+        std::mem::drop(backup_manager.spawn_restore_drill());
+
+        tracing::info!("Backup scheduler enabled with restore drill verification");
     }
+
+    // GDPR erasure: execute confirmed deletion requests once their
+    // scheduled_deletion_at passes. Per-store steps + certificate are
+    // persisted by services::erasure.
+    let erasure_service = Arc::new(payraider_backend::services::erasure::ErasureService::new(
+        pool.clone(),
+    ));
+    std::mem::drop(erasure_service.spawn_scheduler());
+    tracing::info!("GDPR erasure scheduler enabled");
 
     // Build the backfill job (shared state allows the status endpoint to read progress)
     let backfill_state = Arc::new(tokio::sync::RwLock::new(BackfillState::default()));
-    let event_indexer_for_backfill = Arc::new(EventIndexer::new(db.clone()));
-    let backfill_job = Arc::new(BackfillJob::new(
+    let event_indexer_for_backfill =
+        Arc::new(EventIndexer::for_network(db.clone(), stellar_network));
+    let mut backfill_job = BackfillJob::new(
         event_indexer_for_backfill,
         rpc_client.clone(),
         backfill_state,
-    ));
+    );
+    // Ranges older than RPC retention are read from a Galexie ledger-meta
+    // export when GALEXIE_BUCKET_URL is set (#2984).
+    if let Some(galexie) = GalexieS3Source::from_env() {
+        tracing::info!(bucket = %galexie.bucket_url, "Galexie historical backfill source enabled");
+        backfill_job = backfill_job.with_historical_source(Arc::new(galexie));
+    }
+    let backfill_job = Arc::new(backfill_job);
 
     let rate_limiter = Arc::new(
         RateLimiter::new_with_db(Some(pool.clone()))
@@ -414,7 +431,7 @@ async fn main() -> anyhow::Result<()> {
                 async move {
                     let mut restarts: u32 = 0;
                     loop {
-                        let dispatcher = WebhookDispatcher::new(webhook_pool.clone());
+                        let mut dispatcher = WebhookDispatcher::new(webhook_pool.clone());
                         match dispatcher.run().await {
                             Ok(()) => {
                                 tracing::warn!("Webhook dispatcher exited cleanly; restarting");
@@ -442,6 +459,31 @@ async fn main() -> anyhow::Result<()> {
                         tokio::time::sleep(std::time::Duration::from_secs(backoff_secs)).await;
                     }
                 }
+            },
+        )
+    };
+
+    // User alert rules: evaluated against stored hourly aggregates on one
+    // replica; fires into alert_history, the owner's webhooks and the
+    // WebSocket anomaly feed.
+    let alert_rule_engine_handle: JoinHandle<()> = {
+        let engine = Arc::new(
+            payraider_backend::services::alert_rule_engine::AlertRuleEngine::new(
+                db.clone(),
+                Some(Arc::clone(&ws_state)),
+            ),
+        );
+        let interval_secs: u64 = std::env::var("ALERT_RULE_INTERVAL_SECS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(300);
+        spawn_leader_task(
+            Arc::clone(&cluster_lock),
+            "alert-rule-engine",
+            DEFAULT_LEASE_TTL,
+            move || {
+                let engine = Arc::clone(&engine);
+                async move { engine.run(interval_secs).await }
             },
         )
     };
@@ -596,8 +638,7 @@ async fn main() -> anyhow::Result<()> {
         cors,
         pool.clone(),
         cache.clone(),
-    )
-    .merge(payraider_backend::api::api_analytics::routes(db.clone()));
+    );
 
     // Admin routes (backfill, etc.) — mounted at /admin
     let admin_routes = payraider_backend::api::backfill::routes(backfill_job);
@@ -608,11 +649,11 @@ async fn main() -> anyhow::Result<()> {
     // full database-backed schema from `graphql/schema.rs`. It includes:
     //   - Query resolvers for all entities (anchors, corridors, payments, etc.)
     //   - Mutation resolvers for create/update/delete operations
-    //   - Subscription resolvers for real-time updates via WebSocket
+    //   - Subscription resolvers for real-time updates via WebSocket (shared
+    //     with the native WS handler via ws_state.tx — issue #2794)
     //   - Query complexity/depth limiting via async-graphql
-    let (broadcast_tx, _) = tokio::sync::broadcast::channel::<String>(100);
     let graphql_schema =
-        payraider_backend::graphql::build_schema(Arc::new(pool.clone()), broadcast_tx);
+        payraider_backend::graphql::build_schema(Arc::new(pool.clone()), Arc::clone(&ws_state));
     let graphql_routes = Router::new()
         .route(
             "/graphql",
@@ -643,9 +684,6 @@ async fn main() -> anyhow::Result<()> {
         )
         .layer(middleware::from_fn(
             payraider_backend::payload_limit::payload_limit_middleware,
-        ))
-        .layer(middleware::from_fn(
-            payraider_backend::api_deprecation_middleware::deprecation_middleware,
         ))
         .layer(middleware::from_fn_with_state(
             db.clone(),
@@ -694,6 +732,7 @@ async fn main() -> anyhow::Result<()> {
         pool_metrics_handle,
         pool_exhaustion_handle,
         webhook_dispatcher_handle,
+        alert_rule_engine_handle,
         corridor_monitor_handle,
     ];
     if let Some(handle) = telegram_handle {
@@ -753,3 +792,8 @@ async fn main() -> anyhow::Result<()> {
 
     Ok(())
 }
+
+pub mod data_quality;
+
+#[cfg(test)]
+mod data_quality_test;

@@ -105,7 +105,6 @@ export default async function middleware(request: NextRequest) {
 /** Routes served from app/ directly rather than app/[locale]. */
 const UNLOCALIZED_PATHS = [
   "/offline",
-  "/alerts",
   "/api-docs",
   "/settings/gdpr",
   // app/components/time-range and app/demo/notifications are demo pages that

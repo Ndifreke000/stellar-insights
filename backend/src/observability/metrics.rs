@@ -1,3 +1,5 @@
+#![deny(clippy::unwrap_used, clippy::expect_used)]
+
 use std::time::Instant;
 
 use axum::{
@@ -6,11 +8,25 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use lazy_static::lazy_static;
-use prometheus::{
-    Encoder, Histogram, HistogramOpts, HistogramVec, IntCounter, IntCounterVec, IntGauge,
-    IntGaugeVec, Opts, Registry, TextEncoder,
-};
+use prometheus::{Encoder, TextEncoder};
+
+pub use definitions::*;
+
+/// Metric definitions (issue #3003).
+///
+/// Every metric is built from compile-time-constant names, help strings and
+/// buckets, so construction can only fail on a programmer error (an invalid
+/// name). That is caught by `tests::all_metric_definitions_are_valid`, which
+/// forces every definition, rather than at runtime. This is the only place
+/// in the module allowed to `expect`; everything else is denied
+/// `unwrap_used`/`expect_used` below and handles errors explicitly.
+#[allow(clippy::expect_used)]
+mod definitions {
+    use lazy_static::lazy_static;
+    use prometheus::{
+        Histogram, HistogramOpts, HistogramVec, IntCounter, IntCounterVec, IntGauge,
+        IntGaugeVec, Opts, Registry,
+    };
 
 lazy_static! {
     pub static ref REGISTRY: Registry = Registry::new();
@@ -93,6 +109,18 @@ lazy_static! {
         "Number of active websocket connections"
     )
     .expect("Failed to register active_connections gauge");
+    /// Number of unscanned ledger ranges inside the scanned span (#2765).
+    pub static ref GAP_COUNT: IntGaugeVec = IntGaugeVec::new(
+        Opts::new("gap_count", "Number of ledger scan gaps by network"),
+        &["network"]
+    )
+    .expect("Failed to register gap_count gauge");
+    /// Number of unscanned ledgers inside the scanned span (#2765).
+    pub static ref GAP_LEDGERS_TOTAL: IntGaugeVec = IntGaugeVec::new(
+        Opts::new("gap_ledgers_total", "Number of ledgers inside scan gaps by network"),
+        &["network"]
+    )
+    .expect("Failed to register gap_ledgers_total gauge");
     pub static ref CORRIDORS_TRACKED: IntGauge =
         IntGauge::new("corridors_tracked", "Number of tracked corridors")
             .expect("Failed to register corridors_tracked gauge");
@@ -196,60 +224,156 @@ lazy_static! {
         "Unix time of the most recent backup that passed verification"
     )
     .expect("Failed to register backup_last_success_timestamp_seconds gauge");
+    pub static ref BACKUP_RUNS_TOTAL: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "backup_runs_total",
+            "Scheduled backup runs by outcome (success, failure, panic)"
+        ),
+        &["result"]
+    )
+    .expect("Failed to register backup_runs_total counter");
+    pub static ref BACKUP_MISSED_SCHEDULES_TOTAL: IntCounter = IntCounter::new(
+        "backup_missed_schedules_total",
+        "Scheduled backup windows that started late or were missed"
+    )
+    .expect("Failed to register backup_missed_schedules_total counter");
+    pub static ref BACKUP_ALERTS_TOTAL: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "backup_alerts_total",
+            "Backup/restore alerts raised, by kind"
+        ),
+        &["kind"]
+    )
+    .expect("Failed to register backup_alerts_total counter");
     pub static ref BACKUP_SIZE_BYTES: IntGauge = IntGauge::new(
         "backup_size_bytes",
         "Size of the most recent backup in bytes"
     )
     .expect("Failed to register backup_size_bytes gauge");
-    // Stellar-specific metrics
-    pub static ref STELLAR_LEDGER_LAG_SECONDS: IntGauge = IntGauge::new(
-        "stellar_ledger_lag_seconds",
-        "Stellar ledger lag in seconds"
-    )
-    .expect("Failed to register stellar_ledger_lag_seconds gauge");
-    pub static ref STELLAR_TRANSACTION_SUCCESS_RATE: Histogram = Histogram::with_opts(
-        HistogramOpts::new(
-            "stellar_transaction_success_rate",
-            "Stellar transaction success rate (rolling 5 minutes)"
+        // Stellar-specific metrics
+        pub static ref STELLAR_LEDGER_LAG_SECONDS: IntGauge = IntGauge::new(
+            "stellar_ledger_lag_seconds",
+            "Stellar ledger lag in seconds"
         )
-        .buckets(vec![0.0, 0.25, 0.5, 0.75, 1.0])
-    )
-    .expect("Failed to register stellar_transaction_success_rate histogram");
-    pub static ref STELLAR_ANCHOR_HEALTH: IntGaugeVec = IntGaugeVec::new(
-        Opts::new("stellar_anchor_health", "Stellar anchor health (0/1)"),
-        &["anchor"]
-    )
-    .expect("Failed to register stellar_anchor_health gauge");
-    pub static ref STELLAR_CORRIDOR_RELIABILITY: HistogramVec = HistogramVec::new(
-        HistogramOpts::new(
-            "stellar_corridor_reliability",
-            "Stellar corridor reliability (rolling 24 hours)"
+        .expect("Failed to register stellar_ledger_lag_seconds gauge");
+        pub static ref STELLAR_TRANSACTION_SUCCESS_RATE: Histogram = Histogram::with_opts(
+            HistogramOpts::new(
+                "stellar_transaction_success_rate",
+                "Stellar transaction success rate (rolling 5 minutes)"
+            )
+            .buckets(vec![0.0, 0.25, 0.5, 0.75, 1.0])
         )
-        .buckets(vec![0.0, 0.25, 0.5, 0.75, 1.0]),
-        &["corridor"]
-    )
-    .expect("Failed to register stellar_corridor_reliability histogram");
-    // Price feed / oracle staleness metrics
-    pub static ref PRICE_FEED_STALE_ASSETS: IntGaugeVec = IntGaugeVec::new(
-        Opts::new(
-            "price_feed_stale_assets",
-            "Per-asset oracle staleness indicator (1 = stale, 0 = fresh)"
-        ),
-        &["asset"]
-    )
-    .expect("Failed to register price_feed_stale_assets gauge");
+        .expect("Failed to register stellar_transaction_success_rate histogram");
+        pub static ref STELLAR_ANCHOR_HEALTH: IntGaugeVec = IntGaugeVec::new(
+            Opts::new("stellar_anchor_health", "Stellar anchor health (0/1)"),
+            &["anchor"]
+        )
+        .expect("Failed to register stellar_anchor_health gauge");
+        pub static ref STELLAR_CORRIDOR_RELIABILITY: HistogramVec = HistogramVec::new(
+            HistogramOpts::new(
+                "stellar_corridor_reliability",
+                "Stellar corridor reliability (rolling 24 hours)"
+            )
+            .buckets(vec![0.0, 0.25, 0.5, 0.75, 1.0]),
+            &["corridor"]
+        )
+        .expect("Failed to register stellar_corridor_reliability histogram");
+        // Ledger ingestion (#2767)
+        pub static ref INGESTION_LAG_LEDGERS: IntGauge = IntGauge::new(
+            "ingestion_lag_ledgers",
+            "Ledgers between the network head and the last committed ingestion cursor"
+        )
+        .expect("Failed to register ingestion_lag_ledgers gauge");
+        pub static ref INGESTION_BATCH_SIZE: IntGauge = IntGauge::new(
+            "ingestion_batch_size",
+            "Current adaptive (AIMD) getLedgers batch size used by ledger ingestion"
+        )
+        .expect("Failed to register ingestion_batch_size gauge");
+        // Unrecoverable backfill ranges outside RPC retention (#2770)
+        pub static ref BACKFILL_UNRECOVERABLE_RANGES_TOTAL: IntCounter = IntCounter::new(
+            "backfill_unrecoverable_ranges_total",
+            "Backfill ranges found outside the RPC event retention window"
+        )
+        .expect("Failed to register backfill_unrecoverable_ranges_total counter");
+        // Price feed / oracle staleness metrics
+        pub static ref PRICE_FEED_STALE_ASSETS: IntGaugeVec = IntGaugeVec::new(
+            Opts::new(
+                "price_feed_stale_assets",
+                "Per-asset oracle staleness indicator (1 = stale, 0 = fresh)"
+            ),
+            &["asset"]
+        )
+        .expect("Failed to register price_feed_stale_assets gauge");
+    }
 }
 
-pub fn init_metrics() {
-    // Metrics built via `X::new(...)` aren't auto-registered anywhere (unlike the
-    // `register_x!` macros), so without this, both `/metrics` (below) and
-    // `job_monitoring::get_job_metrics` — which both gather from `REGISTRY` — would
-    // silently return empty output. `register()` errors (e.g. double-registration
-    // when this is called more than once, such as across tests) are ignored, since
-    // registration is idempotent for our purposes.
+/// Why metric registration failed.
+#[derive(Debug)]
+pub enum MetricsInitError {
+    /// `try_init_metrics` was already called successfully in this process.
+    AlreadyInitialized,
+    /// The registry rejected a metric (e.g. a name collision).
+    Register {
+        metric: &'static str,
+        source: prometheus::Error,
+    },
+}
+
+impl std::fmt::Display for MetricsInitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AlreadyInitialized => f.write_str("metrics already initialized"),
+            Self::Register { metric, source } => {
+                write!(f, "failed to register metric {metric}: {source}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for MetricsInitError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::AlreadyInitialized => None,
+            Self::Register { source, .. } => Some(source),
+        }
+    }
+}
+
+static METRICS_INITIALIZED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Register every metric in [`REGISTRY`] exactly once.
+///
+/// Metrics built via `X::new(...)` aren't auto-registered anywhere (unlike
+/// the `register_x!` macros), so without this both `/metrics` and
+/// `job_monitoring::get_job_metrics` would return empty output.
+///
+/// # Errors
+/// [`MetricsInitError::AlreadyInitialized`] on a second call, or
+/// [`MetricsInitError::Register`] if the registry rejects a metric.
+pub fn try_init_metrics() -> Result<(), MetricsInitError> {
+    use std::sync::atomic::Ordering;
+    if METRICS_INITIALIZED
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err(MetricsInitError::AlreadyInitialized);
+    }
     macro_rules! register_all {
-        ($($metric:expr),+ $(,)?) => {
-            $( let _ = REGISTRY.register(Box::new($metric.clone())); )+
+        ($($metric:ident),+ $(,)?) => {
+            $(
+                match REGISTRY.register(Box::new($metric.clone())) {
+                    // Registered earlier by another path (e.g. a test
+                    // registry reuse): same collector, nothing to do.
+                    Ok(()) | Err(prometheus::Error::AlreadyReg) => {}
+                    Err(source) => {
+                        return Err(MetricsInitError::Register {
+                            metric: stringify!($metric),
+                            source,
+                        });
+                    }
+                }
+            )+
         };
     }
     register_all!(
@@ -269,6 +393,8 @@ pub fn init_metrics() {
         BACKGROUND_JOBS_TOTAL,
         ACTIVE_CONNECTIONS,
         CORRIDORS_TRACKED,
+        GAP_COUNT,
+        GAP_LEDGERS_TOTAL,
         HTTP_IN_FLIGHT_REQUESTS,
         DB_POOL_SIZE,
         DB_POOL_IDLE,
@@ -285,13 +411,29 @@ pub fn init_metrics() {
         BACKUP_VERIFICATIONS_TOTAL,
         BACKUP_SIZE_BYTES,
         BACKUP_LAST_SUCCESS_TIMESTAMP_SECONDS,
+        BACKUP_RUNS_TOTAL,
+        BACKUP_MISSED_SCHEDULES_TOTAL,
+        BACKUP_ALERTS_TOTAL,
         AUTH_SECURITY_EVENTS_TOTAL,
         STELLAR_LEDGER_LAG_SECONDS,
         STELLAR_TRANSACTION_SUCCESS_RATE,
         STELLAR_ANCHOR_HEALTH,
         STELLAR_CORRIDOR_RELIABILITY,
         PRICE_FEED_STALE_ASSETS,
+        INGESTION_LAG_LEDGERS,
+        INGESTION_BATCH_SIZE,
+        BACKFILL_UNRECOVERABLE_RANGES_TOTAL,
     );
+    Ok(())
+}
+
+/// Infallible wrapper used at startup and in tests: logs instead of
+/// panicking, and treats a repeated call as a no-op.
+pub fn init_metrics() {
+    match try_init_metrics() {
+        Ok(()) | Err(MetricsInitError::AlreadyInitialized) => {}
+        Err(e) => tracing::error!("metrics initialization failed: {e}"),
+    }
 }
 
 pub fn metrics_handler() -> Response {
@@ -365,7 +507,7 @@ fn normalize_endpoint(uri: &str) -> String {
         .iter()
         .map(|part| {
             // Replace UUID-like and numeric IDs with placeholders
-            if part.len() > 20 || (part.len() > 0 && part.chars().all(|c| c.is_numeric())) {
+            if part.len() > 20 || (!part.is_empty() && part.chars().all(|c| c.is_numeric())) {
                 ":id"
             } else {
                 part
@@ -411,7 +553,7 @@ pub fn record_error(_error_type: &str) {
 
 pub fn record_http_error(status_code: u16, method: &str, path: &str) {
     HTTP_ERRORS_TOTAL
-        .with_label_values(&[&status_code.to_string(), method, path])
+        .with_label_values(&[status_code.to_string().as_str(), method, path])
         .inc();
     ERRORS_TOTAL.inc();
 }
@@ -464,12 +606,45 @@ pub fn record_auth_security_event(endpoint: &str, event: &str) {
         .inc();
 }
 
+pub fn record_backup_run(result: &str) {
+    BACKUP_RUNS_TOTAL.with_label_values(&[result]).inc();
+}
+
+pub fn record_backup_missed_schedule() {
+    BACKUP_MISSED_SCHEDULES_TOTAL.inc();
+}
+
+pub fn record_backup_alert(kind: &str) {
+    BACKUP_ALERTS_TOTAL.with_label_values(&[kind]).inc();
+}
+
 pub fn set_backup_size_bytes(size: u64) {
     BACKUP_SIZE_BYTES.set(size as i64);
 }
 
 pub fn record_background_job(_job: &str, _status: &str) {
     BACKGROUND_JOBS_TOTAL.inc();
+}
+
+pub fn set_ingestion_lag_ledgers(lag: u64) {
+    INGESTION_LAG_LEDGERS.set(i64::try_from(lag).unwrap_or(i64::MAX));
+}
+
+pub fn set_ingestion_batch_size(size: u32) {
+    INGESTION_BATCH_SIZE.set(i64::from(size));
+}
+
+pub fn record_backfill_unrecoverable_range() {
+    BACKFILL_UNRECOVERABLE_RANGES_TOTAL.inc();
+}
+
+pub fn set_ledger_gaps(network: &str, gap_count: u64, gap_ledgers_total: u64) {
+    GAP_COUNT
+        .with_label_values(&[network])
+        .set(i64::try_from(gap_count).unwrap_or(i64::MAX));
+    GAP_LEDGERS_TOTAL
+        .with_label_values(&[network])
+        .set(i64::try_from(gap_ledgers_total).unwrap_or(i64::MAX));
 }
 
 pub fn set_corridors_tracked(count: i64) {
@@ -533,6 +708,25 @@ mod tests {
         Router,
     };
     use tower::ServiceExt;
+
+    #[test]
+    fn all_metric_definitions_are_valid() {
+        // Forces every lazy definition; a bad name/bucket fails here, not in prod.
+        init_metrics();
+        let families = REGISTRY.gather();
+        assert!(families.iter().any(|f| f.name() == "http_requests_total"));
+    }
+
+    #[test]
+    fn double_init_returns_an_error_instead_of_panicking() {
+        init_metrics();
+        assert!(matches!(
+            try_init_metrics(),
+            Err(MetricsInitError::AlreadyInitialized)
+        ));
+        // The infallible wrapper stays a no-op.
+        init_metrics();
+    }
 
     #[tokio::test]
     async fn metrics_endpoint_contains_rpc_and_cache_metrics() {

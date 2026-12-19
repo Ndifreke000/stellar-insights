@@ -17,6 +17,8 @@ use rust_xlsxwriter::{Color, Format, Workbook};
 use serde::Deserialize;
 
 use crate::error::{ApiError, ApiResult};
+use crate::middleware::cost_rate_limiter::{extract_client_key, get_client_tier, CostRateLimiter};
+use crate::models::cost::{CostConfig, CostHeaders};
 use crate::models::PaymentRow;
 use crate::state::AppState;
 
@@ -74,6 +76,54 @@ pub struct ExportQuery {
     pub corridor_id: Option<String>,
 }
 
+/// Calculate estimated cost for a corridor export request.
+fn calculate_corridor_export_cost(
+    config: &CostConfig,
+    start_date: chrono::NaiveDate,
+    end_date: chrono::NaiveDate,
+    corridor_id: Option<&str>,
+) -> f64 {
+    let span_days = end_date.signed_duration_since(start_date).num_days();
+
+    if let Some(_corridor_id) = corridor_id {
+        // Single corridor - use single corridor cost
+        config.export_corridor_single_cost(span_days)
+    } else {
+        // All corridors - estimate worst case
+        config.export_corridor_all_cost(span_days)
+    }
+}
+
+/// Add cost estimate headers to a response.
+fn add_cost_headers(mut headers: HeaderMap, cost_headers: &CostHeaders) -> HeaderMap {
+    headers.insert(
+        "X-Cost-Estimate",
+        HeaderValue::from_str(&cost_headers.cost_estimate.to_string())
+            .unwrap_or_else(|_| HeaderValue::from_static("0")),
+    );
+    headers.insert(
+        "X-Remaining-Budget",
+        HeaderValue::from_str(&cost_headers.remaining_budget.to_string())
+            .unwrap_or_else(|_| HeaderValue::from_static("0")),
+    );
+    headers.insert(
+        "X-Total-Budget",
+        HeaderValue::from_str(&cost_headers.total_budget.to_string())
+            .unwrap_or_else(|_| HeaderValue::from_static("0")),
+    );
+    headers.insert(
+        "X-Tier",
+        HeaderValue::from_str(&cost_headers.tier)
+            .unwrap_or_else(|_| HeaderValue::from_static("Anonymous")),
+    );
+    headers.insert(
+        "X-Budget-Refresh-At",
+        HeaderValue::from_str(&cost_headers.budget_refresh_at.to_string())
+            .unwrap_or_else(|_| HeaderValue::from_static("0")),
+    );
+    headers
+}
+
 /// Export corridors as CSV, JSON or Excel
 #[utoipa::path(
     get,
@@ -82,12 +132,14 @@ pub struct ExportQuery {
     responses(
         (status = 200, description = "Exported corridors file (content type depends on `format`)"),
         (status = 400, description = "Unsupported export format"),
+        (status = 429, description = "Rate limited - insufficient budget"),
         (status = 500, description = "Internal server error")
     ),
     tag = "Export"
 )]
 pub async fn export_corridors(
     State(app_state): State<AppState>,
+    request_headers: HeaderMap,
     Query(params): Query<ExportQuery>,
 ) -> ApiResult<Response> {
     let today = Utc::now().date_naive();
@@ -97,6 +149,76 @@ pub async fn export_corridors(
     let end_date = params.end_date.map_or(today, |d| d.date_naive());
 
     validate_export_range(start_date, end_date)?;
+
+    // Calculate cost estimate before fetching data
+    let config = CostConfig::default();
+    let cost_estimate = calculate_corridor_export_cost(
+        &config,
+        start_date,
+        end_date,
+        params.corridor_id.as_deref(),
+    );
+
+    // Extract client information from headers
+    // Budget per client: with no identifier every caller shared the single
+    // "anonymous" bucket, so one client could exhaust it for everyone.
+    let client_ip = crate::api::auth::client_ip(&request_headers);
+    let client_key = extract_client_key(None, None, Some(&client_ip));
+    let tier = get_client_tier(None, None);
+
+    // Get the cost rate limiter from AppState
+    let cost_limiter = app_state.cost_rate_limiter.clone();
+
+    // Check if client has sufficient budget
+    if !cost_limiter
+        .has_sufficient_budget(&client_key, tier, cost_estimate)
+        .await
+    {
+        let retry_after = 24 * 3600; // 24 hours until budget refresh
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        headers.insert(
+            "Retry-After",
+            HeaderValue::from_str(&retry_after.to_string())
+                .unwrap_or_else(|_| HeaderValue::from_static("86400")),
+        );
+
+        let cost_headers = CostHeaders::from_state(
+            &crate::models::cost::ClientCostState::new(0.0, tier),
+            cost_estimate,
+        );
+        headers = add_cost_headers(headers, &cost_headers);
+
+        let body = serde_json::json!({
+            "error": "RATE_LIMITED",
+            "code": "INSUFFICIENT_BUDGET",
+            "message": format!(
+                "Insufficient budget for this export. Estimated cost: {:.2}, Remaining budget: {:.2}",
+                cost_estimate,
+                cost_headers.remaining_budget
+            ),
+            "retry_after_seconds": retry_after,
+        });
+
+        return Ok((
+            axum::http::StatusCode::TOO_MANY_REQUESTS,
+            headers,
+            axum::Json(body),
+        )
+            .into_response());
+    }
+
+    // Debit the cost from client's budget
+    if let Err(e) = cost_limiter.debit(&client_key, tier, cost_estimate).await {
+        return Err(ApiError::internal(
+            "COST_ERROR",
+            format!("Failed to debit cost: {}", e),
+        ));
+    }
 
     let corridors = app_state
         .db
@@ -123,11 +245,31 @@ pub async fn export_corridors(
     // producing an unbounded result set (#2669).
     filtered_corridors.truncate(MAX_EXPORT_ROWS);
 
+    let mut headers = HeaderMap::new();
+    let cost_headers = CostHeaders::from_state(
+        &crate::models::cost::ClientCostState::new(0.0, tier),
+        cost_estimate,
+    );
+    headers = add_cost_headers(headers, &cost_headers);
+
     match params.format.to_lowercase().as_str() {
-        "csv" => export_corridors_csv(&filtered_corridors).map(IntoResponse::into_response),
-        "json" => export_corridors_json(&filtered_corridors).map(IntoResponse::into_response),
+        "csv" => {
+            let result = export_corridors_csv(&filtered_corridors)?;
+            let (mut resp_headers, data) = result.into_response().into_parts();
+            resp_headers.headers.extend(headers);
+            Ok(Response::from_parts(resp_headers, data))
+        }
+        "json" => {
+            let result = export_corridors_json(&filtered_corridors)?;
+            let (mut resp_headers, data) = result.into_response().into_parts();
+            resp_headers.headers.extend(headers);
+            Ok(Response::from_parts(resp_headers, data))
+        }
         "excel" | "xlsx" => {
-            export_corridors_excel(&filtered_corridors).map(IntoResponse::into_response)
+            let result = export_corridors_excel(&filtered_corridors)?;
+            let (mut resp_headers, data) = result.into_response().into_parts();
+            resp_headers.headers.extend(headers);
+            Ok(Response::from_parts(resp_headers, data))
         }
         _ => Err(ApiError::bad_request(
             "INVALID_FORMAT",
@@ -301,14 +443,81 @@ fn export_corridors_excel(
     responses(
         (status = 200, description = "Exported anchors file (content type depends on `format`)"),
         (status = 400, description = "Unsupported export format"),
+        (status = 429, description = "Rate limited - insufficient budget"),
         (status = 500, description = "Internal server error")
     ),
     tag = "Export"
 )]
 pub async fn export_anchors(
     State(app_state): State<AppState>,
+    request_headers: HeaderMap,
     Query(params): Query<ExportQuery>,
 ) -> ApiResult<Response> {
+    // Calculate cost estimate (anchors are simple, use per-request cost)
+    let config = CostConfig::default();
+    let cost_estimate = config.per_analytics_request * 0.5; // Lower cost for anchors
+
+    // Extract client information from headers
+    // Budget per client: with no identifier every caller shared the single
+    // "anonymous" bucket, so one client could exhaust it for everyone.
+    let client_ip = crate::api::auth::client_ip(&request_headers);
+    let client_key = extract_client_key(None, None, Some(&client_ip));
+    let tier = get_client_tier(None, None);
+
+    // Get the cost rate limiter from AppState
+    let cost_limiter = app_state.cost_rate_limiter.clone();
+
+    // Check if client has sufficient budget
+    if !cost_limiter
+        .has_sufficient_budget(&client_key, tier, cost_estimate)
+        .await
+    {
+        let retry_after = 24 * 3600;
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        headers.insert(
+            "Retry-After",
+            HeaderValue::from_str(&retry_after.to_string())
+                .unwrap_or_else(|_| HeaderValue::from_static("86400")),
+        );
+
+        let cost_headers = CostHeaders::from_state(
+            &crate::models::cost::ClientCostState::new(0.0, tier),
+            cost_estimate,
+        );
+        headers = add_cost_headers(headers, &cost_headers);
+
+        let body = serde_json::json!({
+            "error": "RATE_LIMITED",
+            "code": "INSUFFICIENT_BUDGET",
+            "message": format!(
+                "Insufficient budget for this export. Estimated cost: {:.2}, Remaining budget: {:.2}",
+                cost_estimate,
+                cost_headers.remaining_budget
+            ),
+            "retry_after_seconds": retry_after,
+        });
+
+        return Ok((
+            axum::http::StatusCode::TOO_MANY_REQUESTS,
+            headers,
+            axum::Json(body),
+        )
+            .into_response());
+    }
+
+    // Debit the cost from client's budget
+    if let Err(e) = cost_limiter.debit(&client_key, tier, cost_estimate).await {
+        return Err(ApiError::internal(
+            "COST_ERROR",
+            format!("Failed to debit cost: {}", e),
+        ));
+    }
+
     let anchors = app_state.db.list_anchors(1000, 0).await.map_err(|e| {
         ApiError::internal(
             "DATABASE_ERROR",
@@ -316,10 +525,32 @@ pub async fn export_anchors(
         )
     })?;
 
+    let mut headers = HeaderMap::new();
+    let cost_headers = CostHeaders::from_state(
+        &crate::models::cost::ClientCostState::new(0.0, tier),
+        cost_estimate,
+    );
+    headers = add_cost_headers(headers, &cost_headers);
+
     match params.format.to_lowercase().as_str() {
-        "csv" => export_anchors_csv(&anchors).map(IntoResponse::into_response),
-        "json" => export_anchors_json(&anchors).map(IntoResponse::into_response),
-        "excel" | "xlsx" => export_anchors_excel(&anchors).map(IntoResponse::into_response),
+        "csv" => {
+            let result = export_anchors_csv(&anchors)?;
+            let (mut resp_headers, data) = result.into_response().into_parts();
+            resp_headers.headers.extend(headers);
+            Ok(Response::from_parts(resp_headers, data))
+        }
+        "json" => {
+            let result = export_anchors_json(&anchors)?;
+            let (mut resp_headers, data) = result.into_response().into_parts();
+            resp_headers.headers.extend(headers);
+            Ok(Response::from_parts(resp_headers, data))
+        }
+        "excel" | "xlsx" => {
+            let result = export_anchors_excel(&anchors)?;
+            let (mut resp_headers, data) = result.into_response().into_parts();
+            resp_headers.headers.extend(headers);
+            Ok(Response::from_parts(resp_headers, data))
+        }
         _ => Err(ApiError::bad_request(
             "INVALID_FORMAT",
             format!("Format {} is not supported", params.format),
@@ -513,7 +744,10 @@ pub async fn export_payments(
 
     let payments = sqlx::query_as::<_, PaymentRow>(
         r"
-        SELECT * FROM payments
+        -- Exact stroops (#3002). sqlx resolves duplicate column names to the
+        -- last one, so this alias overrides the legacy REAL `amount`.
+        SELECT *, COALESCE(amount_stroops, CAST(ROUND(amount * 10000000) AS INTEGER)) AS amount
+        FROM payments
         WHERE created_at BETWEEN $1 AND $2
         ORDER BY created_at DESC
         LIMIT $3
@@ -602,7 +836,8 @@ async fn export_payments_csv_stream(
 
         let mut rows = sqlx::query_as::<_, PaymentRow>(
             r"
-            SELECT * FROM payments
+            SELECT *, COALESCE(amount_stroops, CAST(ROUND(amount * 10000000) AS INTEGER)) AS amount
+            FROM payments
             WHERE created_at BETWEEN $1 AND $2
             ORDER BY created_at DESC
             LIMIT $3
@@ -715,7 +950,7 @@ fn export_payments_excel(payments: &[PaymentRow]) -> ApiResult<impl IntoResponse
             )
             .map_err(|e| ApiError::internal("EXPORT_ERROR", e.to_string()))?;
         worksheet
-            .write(row, 5, p.amount)
+            .write(row, 5, p.amount.to_string())
             .map_err(|e| ApiError::internal("EXPORT_ERROR", e.to_string()))?;
         worksheet
             .write(row, 6, if p.successful { "Yes" } else { "No" })
@@ -762,7 +997,7 @@ mod tests {
             source_asset_issuer: "GISSUER".to_string(),
             destination_asset_code: "USDC".to_string(),
             destination_asset_issuer: "GISSUER".to_string(),
-            amount,
+            amount: crate::models::Amount::from_f64_units(amount).expect("finite test amount"),
             successful: true,
             timestamp: Some(now),
             submission_time: Some(now),
@@ -807,7 +1042,10 @@ mod tests {
         let row = test_payment("=cmd|'/c calc'!A0", 42.5);
         let bytes = payment_csv_row_bytes(&row).expect("row encodes");
         let text = String::from_utf8(bytes).expect("valid utf8");
-        assert!(text.starts_with("'="), "formula-trigger field must be prefixed: {text}");
+        assert!(
+            text.starts_with("'="),
+            "formula-trigger field must be prefixed: {text}"
+        );
     }
 
     #[test]

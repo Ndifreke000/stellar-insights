@@ -1,3 +1,5 @@
+pub mod adaptive_batch;
+pub mod failures;
 pub mod ledger;
 
 use anyhow::Result;
@@ -8,25 +10,68 @@ use tokio_retry::strategy::{jitter, ExponentialBackoff};
 use tokio_retry::Retry;
 use tracing::{info, warn};
 
+use crate::cache_invalidation::CacheInvalidationService;
 use crate::database::Database;
 use crate::rpc::StellarRpcClient;
 
-fn retry_strategy() -> impl Iterator<Item = Duration> {
+/// Shared RPC retry policy for every ingestion path (#2766: previously
+/// duplicated in `ledger.rs`).
+pub(crate) fn retry_strategy() -> impl Iterator<Item = Duration> {
     ExponentialBackoff::from_millis(200)
         .max_delay(Duration::from_secs(30))
         .map(jitter)
         .take(10)
 }
 
+// The single path-payment failure taxonomy lives in `failures` (#2766).
+pub use failures::{
+    corridor_success_rate, decode_result_xdr, tally_path_payment_failures,
+    CorridorFailureBreakdown, PathPaymentFailureCode, PathPaymentKind, PathPaymentOutcome,
+};
+
 pub struct DataIngestionService {
     rpc_client: Arc<StellarRpcClient>,
     db: Arc<Database>,
+    /// Cache invalidation service wired in at construction time so ingestion
+    /// can evict stale corridor/anchor/metrics keys immediately after each
+    /// batch rather than waiting for TTL expiry (#2790).
+    cache_invalidation: Option<Arc<CacheInvalidationService>>,
 }
 
 impl DataIngestionService {
     #[must_use]
-    pub const fn new(rpc_client: Arc<StellarRpcClient>, db: Arc<Database>) -> Self {
-        Self { rpc_client, db }
+    pub fn new(rpc_client: Arc<StellarRpcClient>, db: Arc<Database>) -> Self {
+        Self {
+            rpc_client,
+            db,
+            cache_invalidation: None,
+        }
+    }
+
+    /// Attach a [`CacheInvalidationService`] so each ingestion batch evicts
+    /// stale cache entries immediately rather than relying on TTL expiry (#2790).
+    #[must_use]
+    pub fn with_cache_invalidation(mut self, svc: Arc<CacheInvalidationService>) -> Self {
+        self.cache_invalidation = Some(svc);
+        self
+    }
+
+    /// Invalidate all corridor and anchor caches after a successful ingestion
+    /// batch. Logs but does not propagate cache errors — a cache miss is
+    /// preferable to blocking ingestion (#2790).
+    async fn invalidate_after_ingestion(&self) {
+        let Some(ref svc) = self.cache_invalidation else {
+            return;
+        };
+        if let Err(e) = svc.invalidate_corridors().await {
+            warn!("Cache invalidation (corridors) failed after ingestion: {e}");
+        }
+        if let Err(e) = svc.invalidate_preflight_corridors().await {
+            warn!("Cache invalidation (preflight) failed after ingestion: {e}");
+        }
+        if let Err(e) = svc.invalidate_metrics().await {
+            warn!("Cache invalidation (metrics) failed after ingestion: {e}");
+        }
     }
 
     /// Sync all metrics from Stellar network
@@ -34,6 +79,9 @@ impl DataIngestionService {
         info!("Starting metrics synchronization");
 
         self.sync_anchor_metrics().await?;
+
+        // Evict stale cache entries now that fresh data has landed (#2790).
+        self.invalidate_after_ingestion().await;
 
         info!("Metrics synchronization completed");
         Ok(())
@@ -58,7 +106,7 @@ impl DataIngestionService {
     /// Process metrics for a single anchor
     async fn process_anchor_metrics(&self, account_id: &str) -> Result<()> {
         let client = &self.rpc_client;
-        let payments = Retry::spawn(retry_strategy(), || async {
+        let payments = Retry::start(retry_strategy(), || async {
             client
                 .fetch_account_payments(account_id, 100)
                 .await
@@ -130,7 +178,7 @@ impl DataIngestionService {
     /// Get current network health status
     pub async fn get_network_health(&self) -> Result<NetworkHealth> {
         let client = &self.rpc_client;
-        let health = Retry::spawn(retry_strategy(), || async {
+        let health = Retry::start(retry_strategy(), || async {
             client
                 .check_health()
                 .await
@@ -159,6 +207,21 @@ pub struct IngestionStatus {
     pub network_latest_ledger: u64,
 }
 
+/// Outcome of a startup gap check between the persisted cursor and the network head.
+#[derive(Debug, Clone, Serialize)]
+pub struct GapCheckResult {
+    /// Last ledger persisted in the ingestion cursor (0 if none).
+    pub last_ingested_ledger: u64,
+    /// Current network head ledger.
+    pub network_latest_ledger: u64,
+    /// Number of ledgers missing between the cursor and the head.
+    pub gap: u64,
+    /// Whether the gap can be backfilled within the retention window.
+    pub backfillable: bool,
+    /// Whether an alert was emitted because the gap exceeds retention.
+    pub alert_raised: bool,
+}
+
 impl DataIngestionService {
     // ... (existing methods remain, adding new one below)
 
@@ -173,7 +236,7 @@ impl DataIngestionService {
 
         // We get network state
         let client = &self.rpc_client;
-        let health = Retry::spawn(retry_strategy(), || async {
+        let health = Retry::start(retry_strategy(), || async {
             client
                 .check_health()
                 .await
@@ -185,5 +248,80 @@ impl DataIngestionService {
             last_ingested_ledger: last_ingested,
             network_latest_ledger: health.latest_ledger,
         })
+    }
+
+    /// Compare the persisted ingestion cursor against the network head and
+    /// report whether the gap can be backfilled within the retention window.
+    pub async fn check_ingestion_gap(&self) -> Result<GapCheckResult> {
+        let status = self.get_ingestion_status().await?;
+        let gap = status
+            .network_latest_ledger
+            .saturating_sub(status.last_ingested_ledger);
+
+        let client = &self.rpc_client;
+        let health = Retry::start(retry_strategy(), || async {
+            client
+                .check_health()
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))
+        })
+        .await?;
+
+        let backfillable = gap <= health.ledger_retention_window;
+        let alert_raised = !backfillable;
+
+        if alert_raised {
+            warn!(
+                "Ingestion gap of {} ledgers exceeds retention window of {}",
+                gap, health.ledger_retention_window
+            );
+        }
+
+        Ok(GapCheckResult {
+            last_ingested_ledger: status.last_ingested_ledger,
+            network_latest_ledger: status.network_latest_ledger,
+            gap,
+            backfillable,
+            alert_raised,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::failures::fixtures::*;
+    use super::*;
+    use crate::ingestion::ledger::tally_ledger_transaction;
+
+    /// Whichever ingestion path sees a transaction, the corridor success
+    /// rate must come out identical because both go through `failures`.
+    #[test]
+    fn success_rate_identical_across_ingestion_paths() {
+        let txs = [
+            tx_result_xdr(vec![strict_send(None)], false),
+            tx_result_xdr(
+                vec![strict_send(Some(PathPaymentFailureCode::UnderDestmin))],
+                true,
+            ),
+            tx_result_xdr(
+                vec![strict_receive(Some(PathPaymentFailureCode::OverSendmax))],
+                true,
+            ),
+            tx_result_xdr(vec![strict_receive(None)], false),
+        ];
+
+        let mut via_mod = CorridorFailureBreakdown::new("USDC", "NGN");
+        for tx in &txs {
+            tally_path_payment_failures(tx, &mut via_mod).unwrap();
+        }
+
+        let mut via_ledger = CorridorFailureBreakdown::new("USDC", "NGN");
+        for tx in &txs {
+            tally_ledger_transaction(tx, &mut via_ledger);
+        }
+
+        assert_eq!(via_mod, via_ledger);
+        assert_eq!(via_mod.success_rate(), via_ledger.success_rate());
+        assert!((via_mod.success_rate() - 50.0).abs() < 1e-9);
     }
 }

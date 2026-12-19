@@ -1,50 +1,26 @@
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose, Engine as _};
-use ed25519_dalek::{Signer, SigningKey};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use stellar_xdr::curr::{
-    DecoratedSignature, Limits, ReadXdr, Signature, SignatureHint, TransactionEnvelope,
-    TransactionSignaturePayload, TransactionSignaturePayloadTaggedTransaction, WriteXdr,
+    ContractDataDurability, ContractId, DecoratedSignature, Hash, LedgerEntryData, LedgerKey,
+    LedgerKeyContractData, Limits, ReadXdr, ScAddress, ScSymbol, ScVal, ScVec, Signature,
+    SignatureHint, TransactionEnvelope, TransactionSignaturePayload,
+    TransactionSignaturePayloadTaggedTransaction, WriteXdr,
 };
+
+use crate::services::envelope_policy;
+use crate::services::signature_audit::{SignatureAuditor, SignatureStatus};
+use crate::services::transaction_signer::{
+    self, signature_hint_from_public_key, verify_ed25519_signature, LocalSeedSigner,
+    TransactionSigner,
+};
+use crate::snapshot::verify::OnChainRecord;
 use tracing::{debug, error, info, warn};
-
-/// Minimal Stellar keypair sufficient for signing transaction hashes.
-///
-/// `stellar_sdk` 0.1 does not export usable `KeyPair`/`Network` types (see the
-/// now-resolved FIXME below), so signing is implemented directly on top of
-/// `stellar-strkey` (StrKey encode/decode) and `ed25519-dalek` (the actual
-/// signature scheme Stellar accounts use), which are both already exact,
-/// minimal, well-maintained building blocks for this.
-struct StellarKeyPair {
-    signing_key: SigningKey,
-}
-
-impl StellarKeyPair {
-    /// Decodes a StrKey secret seed ("S...") into a signing key.
-    fn from_secret_seed(seed: &str) -> Result<Self> {
-        let raw = stellar_strkey::ed25519::PrivateKey::from_string(seed)
-            .map_err(|e| anyhow::anyhow!("Invalid source secret key: {e}"))?;
-        Ok(Self {
-            signing_key: SigningKey::from_bytes(&raw.0),
-        })
-    }
-
-    fn sign(&self, data: &[u8]) -> [u8; 64] {
-        self.signing_key.sign(data).to_bytes()
-    }
-
-    /// The last 4 bytes of the public key, used as the `DecoratedSignature` hint.
-    fn signature_hint(&self) -> SignatureHint {
-        let public = self.signing_key.verifying_key().to_bytes();
-        let mut hint = [0u8; 4];
-        hint.copy_from_slice(&public[28..32]);
-        SignatureHint(hint)
-    }
-}
 
 /// Computes the Stellar `NETWORK_ID` for a given network passphrase, per the
 /// Stellar protocol's transaction signature base definition
@@ -78,6 +54,11 @@ pub struct ContractConfig {
 pub struct ContractService {
     client: Client,
     config: ContractConfig,
+    /// Transaction signing backend. `None` on read-only clients; submitting
+    /// without one fails with an explicit error.
+    signer: Option<Arc<dyn TransactionSigner>>,
+    /// Audit trail for every signature attempt (tracing + optional DB).
+    auditor: SignatureAuditor,
 }
 
 /// RPC request structure for Soroban
@@ -90,13 +71,8 @@ struct JsonRpcRequest {
 }
 
 /// RPC response structure
-/// Note: All fields required for JSON deserialization from Stellar RPC
 #[derive(Debug, Deserialize)]
 struct JsonRpcResponse<T> {
-    #[allow(dead_code)] // Required for JSON deserialization
-    jsonrpc: String,
-    #[allow(dead_code)] // Required for JSON deserialization
-    id: u64,
     #[serde(default)]
     result: Option<T>,
     #[serde(default)]
@@ -104,15 +80,150 @@ struct JsonRpcResponse<T> {
 }
 
 /// RPC error details
-/// Note: All fields required for JSON deserialization from Stellar RPC
 #[derive(Debug, Deserialize, Clone)]
 struct RpcError {
-    #[allow(dead_code)] // Required for JSON deserialization
     code: i32,
     message: String,
     #[serde(default)]
-    #[allow(dead_code)] // Required for JSON deserialization
     data: Option<serde_json::Value>,
+}
+
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.data {
+            Some(data) => write!(f, "{} (code={}, data={})", self.message, self.code, data),
+            None => write!(f, "{} (code={})", self.message, self.code),
+        }
+    }
+}
+
+/// Classification of contract submission errors for retry and fee-bump handling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubmissionErrorKind {
+    /// Account sequence number mismatch (`tx_bad_seq`); retry with fresh sequence.
+    BadSequence,
+    /// Transaction fee too low (`tx_insufficient_fee`); retry with bumped fee.
+    InsufficientFee,
+    /// Transient RPC or network error; retry with exponential backoff.
+    Transient,
+    /// Non-retryable configuration or policy error.
+    Fatal,
+}
+
+/// Classify a submission error message into a retry/fee-bump category.
+#[must_use]
+pub fn classify_submission_error(err_msg: &str) -> SubmissionErrorKind {
+    let lower = err_msg.to_ascii_lowercase();
+    if lower.contains("tx_bad_seq") || lower.contains("bad sequence") {
+        SubmissionErrorKind::BadSequence
+    } else if lower.contains("tx_insufficient_fee") || lower.contains("insufficient fee") {
+        SubmissionErrorKind::InsufficientFee
+    } else if lower.contains("no transaction signer configured")
+        || lower.contains("envelope policy")
+        || lower.contains("invalid contract")
+    {
+        SubmissionErrorKind::Fatal
+    } else {
+        SubmissionErrorKind::Transient
+    }
+}
+
+/// Configurable retry and fee-bump policy for snapshot submissions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SubmissionRetryPolicy {
+    pub max_retries: u32,
+    pub base_fee_stroops: u64,
+    pub fee_bump_multiplier: u64,
+    pub max_fee_stroops: u64,
+    pub initial_backoff_ms: u64,
+    pub backoff_multiplier: u64,
+}
+
+impl Default for SubmissionRetryPolicy {
+    fn default() -> Self {
+        Self {
+            max_retries: MAX_RETRIES,
+            base_fee_stroops: 100_000,
+            fee_bump_multiplier: 2,
+            max_fee_stroops: 10_000_000,
+            initial_backoff_ms: INITIAL_BACKOFF_MS,
+            backoff_multiplier: BACKOFF_MULTIPLIER,
+        }
+    }
+}
+
+impl SubmissionRetryPolicy {
+    /// Compute the next fee in stroops after a `tx_insufficient_fee` error, capped at `max_fee_stroops`.
+    #[must_use]
+    pub fn bumped_fee(&self, current_fee: u64) -> u64 {
+        current_fee
+            .saturating_mul(self.fee_bump_multiplier.max(2))
+            .min(self.max_fee_stroops)
+    }
+}
+
+/// Execute a submission attempt closure with retry on `tx_bad_seq`, fee-bump on
+/// `tx_insufficient_fee`, and exponential backoff on transient errors.
+pub async fn execute_with_retry<F, Fut>(
+    policy: &SubmissionRetryPolicy,
+    mut attempt_fn: F,
+) -> Result<SubmissionResult>
+where
+    F: FnMut(u32, u64, bool) -> Fut,
+    Fut: std::future::Future<Output = Result<SubmissionResult>>,
+{
+    let mut attempt = 0u32;
+    let mut current_fee = policy.base_fee_stroops;
+    let mut refresh_sequence = false;
+    let mut backoff_ms = policy.initial_backoff_ms;
+
+    loop {
+        attempt += 1;
+
+        match attempt_fn(attempt, current_fee, refresh_sequence).await {
+            Ok(result) => return Ok(result),
+            Err(e) => {
+                let kind = classify_submission_error(&e.to_string());
+                if kind == SubmissionErrorKind::Fatal || attempt >= policy.max_retries {
+                    return Err(e).context(format!(
+                        "Failed to submit snapshot after {attempt} attempt(s) (kind={kind:?})"
+                    ));
+                }
+
+                match kind {
+                    SubmissionErrorKind::BadSequence => {
+                        refresh_sequence = true;
+                        warn!(
+                            "Attempt {}/{} hit tx_bad_seq: {}. Retrying with fresh sequence...",
+                            attempt, policy.max_retries, e
+                        );
+                    }
+                    SubmissionErrorKind::InsufficientFee => {
+                        let next_fee = policy.bumped_fee(current_fee);
+                        warn!(
+                            "Attempt {}/{} hit tx_insufficient_fee: {}. Bumping fee from {} to {} stroops...",
+                            attempt, policy.max_retries, e, current_fee, next_fee
+                        );
+                        current_fee = next_fee;
+                        refresh_sequence = false;
+                    }
+                    SubmissionErrorKind::Transient => {
+                        refresh_sequence = false;
+                        warn!(
+                            "Attempt {}/{} failed: {}. Retrying in {}ms...",
+                            attempt, policy.max_retries, e, backoff_ms
+                        );
+                    }
+                    SubmissionErrorKind::Fatal => unreachable!(),
+                }
+
+                if backoff_ms > 0 {
+                    tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+                    backoff_ms = backoff_ms.saturating_mul(policy.backoff_multiplier);
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -130,11 +241,48 @@ impl ContractService {
             .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
             .build()
             .expect("Failed to build HTTP client");
-        Self { client, config }
+
+        // Backwards-compatible construction: a non-empty secret seed becomes
+        // a local signer. `from_env` is the production entry point and picks
+        // the backend via TX_SIGNER_BACKEND instead.
+        let signer = if config.source_secret_key.trim().is_empty() {
+            None
+        } else {
+            LocalSeedSigner::from_secret_seed(&config.source_secret_key)
+                .ok()
+                .map(|s| Arc::new(s) as Arc<dyn TransactionSigner>)
+        };
+
+        Self {
+            client,
+            config,
+            signer,
+            auditor: SignatureAuditor::default(),
+        }
     }
 
-    /// Create from environment variables
-    pub fn from_env() -> Result<Self> {
+    /// Attach a specific signer (tests, or callers that built one themselves).
+    #[must_use]
+    pub fn with_signer(mut self, signer: Arc<dyn TransactionSigner>) -> Self {
+        self.signer = Some(signer);
+        self
+    }
+
+    /// Persist signature audit records to the given database pool, in
+    /// addition to the always-on tracing events.
+    #[must_use]
+    pub fn with_audit_pool(mut self, pool: sqlx::SqlitePool) -> Self {
+        self.auditor = SignatureAuditor::new(Some(pool));
+        self
+    }
+
+    /// Create from environment variables.
+    ///
+    /// The signing backend is selected by `TX_SIGNER_BACKEND`
+    /// (`local` default, `gcp-kms`, `aws-kms`); see
+    /// `services::transaction_signer` for the full variable list. With a KMS
+    /// backend no secret seed is loaded into process memory.
+    pub async fn from_env() -> Result<Self> {
         let config = ContractConfig {
             rpc_url: std::env::var("SOROBAN_RPC_URL")
                 .unwrap_or_else(|_| "https://soroban-testnet.stellar.org".to_string()),
@@ -142,8 +290,29 @@ impl ContractService {
                 .context("SNAPSHOT_CONTRACT_ID environment variable not set")?,
             network_passphrase: std::env::var("STELLAR_NETWORK_PASSPHRASE")
                 .unwrap_or_else(|_| "Test SDF Network ; September 2015".to_string()),
-            source_secret_key: std::env::var("STELLAR_SOURCE_SECRET_KEY")
-                .context("STELLAR_SOURCE_SECRET_KEY environment variable not set")?,
+            // Only used by the local signer backend; KMS backends ignore it.
+            source_secret_key: std::env::var("STELLAR_SOURCE_SECRET_KEY").unwrap_or_default(),
+        };
+
+        let signer = transaction_signer::signer_from_env().await?;
+        Ok(Self::new(config).with_signer(signer))
+    }
+
+    /// Create a read-only client from environment variables.
+    ///
+    /// Reads go through `getLedgerEntries`, which needs no source account and
+    /// no signer, so only `SNAPSHOT_CONTRACT_ID` is required. Calling the
+    /// submit path on a read-only client fails with an explicit "no signer"
+    /// error.
+    pub fn read_only_from_env() -> Result<Self> {
+        let config = ContractConfig {
+            rpc_url: std::env::var("SOROBAN_RPC_URL")
+                .unwrap_or_else(|_| "https://soroban-testnet.stellar.org".to_string()),
+            contract_id: std::env::var("SNAPSHOT_CONTRACT_ID")
+                .context("SNAPSHOT_CONTRACT_ID environment variable not set")?,
+            network_passphrase: std::env::var("STELLAR_NETWORK_PASSPHRASE")
+                .unwrap_or_else(|_| "Test SDF Network ; September 2015".to_string()),
+            source_secret_key: String::new(),
         };
 
         Ok(Self::new(config))
@@ -179,41 +348,31 @@ impl ContractService {
             hex::encode(hash)
         );
 
-        let mut attempt = 0;
-        let mut backoff_ms = INITIAL_BACKOFF_MS;
+        let policy = SubmissionRetryPolicy::default();
+        let result = execute_with_retry(&policy, |attempt, fee_stroops, refresh_seq| async move {
+            debug!(
+                attempt,
+                fee_stroops,
+                refresh_seq,
+                epoch,
+                "Executing contract snapshot submission attempt"
+            );
+            self.try_submit_snapshot(hash, epoch).await
+        })
+        .await;
 
-        loop {
-            attempt += 1;
-
-            match self.try_submit_snapshot(hash, epoch).await {
-                Ok(result) => {
-                    info!(
-                        "✓ Successfully submitted snapshot for epoch {} (tx: {}, ledger: {})",
-                        epoch, result.transaction_hash, result.ledger
-                    );
-                    return Ok(result);
-                }
-                Err(e) => {
-                    if attempt >= MAX_RETRIES {
-                        error!(
-                            "✗ Failed to submit snapshot for epoch {} after {} attempts: {}",
-                            epoch, MAX_RETRIES, e
-                        );
-                        return Err(e).context(format!(
-                            "Failed to submit snapshot after {MAX_RETRIES} retries"
-                        ));
-                    }
-
-                    warn!(
-                        "Attempt {}/{} failed for epoch {}: {}. Retrying in {}ms...",
-                        attempt, MAX_RETRIES, epoch, e, backoff_ms
-                    );
-
-                    tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
-                    backoff_ms *= BACKOFF_MULTIPLIER;
-                }
-            }
+        match &result {
+            Ok(res) => info!(
+                "✓ Successfully submitted snapshot for epoch {} (tx: {}, ledger: {})",
+                epoch, res.transaction_hash, res.ledger
+            ),
+            Err(e) => error!(
+                "✗ Failed to submit snapshot for epoch {}: {}",
+                epoch, e
+            ),
         }
+
+        result
     }
 
     /// Single attempt to submit snapshot (without retry logic)
@@ -228,7 +387,9 @@ impl ContractService {
 
         // Step 3: Prepare and sign the transaction
         debug!("Preparing and signing transaction");
-        let signed_xdr = self.prepare_and_sign_transaction(&simulated)?;
+        let signed_xdr = self
+            .prepare_and_sign_transaction(&simulated, hash, epoch)
+            .await?;
 
         // Step 4: Send the transaction
         debug!("Sending transaction to network");
@@ -307,12 +468,20 @@ impl ContractService {
     /// Prepare and sign the transaction using the Soroban RPC simulation result.
     ///
     /// The simulation response contains a `transactionData` field with the
-    /// assembled XDR that already includes resource estimates. This decodes
-    /// that envelope, computes the transaction signature base
-    /// (`SHA256(NETWORK_ID ++ XDR(TransactionSignaturePayload))`), signs it
-    /// with the configured source account's ed25519 key, attaches the
-    /// resulting `DecoratedSignature`, and re-encodes the envelope.
-    fn prepare_and_sign_transaction(&self, simulated: &serde_json::Value) -> Result<String> {
+    /// assembled XDR that already includes resource estimates. Before any
+    /// signature is produced, the decoded envelope is checked against the
+    /// envelope policy (`services::envelope_policy`): it must be exactly the
+    /// `submit_snapshot(hash, epoch)` call on the configured contract.
+    /// Only then is the transaction signature base
+    /// (`SHA256(NETWORK_ID ++ XDR(TransactionSignaturePayload))`) handed to
+    /// the configured [`TransactionSigner`], which never sees anything but
+    /// the 32-byte hash.
+    async fn prepare_and_sign_transaction(
+        &self,
+        simulated: &serde_json::Value,
+        hash: [u8; 32],
+        epoch: u64,
+    ) -> Result<String> {
         let transaction_xdr = simulated
             .get("transactionData")
             .and_then(|t| t.as_str())
@@ -321,9 +490,6 @@ impl ContractService {
         if transaction_xdr.is_empty() {
             return Err(anyhow::anyhow!("Simulation returned empty transactionData"));
         }
-
-        let keypair = StellarKeyPair::from_secret_seed(&self.config.source_secret_key)
-            .context("Failed to load source signing key")?;
 
         // Decode the transaction envelope returned by simulation.
         let xdr_bytes = general_purpose::STANDARD
@@ -338,6 +504,25 @@ impl ContractService {
             _ => return Err(anyhow::anyhow!("Unsupported transaction envelope version")),
         };
 
+        // Envelope policy gate: refuse to sign anything that is not exactly
+        // the submit_snapshot(hash, epoch) call we asked the RPC to simulate.
+        if let Err(e) = envelope_policy::validate_submit_snapshot_envelope(
+            &tx,
+            &self.config.contract_id,
+            &hash,
+            epoch,
+        ) {
+            self.audit(
+                SignatureStatus::PolicyRejected,
+                "",
+                epoch,
+                None,
+                Some(e.to_string()),
+            )
+            .await;
+            return Err(e.context("Envelope policy rejected the simulated transaction"));
+        }
+
         // Build the transaction signature base per the Stellar protocol:
         // SHA256(NETWORK_ID ++ XDR(TransactionSignaturePayload)).
         let payload = TransactionSignaturePayload {
@@ -350,14 +535,79 @@ impl ContractService {
         let mut hasher = Sha256::new();
         hasher.update(&payload_bytes);
         let tx_hash: [u8; 32] = hasher.finalize().into();
+        let tx_hash_hex = hex::encode(tx_hash);
 
-        let signature = keypair.sign(&tx_hash);
+        let signer = self.signer.as_ref().ok_or_else(|| {
+            anyhow::anyhow!(
+                "No transaction signer configured; cannot submit snapshots \
+                 (read-only client or missing TX_SIGNER_BACKEND credentials)"
+            )
+        })?;
 
+        // The signer only ever sees the 32-byte signature base.
+        let started = Instant::now();
+        let signature = match signer.sign(&tx_hash).await {
+            Ok(sig) => sig,
+            Err(e) => {
+                self.audit(
+                    SignatureStatus::SignError,
+                    &tx_hash_hex,
+                    epoch,
+                    None,
+                    Some(format!("{}: {e}", signer.backend())),
+                )
+                .await;
+                return Err(e.context("Transaction signing failed"));
+            }
+        };
+        let latency_ms = started.elapsed().as_millis() as u64;
+
+        if signature.len() != 64 {
+            self.audit(
+                SignatureStatus::SignError,
+                &tx_hash_hex,
+                epoch,
+                None,
+                Some(format!(
+                    "{}: bad signature length {}",
+                    signer.backend(),
+                    signature.len()
+                )),
+            )
+            .await;
+            return Err(anyhow::anyhow!(
+                "Signer returned {} bytes; expected a 64-byte Ed25519 signature",
+                signature.len()
+            ));
+        }
+
+        // Defense in depth: verify the signature against the signer's public
+        // key before attaching it, so a misbehaving KMS cannot produce a
+        // transaction that will fail on-chain.
+        let public_key = signer
+            .public_key()
+            .await
+            .context("Failed to fetch signer public key")?;
+        if let Err(e) = verify_ed25519_signature(&public_key, &tx_hash, &signature) {
+            self.audit(
+                SignatureStatus::SignError,
+                &tx_hash_hex,
+                epoch,
+                None,
+                Some(format!(
+                    "{}: signature self-check failed: {e}",
+                    signer.backend()
+                )),
+            )
+            .await;
+            return Err(e.context("Signer produced an invalid signature"));
+        }
+
+        let hint = signature_hint_from_public_key(&public_key);
         let decorated_sig = DecoratedSignature {
-            hint: keypair.signature_hint(),
+            hint: SignatureHint(hint),
             signature: Signature(
                 signature
-                    .to_vec()
                     .try_into()
                     .map_err(|_| anyhow::anyhow!("Unexpected signature length"))?,
             ),
@@ -373,6 +623,15 @@ impl ContractService {
                 .map_err(|e| anyhow::anyhow!("Failed to attach signature: {e}"))?;
         }
 
+        self.audit(
+            SignatureStatus::Signed,
+            &tx_hash_hex,
+            epoch,
+            Some(latency_ms),
+            None,
+        )
+        .await;
+
         let signed_xdr = envelope
             .to_xdr_base64(Limits::none())
             .context("Failed to re-encode signed transaction XDR")?;
@@ -380,6 +639,35 @@ impl ContractService {
         debug!("Signed transaction XDR ({} chars)", signed_xdr.len());
 
         Ok(signed_xdr)
+    }
+
+    /// Emit a signature audit event for the current signer.
+    async fn audit(
+        &self,
+        status: SignatureStatus,
+        tx_hash: &str,
+        epoch: u64,
+        latency_ms: Option<u64>,
+        error: Option<String>,
+    ) {
+        let (backend, key_id) = self
+            .signer
+            .as_ref()
+            .map(|s| (s.backend().to_string(), s.key_id().to_string()))
+            .unwrap_or_else(|| ("none".to_string(), "none".to_string()));
+        self.auditor
+            .record(&crate::services::signature_audit::SignatureAuditEvent {
+                signer_backend: backend,
+                signer_key_id: key_id,
+                tx_hash: tx_hash.to_string(),
+                contract_id: self.config.contract_id.clone(),
+                function_name: envelope_policy::SUBMIT_SNAPSHOT_FUNCTION.to_string(),
+                epoch: Some(epoch),
+                status,
+                error,
+                latency_ms: latency_ms.unwrap_or(0),
+            })
+            .await;
     }
 
     async fn send_transaction(&self, signed_xdr: &str) -> Result<String> {
@@ -492,11 +780,291 @@ impl ContractService {
         Ok(false)
     }
 
-    pub async fn verify_snapshot_exists(&self, _hash: &str, _ledger: u64) -> Result<bool> {
-        Err(anyhow::anyhow!("Contract service is temporarily disabled"))
+    /// Check that `hash` is the hash anchored on-chain for `epoch`.
+    pub async fn verify_snapshot_exists(&self, hash: &str, epoch: u64) -> Result<bool> {
+        Ok(self
+            .get_snapshot_record(epoch)
+            .await?
+            .is_some_and(|record| {
+                record
+                    .hash
+                    .eq_ignore_ascii_case(hash.trim_start_matches("0x"))
+            }))
     }
 
-    pub async fn get_snapshot_by_epoch(&self, _epoch: u64) -> Result<Option<String>> {
-        Err(anyhow::anyhow!("Contract service is temporarily disabled"))
+    /// Hex hash anchored on-chain for `epoch`, if any.
+    pub async fn get_snapshot_by_epoch(&self, epoch: u64) -> Result<Option<String>> {
+        Ok(self
+            .get_snapshot_record(epoch)
+            .await?
+            .map(|record| record.hash))
+    }
+
+    /// Read the snapshot record for `epoch` straight from contract storage.
+    ///
+    /// The `payraider` contract keeps every snapshot in one persistent entry,
+    /// `DataKey::Snapshots -> Map<u64, Snapshot>`, so this fetches that entry
+    /// with `getLedgerEntries` and picks out the epoch. Unlike simulating
+    /// `get_snapshot`, this needs no source account and no fee.
+    pub async fn get_snapshot_record(&self, epoch: u64) -> Result<Option<OnChainRecord>> {
+        let key = snapshots_ledger_key(&self.config.contract_id)?;
+        let request = JsonRpcRequest {
+            jsonrpc: "2.0".to_string(),
+            id: 1,
+            method: "getLedgerEntries".to_string(),
+            params: json!({ "keys": [key] }),
+        };
+
+        let body: JsonRpcResponse<serde_json::Value> = self
+            .client
+            .post(&self.config.rpc_url)
+            .json(&request)
+            .send()
+            .await
+            .context("Failed to send getLedgerEntries RPC request")?
+            .json()
+            .await
+            .context("Failed to parse getLedgerEntries RPC response")?;
+
+        if let Some(error) = body.error {
+            return Err(anyhow::anyhow!(
+                "getLedgerEntries failed: {} (code: {})",
+                error.message,
+                error.code
+            ));
+        }
+
+        let Some(entry) = body
+            .result
+            .as_ref()
+            .and_then(|r| r.get("entries"))
+            .and_then(|e| e.as_array())
+            .and_then(|e| e.first())
+        else {
+            // No entry at all: nothing has ever been submitted (or it was archived).
+            return Ok(None);
+        };
+
+        let entry_xdr = entry
+            .get("xdr")
+            .and_then(|x| x.as_str())
+            .context("getLedgerEntries entry missing xdr")?;
+        let data = LedgerEntryData::from_xdr_base64(entry_xdr, Limits::none())
+            .map_err(|e| anyhow::anyhow!("Failed to decode ledger entry XDR: {e}"))?;
+        let LedgerEntryData::ContractData(contract_data) = data else {
+            return Err(anyhow::anyhow!("Ledger entry is not contract data"));
+        };
+
+        let as_u32 = |field: &str| {
+            entry
+                .get(field)
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok())
+        };
+
+        Ok(
+            find_snapshot_in_map(&contract_data.val, epoch)?.map(|(hash, timestamp)| {
+                OnChainRecord {
+                    contract_id: self.config.contract_id.clone(),
+                    epoch,
+                    hash: hex::encode(hash),
+                    timestamp,
+                    last_modified_ledger: as_u32("lastModifiedLedgerSeq"),
+                    live_until_ledger: as_u32("liveUntilLedgerSeq"),
+                }
+            }),
+        )
+    }
+}
+
+/// Base64 `LedgerKey` for the contract's `DataKey::Snapshots` persistent entry.
+///
+/// A `#[contracttype]` unit enum variant is encoded as `ScVec[Symbol(name)]`.
+fn snapshots_ledger_key(contract_id: &str) -> Result<String> {
+    let contract = stellar_strkey::Contract::from_string(contract_id)
+        .map_err(|e| anyhow::anyhow!("Invalid SNAPSHOT_CONTRACT_ID: {e}"))?;
+    let symbol = ScSymbol(
+        "Snapshots"
+            .try_into()
+            .map_err(|e| anyhow::anyhow!("Invalid symbol: {e}"))?,
+    );
+    let key_vec = ScVec(
+        vec![ScVal::Symbol(symbol)]
+            .try_into()
+            .map_err(|e| anyhow::anyhow!("Invalid key vec: {e}"))?,
+    );
+
+    LedgerKey::ContractData(LedgerKeyContractData {
+        contract: ScAddress::Contract(ContractId(Hash(contract.0))),
+        key: ScVal::Vec(Some(key_vec)),
+        durability: ContractDataDurability::Persistent,
+    })
+    .to_xdr_base64(Limits::none())
+    .context("Failed to encode ledger key")
+}
+
+/// Extract `(hash, timestamp)` for `epoch` from the stored `Map<u64, Snapshot>`.
+///
+/// `Snapshot` is a `#[contracttype]` struct, so it arrives as an `ScMap` keyed
+/// by field-name symbols (`epoch`, `hash`, `timestamp`).
+fn find_snapshot_in_map(val: &ScVal, epoch: u64) -> Result<Option<([u8; 32], u64)>> {
+    let ScVal::Map(Some(snapshots)) = val else {
+        return Err(anyhow::anyhow!("Snapshots entry is not a map"));
+    };
+
+    let Some(entry) = snapshots
+        .0
+        .iter()
+        .find(|e| matches!(e.key, ScVal::U64(k) if k == epoch))
+    else {
+        return Ok(None);
+    };
+
+    let ScVal::Map(Some(fields)) = &entry.val else {
+        return Err(anyhow::anyhow!(
+            "Snapshot for epoch {epoch} is not a struct"
+        ));
+    };
+
+    let field = |name: &str| {
+        fields.0.iter().find_map(|f| match &f.key {
+            ScVal::Symbol(sym) if sym.0.to_utf8_string_lossy() == name => Some(&f.val),
+            _ => None,
+        })
+    };
+
+    let hash = match field("hash") {
+        Some(ScVal::Bytes(bytes)) => <[u8; 32]>::try_from(bytes.0.as_vec().as_slice())
+            .map_err(|_| anyhow::anyhow!("Snapshot hash is not 32 bytes"))?,
+        _ => {
+            return Err(anyhow::anyhow!(
+                "Snapshot for epoch {epoch} has no hash field"
+            ))
+        }
+    };
+    let timestamp = match field("timestamp") {
+        Some(ScVal::U64(ts)) => *ts,
+        _ => 0,
+    };
+
+    Ok(Some((hash, timestamp)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    fn fast_policy() -> SubmissionRetryPolicy {
+        SubmissionRetryPolicy {
+            max_retries: 3,
+            base_fee_stroops: 100_000,
+            fee_bump_multiplier: 2,
+            max_fee_stroops: 500_000,
+            initial_backoff_ms: 0,
+            backoff_multiplier: 1,
+        }
+    }
+
+    fn ok_result() -> SubmissionResult {
+        SubmissionResult {
+            hash: "00".repeat(32),
+            transaction_hash: "tx_ok_123".to_string(),
+            ledger: 42,
+            timestamp: 1_700_000_000,
+        }
+    }
+
+    #[test]
+    fn classifies_submission_errors_correctly() {
+        assert_eq!(
+            classify_submission_error("Transaction failed: tx_bad_seq"),
+            SubmissionErrorKind::BadSequence
+        );
+        assert_eq!(
+            classify_submission_error("RPC rejected: tx_insufficient_fee"),
+            SubmissionErrorKind::InsufficientFee
+        );
+        assert_eq!(
+            classify_submission_error("No transaction signer configured; cannot submit"),
+            SubmissionErrorKind::Fatal
+        );
+        assert_eq!(
+            classify_submission_error("connection reset by peer"),
+            SubmissionErrorKind::Transient
+        );
+    }
+
+    #[tokio::test]
+    async fn retries_once_with_fresh_sequence_on_tx_bad_seq() {
+        let seen = Arc::new(Mutex::new(Vec::<(u32, u64, bool)>::new()));
+        let seen_clone = Arc::clone(&seen);
+
+        let result = execute_with_retry(&fast_policy(), |attempt, fee, refresh_seq| {
+            let seen_inner = Arc::clone(&seen_clone);
+            async move {
+                seen_inner.lock().unwrap().push((attempt, fee, refresh_seq));
+                if attempt == 1 {
+                    Err(anyhow::anyhow!("Transaction rejected: tx_bad_seq"))
+                } else {
+                    Ok(ok_result())
+                }
+            }
+        })
+        .await;
+
+        assert!(result.is_ok());
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0], (1, 100_000, false));
+        assert_eq!(calls[1], (2, 100_000, true));
+    }
+
+    #[tokio::test]
+    async fn applies_fee_bump_on_tx_insufficient_fee() {
+        let fees = Arc::new(Mutex::new(Vec::<u64>::new()));
+        let fees_clone = Arc::clone(&fees);
+
+        let result = execute_with_retry(&fast_policy(), |attempt, fee, _refresh_seq| {
+            let fees_inner = Arc::clone(&fees_clone);
+            async move {
+                fees_inner.lock().unwrap().push(fee);
+                if attempt < 3 {
+                    Err(anyhow::anyhow!("RPC error: tx_insufficient_fee"))
+                } else {
+                    Ok(ok_result())
+                }
+            }
+        })
+        .await;
+
+        assert!(result.is_ok());
+        assert_eq!(*fees.lock().unwrap(), vec![100_000, 200_000, 400_000]);
+    }
+
+    #[test]
+    fn caps_fee_bump_at_max_fee_stroops() {
+        let policy = fast_policy();
+        assert_eq!(policy.bumped_fee(100_000), 200_000);
+        assert_eq!(policy.bumped_fee(400_000), 500_000);
+        assert_eq!(policy.bumped_fee(500_000), 500_000);
+    }
+
+    #[tokio::test]
+    async fn stops_immediately_on_fatal_error() {
+        let attempts = Arc::new(Mutex::new(0u32));
+        let attempts_clone = Arc::clone(&attempts);
+
+        let result = execute_with_retry(&fast_policy(), |_attempt, _fee, _refresh_seq| {
+            let attempts_inner = Arc::clone(&attempts_clone);
+            async move {
+                *attempts_inner.lock().unwrap() += 1;
+                Err(anyhow::anyhow!("No transaction signer configured"))
+            }
+        })
+        .await;
+
+        assert!(result.is_err());
+        assert_eq!(*attempts.lock().unwrap(), 1);
     }
 }

@@ -10,9 +10,20 @@ use axum::{
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::sync::Mutex;
+
+/// Maximum number of bytes we will read from an anchor response body.
+const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+/// Per-request timeout for upstream anchor calls.
+const ANCHOR_TIMEOUT: Duration = Duration::from_secs(15);
+/// Number of consecutive failures before the circuit opens for an anchor.
+const CIRCUIT_FAILURE_THRESHOLD: u32 = 5;
+/// How long the circuit stays open before allowing a probe request.
+const CIRCUIT_OPEN_DURATION: Duration = Duration::from_secs(30);
 
 fn allowed_origins() -> Vec<String> {
     std::env::var("SEP31_ALLOWED_ORIGINS")
@@ -26,13 +37,117 @@ fn is_origin_allowed(transfer_server: &str) -> bool {
     if allowed.is_empty() {
         return true;
     }
-    let url = transfer_server.trim().trim_end_matches('/');
-    allowed.iter().any(|o| url.starts_with(o) || o == "*")
+    crate::validation::transfer_server_allowed(transfer_server, &allowed)
+}
+
+/// Extract the host (domain) of an anchor URL, if it is a valid http(s) URL.
+fn anchor_host(transfer_server: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(transfer_server.trim()).ok()?;
+    match parsed.scheme() {
+        "http" | "https" => parsed.host_str().map(str::to_string),
+        _ => None,
+    }
+}
+
+/// Returns true when `candidate` is an http(s) URL whose host matches `home_host`.
+fn url_matches_home_domain(candidate: &str, home_host: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(candidate) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    parsed
+        .host_str()
+        .map(|h| h.eq_ignore_ascii_case(home_host))
+        .unwrap_or(false)
+}
+
+/// Recursively sanitise a JSON value: drop URL fields that do not match the
+/// anchor home domain and strip unexpected keys from known SEP-31 objects.
+fn sanitize_value(value: &mut Value, home_host: &str) {
+    match value {
+        Value::Object(map) => {
+            map.retain(|key, val| {
+                if key.ends_with("_url") || key == "url" {
+                    if let Value::String(s) = val {
+                        return url_matches_home_domain(s, home_host);
+                    }
+                }
+                true
+            });
+            for val in map.values_mut() {
+                sanitize_value(val, home_host);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                sanitize_value(item, home_host);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Read a response body with a hard size cap, then parse it as JSON.
+async fn read_json_capped(resp: reqwest::Response) -> Result<Value, Sep31Error> {
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| Sep31Error::Proxy(e.to_string()))?;
+    if bytes.len() > MAX_RESPONSE_BYTES {
+        return Err(Sep31Error::Proxy(format!(
+            "anchor response exceeded {MAX_RESPONSE_BYTES} byte limit"
+        )));
+    }
+    serde_json::from_slice::<Value>(&bytes).map_err(|e| Sep31Error::Proxy(e.to_string()))
+}
+
+#[derive(Default)]
+struct CircuitState {
+    failures: u32,
+    opened_at: Option<Instant>,
+}
+
+#[derive(Default)]
+struct CircuitBreakers {
+    inner: Mutex<HashMap<String, CircuitState>>,
+}
+
+impl CircuitBreakers {
+    async fn check(&self, host: &str) -> Result<(), Sep31Error> {
+        let map = self.inner.lock().await;
+        if let Some(state) = map.get(host) {
+            if let Some(opened) = state.opened_at {
+                if opened.elapsed() < CIRCUIT_OPEN_DURATION {
+                    return Err(Sep31Error::Proxy(format!(
+                        "circuit open for anchor {host}; try again later"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn record_success(&self, host: &str) {
+        let mut map = self.inner.lock().await;
+        map.remove(host);
+    }
+
+    async fn record_failure(&self, host: &str) {
+        let mut map = self.inner.lock().await;
+        let state = map.entry(host.to_string()).or_default();
+        state.failures = state.failures.saturating_add(1);
+        if state.failures >= CIRCUIT_FAILURE_THRESHOLD {
+            state.opened_at = Some(Instant::now());
+        }
+    }
 }
 
 #[derive(Clone)]
 pub struct Sep31State {
     pub client: Arc<Client>,
+    pub breakers: Arc<CircuitBreakers>,
 }
 
 impl Default for Sep31State {
@@ -45,11 +160,12 @@ impl Sep31State {
     #[must_use]
     pub fn new() -> Self {
         let client = Client::builder()
-            .timeout(Duration::from_secs(30))
+            .timeout(ANCHOR_TIMEOUT)
             .build()
             .unwrap_or_else(|_| Client::new());
         Self {
             client: Arc::new(client),
+            breakers: Arc::new(CircuitBreakers::default()),
         }
     }
 }
@@ -68,6 +184,7 @@ pub struct InfoQuery {
 #[utoipa::path(
     get,
     path = "/api/sep31/info",
+    operation_id = "sep31_get_info",
     params(
         ("transfer_server" = String, Query, description = "SEP-31 transfer server URL")
     ),
@@ -87,23 +204,35 @@ pub async fn get_info(
             "Transfer server not in allowed list".to_string(),
         ));
     }
+    let host = anchor_host(&q.transfer_server).ok_or_else(|| {
+        Sep31Error::Forbidden("Transfer server must be a valid http(s) URL".to_string())
+    })?;
+    state.breakers.check(&host).await?;
+
     let url = format!("{}/info", base_url(&q.transfer_server));
-    let resp = state
-        .client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| Sep31Error::Proxy(e.to_string()))?;
+    let resp = match state.client.get(&url).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            state.breakers.record_failure(&host).await;
+            return Err(Sep31Error::Proxy(e.to_string()));
+        }
+    };
 
     let status = resp.status();
-    let body = resp
-        .json::<Value>()
-        .await
-        .map_err(|e| Sep31Error::Proxy(e.to_string()))?;
+    let mut body = match read_json_capped(resp).await {
+        Ok(b) => b,
+        Err(e) => {
+            state.breakers.record_failure(&host).await;
+            return Err(e);
+        }
+    };
 
     if !status.is_success() {
+        state.breakers.record_failure(&host).await;
         return Err(Sep31Error::Anchor(status.as_u16(), body));
     }
+    state.breakers.record_success(&host).await;
+    sanitize_value(&mut body, &host);
     Ok(Json(body))
 }
 
@@ -138,26 +267,39 @@ pub async fn post_quote(
             "Transfer server not in allowed list".to_string(),
         ));
     }
+    let host = anchor_host(&body.transfer_server).ok_or_else(|| {
+        Sep31Error::Forbidden("Transfer server must be a valid http(s) URL".to_string())
+    })?;
+    state.breakers.check(&host).await?;
+
     let url = format!("{}/quote", base_url(&body.transfer_server));
     let mut req = state.client.post(&url);
     if let Some(jwt) = &body.jwt {
         req = req.header("Authorization", format!("Bearer {jwt}"));
     }
-    let resp = req
-        .json(&body.payload)
-        .send()
-        .await
-        .map_err(|e| Sep31Error::Proxy(e.to_string()))?;
+    let resp = match req.json(&body.payload).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            state.breakers.record_failure(&host).await;
+            return Err(Sep31Error::Proxy(e.to_string()));
+        }
+    };
 
     let status = resp.status();
-    let data = resp
-        .json::<Value>()
-        .await
-        .map_err(|e| Sep31Error::Proxy(e.to_string()))?;
+    let mut data = match read_json_capped(resp).await {
+        Ok(d) => d,
+        Err(e) => {
+            state.breakers.record_failure(&host).await;
+            return Err(e);
+        }
+    };
 
     if !status.is_success() {
+        state.breakers.record_failure(&host).await;
         return Err(Sep31Error::Anchor(status.as_u16(), data));
     }
+    state.breakers.record_success(&host).await;
+    sanitize_value(&mut data, &host);
     Ok(Json(data))
 }
 
@@ -192,26 +334,39 @@ pub async fn post_transaction(
             "Transfer server not in allowed list".to_string(),
         ));
     }
+    let host = anchor_host(&body.transfer_server).ok_or_else(|| {
+        Sep31Error::Forbidden("Transfer server must be a valid http(s) URL".to_string())
+    })?;
+    state.breakers.check(&host).await?;
+
     let url = format!("{}/transactions", base_url(&body.transfer_server));
     let mut req = state.client.post(&url);
     if let Some(jwt) = &body.jwt {
         req = req.header("Authorization", format!("Bearer {jwt}"));
     }
-    let resp = req
-        .json(&body.payload)
-        .send()
-        .await
-        .map_err(|e| Sep31Error::Proxy(e.to_string()))?;
+    let resp = match req.json(&body.payload).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            state.breakers.record_failure(&host).await;
+            return Err(Sep31Error::Proxy(e.to_string()));
+        }
+    };
 
     let status = resp.status();
-    let data = resp
-        .json::<Value>()
-        .await
-        .map_err(|e| Sep31Error::Proxy(e.to_string()))?;
+    let mut data = match read_json_capped(resp).await {
+        Ok(d) => d,
+        Err(e) => {
+            state.breakers.record_failure(&host).await;
+            return Err(e);
+        }
+    };
 
     if !status.is_success() {
+        state.breakers.record_failure(&host).await;
         return Err(Sep31Error::Anchor(status.as_u16(), data));
     }
+    state.breakers.record_success(&host).await;
+    sanitize_value(&mut data, &host);
     Ok(Json(data))
 }
 
@@ -233,6 +388,7 @@ pub struct ListTransactionsQuery {
 #[utoipa::path(
     get,
     path = "/api/sep31/transactions",
+    operation_id = "sep31_get_transactions",
     params(
         ("transfer_server" = String, Query, description = "SEP-31 transfer server URL"),
         ("jwt" = Option<String>, Query, description = "JWT authentication token"),
@@ -256,6 +412,11 @@ pub async fn get_transactions(
             "Transfer server not in allowed list".to_string(),
         ));
     }
+    let host = anchor_host(&q.transfer_server).ok_or_else(|| {
+        Sep31Error::Forbidden("Transfer server must be a valid http(s) URL".to_string())
+    })?;
+    state.breakers.check(&host).await?;
+
     let base = base_url(&q.transfer_server);
     let mut url = format!("{base}/transactions?");
     if let Some(s) = &q.status {
@@ -267,26 +428,33 @@ pub async fn get_transactions(
     if let Some(c) = &q.cursor {
         let _ = write!(url, "cursor={}&", urlencoding::encode(c));
     }
-    let url = url.trim_end_matches('&').trim_end_matches('?');
-
-    let mut req = state.client.get(url);
+    let mut req = state.client.get(&url);
     if let Some(jwt) = &q.jwt {
         req = req.header("Authorization", format!("Bearer {jwt}"));
     }
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| Sep31Error::Proxy(e.to_string()))?;
+    let resp = match req.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            state.breakers.record_failure(&host).await;
+            return Err(Sep31Error::Proxy(e.to_string()));
+        }
+    };
 
     let status = resp.status();
-    let data = resp
-        .json::<Value>()
-        .await
-        .map_err(|e| Sep31Error::Proxy(e.to_string()))?;
+    let mut data = match read_json_capped(resp).await {
+        Ok(d) => d,
+        Err(e) => {
+            state.breakers.record_failure(&host).await;
+            return Err(e);
+        }
+    };
 
     if !status.is_success() {
+        state.breakers.record_failure(&host).await;
         return Err(Sep31Error::Anchor(status.as_u16(), data));
     }
+    state.breakers.record_success(&host).await;
+    sanitize_value(&mut data, &host);
     Ok(Json(data))
 }
 
@@ -302,6 +470,7 @@ pub struct GetTransactionQuery {
 #[utoipa::path(
     get,
     path = "/api/sep31/transactions/{id}",
+    operation_id = "sep31_get_transaction",
     params(
         ("id" = String, Path, description = "Transaction ID"),
         ("transfer_server" = String, Query, description = "SEP-31 transfer server URL"),
@@ -479,6 +648,7 @@ pub struct Sep31AnchorInfo {
 #[utoipa::path(
     get,
     path = "/api/sep31/anchors",
+    operation_id = "sep31_list_anchors",
     responses(
         (status = 200, description = "List of configured SEP-31 anchors")
     ),

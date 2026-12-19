@@ -2,10 +2,12 @@
 /// Handles authorization code flow, token generation, and scope validation
 use anyhow::{anyhow, Result};
 use chrono::{Duration, Utc};
-use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
+use jsonwebtoken::{decode, encode, Header, Validation};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use uuid::Uuid;
+
+use super::{jwt_decoding_key, jwt_encoding_key};
 
 /// OAuth Claims - extended JWT with additional Zapier fields
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -154,7 +156,7 @@ impl OAuthService {
                 let decrypted_secret =
                     crate::crypto::decrypt_data(&client_secret_record, &self.encryption_key)
                         .map_err(|_| anyhow!("Invalid client credentials"))?;
-                if decrypted_secret == client_secret {
+                if crate::crypto::constant_time_eq(decrypted_secret.as_bytes(), client_secret.as_bytes()) {
                     Ok(user_id)
                 } else {
                     Err(anyhow!("Invalid client credentials"))
@@ -170,7 +172,7 @@ impl OAuthService {
 
         let decoded = decode::<OAuthClaims>(
             token,
-            &DecodingKey::from_secret(self.jwt_secret.as_bytes()),
+            &jwt_decoding_key(&self.jwt_secret)?,
             &validation,
         )
         .map_err(|e| anyhow!("Failed to decode token: {e}"))?;
@@ -214,7 +216,7 @@ impl OAuthService {
         encode(
             &Header::default(),
             &claims,
-            &EncodingKey::from_secret(self.jwt_secret.as_bytes()),
+            &jwt_encoding_key(&self.jwt_secret)?,
         )
         .map_err(|e| anyhow!("Failed to generate access token: {e}"))
     }
@@ -245,7 +247,7 @@ impl OAuthService {
         encode(
             &Header::default(),
             &claims,
-            &EncodingKey::from_secret(self.jwt_secret.as_bytes()),
+            &jwt_encoding_key(&self.jwt_secret)?,
         )
         .map_err(|e| anyhow!("Failed to generate refresh token: {e}"))
     }

@@ -13,15 +13,17 @@
     "README.md"
   ],
   "scripts": {
+    "prebuild": "node ../scripts/ensure-local-sdk.mjs",
     "build": "tsup src/index.ts --format esm --dts --clean",
     "dev": "tsx src/index.ts",
     "start": "node dist/index.js",
+    "pretest": "node ../scripts/ensure-local-sdk.mjs",
     "test": "vitest run",
     "smoke-test": "node scripts/smoke-test.mjs",
+    "prelint": "node ../scripts/ensure-local-sdk.mjs",
     "lint": "tsc --noEmit && tsc -p tsconfig.test.json",
     "build:bundle": "tsup --config tsup.bundle.config.ts",
-    "build:plugin": "npm run build:bundle && node scripts/sync-plugin.mjs",
-    "check:plugin": "npm run build:bundle && node scripts/sync-plugin.mjs --check"
+    "build:plugin": "npm run build:bundle && node scripts/sync-plugin.mjs"
   },
   "keywords": [
     "stellar",
@@ -44,7 +46,7 @@
     "tsup": "8.5.1",
     "tsx": "^4.19.0",
     "typescript": "5.9.3",
-    "vitest": "4.1.10"
+    "vitest": "4.1.12"
   },
   "engines": {
     "node": ">=20"
@@ -53,5 +55,8 @@
     "type": "git",
     "url": "git+https://github.com/Ndifreke000/stellar-insights.git",
     "directory": "sdk/mcp-server"
+  },
+  "overrides": {
+    "esbuild": "^0.28.2"
   }
 }

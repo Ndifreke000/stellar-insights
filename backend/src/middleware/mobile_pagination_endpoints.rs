@@ -7,9 +7,7 @@ use crate::models::network_context_middleware::NetworkContext;
 
 #[derive(Clone)]
 pub struct MobilePaginationEndpoints {
-    #[allow(dead_code)]
     config: PaginationConfig,
-    #[allow(dead_code)]
     state: Arc<RwLock<u64>>,
 }
 
@@ -21,8 +19,14 @@ impl MobilePaginationEndpoints {
         }
     }
 
+    pub fn config(&self) -> &PaginationConfig {
+        &self.config
+    }
+
     pub async fn process(&self, _context: &NetworkContext) -> Result<()> {
-        tracing::info!("Mobile pagination endpoints processed");
+        let mut count = self.state.write().await;
+        *count = count.saturating_add(1);
+        tracing::info!(processed = *count, "Mobile pagination endpoints processed");
         Ok(())
     }
 }

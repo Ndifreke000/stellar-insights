@@ -35,6 +35,231 @@ pub mod service_mesh;
 pub mod websocket_real_time_updates;
 pub mod websocket_streaming_models;
 
+/// Number of decimal places used by Stellar asset amounts (stroops).
+pub const STROOPS_PER_UNIT: i128 = 10_000_000;
+
+/// Exact asset amount represented as an integer number of stroops (1e-7 units).
+///
+/// Stellar amounts have 7 decimal places; storing them as `i128` stroops avoids
+/// the precision loss that occurs when summing `f64` values (issue #3002).
+///
+/// * JSON: serialized as a decimal **string** (`"12.5"`) so no client parses
+///   it into a float. Deserializes from a decimal string, or from an integer
+///   meaning raw stroops (the previous wire format).
+/// * SQLite: stored as `INTEGER` stroops. Decoding also accepts legacy `REAL`
+///   unit values and `TEXT` decimals so pre-migration rows still load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]
+pub struct Amount(pub i128);
+
+impl Amount {
+    /// Zero amount.
+    pub const ZERO: Self = Self(0);
+
+    /// Construct from a raw stroop count.
+    #[must_use]
+    pub const fn from_stroops(stroops: i128) -> Self {
+        Self(stroops)
+    }
+
+    /// Return the raw stroop count.
+    #[must_use]
+    pub const fn stroops(self) -> i128 {
+        self.0
+    }
+
+    /// Parse a decimal string with up to 7 fractional digits into stroops.
+    ///
+    /// Returns `None` for malformed input or more than 7 fractional digits.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        let s = s.trim();
+        if s.is_empty() {
+            return None;
+        }
+        let (negative, digits) = match s.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, s.strip_prefix('+').unwrap_or(s)),
+        };
+        let (int_part, frac_part) = match digits.split_once('.') {
+            Some((i, f)) => (i, f),
+            None => (digits, ""),
+        };
+        if int_part.is_empty() && frac_part.is_empty() {
+            return None;
+        }
+        if frac_part.len() > 7 {
+            return None;
+        }
+        if !int_part.chars().all(|c| c.is_ascii_digit())
+            || !frac_part.chars().all(|c| c.is_ascii_digit())
+        {
+            return None;
+        }
+        let int_val: i128 = if int_part.is_empty() {
+            0
+        } else {
+            int_part.parse().ok()?
+        };
+        let mut frac_val: i128 = if frac_part.is_empty() {
+            0
+        } else {
+            frac_part.parse().ok()?
+        };
+        for _ in frac_part.len()..7 {
+            frac_val *= 10;
+        }
+        let total = int_val
+            .checked_mul(STROOPS_PER_UNIT)?
+            .checked_add(frac_val)?;
+        Some(Self(if negative { -total } else { total }))
+    }
+
+    /// Format as a decimal string with trailing zeros trimmed (e.g. `"1.5"`).
+    #[must_use]
+    pub fn to_string_trimmed(self) -> String {
+        let negative = self.0 < 0;
+        let abs = self.0.unsigned_abs();
+        let int_part = abs / STROOPS_PER_UNIT as u128;
+        let frac_part = abs % STROOPS_PER_UNIT as u128;
+        let mut out = String::new();
+        if negative {
+            out.push('-');
+        }
+        out.push_str(&int_part.to_string());
+        if frac_part != 0 {
+            let frac = format!("{:07}", frac_part);
+            let trimmed = frac.trim_end_matches('0');
+            out.push('.');
+            out.push_str(trimmed);
+        }
+        out
+    }
+
+    /// Checked addition; returns `None` on overflow.
+    #[must_use]
+    pub fn checked_add(self, other: Self) -> Option<Self> {
+        self.0.checked_add(other.0).map(Self)
+    }
+
+    /// Convert a legacy floating-point unit value to stroops, rounding to the
+    /// nearest stroop. Returns `None` for NaN/infinite input.
+    #[must_use]
+    pub fn from_f64_units(value: f64) -> Option<Self> {
+        if !value.is_finite() {
+            return None;
+        }
+        let stroops = (value * STROOPS_PER_UNIT as f64).round();
+        if stroops.abs() >= i128::MAX as f64 {
+            return None;
+        }
+        Some(Self(stroops as i128))
+    }
+
+    /// Lossy conversion to a unit `f64`, for display-only maths (charts,
+    /// percentages). Never feed the result back into stored amounts.
+    #[must_use]
+    pub fn to_f64_lossy(self) -> f64 {
+        self.0 as f64 / STROOPS_PER_UNIT as f64
+    }
+}
+
+impl Serialize for Amount {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string_trimmed())
+    }
+}
+
+impl<'de> Deserialize<'de> for Amount {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Decimal(String),
+            Stroops(i64),
+        }
+        match Wire::deserialize(deserializer)? {
+            Wire::Decimal(s) => Self::parse(&s).ok_or_else(|| {
+                serde::de::Error::custom(format!("invalid amount {s:?}: expected a decimal with at most 7 fractional digits"))
+            }),
+            Wire::Stroops(n) => Ok(Self(i128::from(n))),
+        }
+    }
+}
+
+impl sqlx::Type<sqlx::Sqlite> for Amount {
+    fn type_info() -> <sqlx::Sqlite as sqlx::Database>::TypeInfo {
+        <i64 as sqlx::Type<sqlx::Sqlite>>::type_info()
+    }
+
+    fn compatible(ty: &<sqlx::Sqlite as sqlx::Database>::TypeInfo) -> bool {
+        <i64 as sqlx::Type<sqlx::Sqlite>>::compatible(ty)
+            || <f64 as sqlx::Type<sqlx::Sqlite>>::compatible(ty)
+            || <String as sqlx::Type<sqlx::Sqlite>>::compatible(ty)
+    }
+}
+
+impl<'q> sqlx::Encode<'q, sqlx::Sqlite> for Amount {
+    fn encode_by_ref(
+        &self,
+        buf: &mut <sqlx::Sqlite as sqlx::Database>::ArgumentBuffer,
+    ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
+        // Stellar amounts are int64 stroops on-chain, so this never fails
+        // for real ledger data.
+        let stroops = i64::try_from(self.0)?;
+        <i64 as sqlx::Encode<'q, sqlx::Sqlite>>::encode_by_ref(&stroops, buf)
+    }
+}
+
+impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for Amount {
+    fn decode(
+        value: <sqlx::Sqlite as sqlx::Database>::ValueRef<'r>,
+    ) -> Result<Self, sqlx::error::BoxDynError> {
+        use sqlx::{TypeInfo, ValueRef};
+        let kind = value.type_info().name().to_string();
+        match kind.as_str() {
+            "REAL" => {
+                let units = <f64 as sqlx::Decode<'r, sqlx::Sqlite>>::decode(value)?;
+                Self::from_f64_units(units).ok_or_else(|| "non-finite amount".into())
+            }
+            "TEXT" => {
+                let text = <String as sqlx::Decode<'r, sqlx::Sqlite>>::decode(value)?;
+                Self::parse(&text).ok_or_else(|| format!("invalid amount {text:?}").into())
+            }
+            _ => Ok(Self(i128::from(<i64 as sqlx::Decode<'r, sqlx::Sqlite>>::decode(
+                value,
+            )?))),
+        }
+    }
+}
+
+impl std::fmt::Display for Amount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.to_string_trimmed())
+    }
+}
+
+impl std::str::FromStr for Amount {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s).ok_or(())
+    }
+}
+
+impl std::ops::Add for Amount {
+    type Output = Self;
+
+    fn add(self, rhs: Self) -> Self::Output {
+        Self(self.0 + rhs.0)
+    }
+}
+
+impl std::iter::Sum for Amount {
+    fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
+        iter.fold(Self::ZERO, |acc, x| acc + x)
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[derive(utoipa::ToSchema)]
@@ -271,7 +496,8 @@ pub struct PaymentRow {
     pub destination_asset_code: String,
     #[sqlx(default)]
     pub destination_asset_issuer: String,
-    pub amount: f64,
+    /// Exact amount (stroops); stored in `payments.amount_stroops` (#3002).
+    pub amount: Amount,
     #[sqlx(default)]
     pub successful: bool,
     #[sqlx(default)]
@@ -400,6 +626,32 @@ pub struct LiquidityPoolStats {
     pub avg_impermanent_loss: f64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct LpSnapshotReturn {
+    pub snapshot_at: DateTime<Utc>,
+    pub fee_apr: f64,
+    pub impermanent_loss_pct: f64,
+    pub net_apr: f64,
+    pub cumulative_fees_usd: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct LpReturnsAnalytics {
+    pub pool_id: String,
+    pub fee_apr: f64,
+    pub impermanent_loss_pct: f64,
+    pub net_apr: f64,
+    pub fee_income_24h_usd: f64,
+    pub fee_income_7d_usd: f64,
+    pub fee_income_30d_usd: f64,
+    pub price_source: String,
+    pub initial_price_ratio: f64,
+    pub current_price_ratio: f64,
+    pub hodl_value_usd: f64,
+    pub pool_value_usd: f64,
+    pub historical_returns: Vec<LpSnapshotReturn>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MuxedAccountAnalytics {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -485,11 +737,77 @@ pub struct TrustlineSnapshot {
     pub snapshot_at: DateTime<Utc>,
 }
 
+/// Retention of one weekly trustline cohort `week_number` weeks after it formed (#2916).
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct CohortWeekRetention {
+    pub week_number: i32,
+    pub active_accounts: i64,
+    pub retention_rate: f64,
+    pub churn_rate: f64,
+}
+
+/// Accounts that opened a trustline in `cohort_week`, and how many stayed.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct TrustlineCohortRetention {
+    pub cohort_week: String,
+    pub cohort_size: i64,
+    pub retention: Vec<CohortWeekRetention>,
+}
+
+/// Weekly cohort retention matrix for one asset's trustlines.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct TrustlineCohortMatrix {
+    pub asset_code: String,
+    pub asset_issuer: String,
+    pub total_tracked_accounts: i64,
+    pub spam_accounts_excluded: i64,
+    pub cohorts: Vec<TrustlineCohortRetention>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct TrustlineMetrics {
     pub total_assets_tracked: i64,
     pub total_trustlines_across_network: i64,
     pub active_assets: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ScoreComponentDetail {
+    pub name: String,
+    pub raw_metric: f64,
+    pub normalized_score: f64,
+    pub weight: f64,
+    pub weighted_score: f64,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct AnchorHealthScoreExplanation {
+    pub anchor_id: String,
+    pub methodology_version: String,
+    pub composite_score: f64,
+    pub status: String,
+    pub components: Vec<ScoreComponentDetail>,
+    pub methodology_doc_url: String,
+    pub computed_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct StageLatencyStat {
+    pub stage: String,
+    pub p50_ms: f64,
+    pub p95_ms: f64,
+    pub avg_ms: f64,
+    pub sample_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct AnchorSettlementStagesResponse {
+    pub anchor_id: String,
+    pub total_sample_count: i64,
+    pub stages: Vec<StageLatencyStat>,
+    pub overall_p50_ms: f64,
+    pub overall_p95_ms: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -524,4 +842,70 @@ pub struct EndpointStat {
 pub struct StatusStat {
     pub status_code: i32,
     pub count: i64,
+}
+pub mod cost;
+pub mod retention;
+
+#[cfg(test)]
+mod amount_tests {
+    use super::Amount;
+
+    #[test]
+    fn summing_point_one_ten_times_is_exactly_one() {
+        let tenth = Amount::parse("0.1").unwrap();
+        let total: Amount = std::iter::repeat(tenth).take(10).sum();
+        assert_eq!(total, Amount::parse("1").unwrap());
+        // The f64 equivalent is not exact.
+        let float_total: f64 = std::iter::repeat(0.1f64).take(10).sum();
+        assert_ne!(float_total, 1.0);
+    }
+
+    #[test]
+    fn serializes_as_decimal_string() {
+        let a = Amount::parse("100.5000000").unwrap();
+        assert_eq!(serde_json::to_value(a).unwrap(), serde_json::json!("100.5"));
+        let back: Amount = serde_json::from_value(serde_json::json!("100.5")).unwrap();
+        assert_eq!(back, a);
+        // Legacy wire format: integer stroops.
+        let legacy: Amount = serde_json::from_value(serde_json::json!(1_005_000_000)).unwrap();
+        assert_eq!(legacy, a);
+        assert!(serde_json::from_value::<Amount>(serde_json::json!("1.12345678")).is_err());
+    }
+
+    #[test]
+    fn legacy_float_values_convert_to_the_nearest_stroop() {
+        for s in ["0.1", "123.4567891", "922337203685.4775807", "0.0000001"] {
+            let exact = Amount::parse(s).unwrap();
+            let via_float = Amount::from_f64_units(s.parse::<f64>().unwrap()).unwrap();
+            // f64 has ~15.9 significant digits: exact below 2^53 stroops.
+            if exact.stroops().unsigned_abs() < (1u128 << 53) {
+                assert_eq!(via_float, exact, "{s}");
+            }
+        }
+        assert!(Amount::from_f64_units(f64::NAN).is_none());
+    }
+
+    #[tokio::test]
+    async fn sqlite_round_trip_and_legacy_real_column() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE t (i INTEGER, r REAL, s TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let a = Amount::parse("42.1234567").unwrap();
+        sqlx::query("INSERT INTO t (i, r, s) VALUES (?, ?, ?)")
+            .bind(a)
+            .bind(42.1234567f64)
+            .bind("42.1234567")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (i, r, s): (Amount, Amount, Amount) = sqlx::query_as("SELECT i, r, s FROM t")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!((i, r, s), (a, a, a));
+        let raw: i64 = sqlx::query_scalar("SELECT i FROM t").fetch_one(&pool).await.unwrap();
+        assert_eq!(raw, 421_234_567);
+    }
 }

@@ -1,5 +1,8 @@
 //! SEP-24 (Hosted Deposit and Withdrawal) proxy API.
 //! Proxies requests to anchor transfer servers to avoid CORS and centralize auth.
+//!
+//! Hardening: anchor responses are size-bounded, schema-validated (unexpected
+//! fields stripped), and URL fields are restricted to the anchor's home domain.
 
 use axum::{
     extract::{Query, State},
@@ -9,10 +12,20 @@ use axum::{
 };
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
+use std::collections::HashMap;
 use std::fmt::Write;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Maximum accepted anchor response body size (bytes).
+const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+/// Per-request upstream timeout.
+const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(15);
+/// Circuit breaker: consecutive failures before opening.
+const CB_FAILURE_THRESHOLD: u32 = 5;
+/// Circuit breaker: how long to stay open before probing again.
+const CB_OPEN_DURATION: Duration = Duration::from_secs(30);
 
 /// Allowed transfer server hosts (env: `SEP24_ALLOWED_ORIGINS`, comma-separated).
 /// If unset, any origin is allowed (use in dev only).
@@ -28,16 +41,161 @@ fn is_origin_allowed(transfer_server: &str) -> bool {
     if allowed.is_empty() {
         return true;
     }
-    let url = match transfer_server.strip_suffix('/') {
-        Some(u) => u,
-        None => transfer_server,
-    };
-    allowed.iter().any(|o| url.starts_with(o) || o == "*")
+    crate::validation::transfer_server_allowed(transfer_server, &allowed)
+}
+
+/// Extract the host (authority) portion of an `http(s)` URL, lowercased.
+fn url_host(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    let host = host.rsplit('@').next()?; // drop any userinfo
+    let host = host.split(':').next()?; // drop port
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_ascii_lowercase())
+    }
+}
+
+/// True if `url` is an `http(s)` URL whose host matches `home_domain`.
+fn url_matches_home_domain(url: &str, home_domain: &str) -> bool {
+    let home = home_domain
+        .trim()
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if home.is_empty() {
+        return false;
+    }
+    match url_host(url) {
+        Some(h) => h == home || h.ends_with(&format!(".{home}")),
+        None => false,
+    }
+}
+
+/// Sanitize a URL-valued field: keep only if it is http(s) and matches the
+/// anchor home domain; otherwise drop it.
+fn sanitize_url_field(map: &mut Map<String, Value>, key: &str, home_domain: &str) {
+    if let Some(Value::String(u)) = map.get(key) {
+        if !url_matches_home_domain(u, home_domain) {
+            map.remove(key);
+        }
+    }
+}
+
+/// Keep only `allowed` keys from a JSON object, dropping everything else.
+fn strip_fields(value: &mut Value, allowed: &[&str]) {
+    if let Value::Object(map) = value {
+        map.retain(|k, _| allowed.contains(&k.as_str()));
+    }
+}
+
+/// Validate and sanitize a SEP-24 `/info` response.
+fn sanitize_info(mut body: Value, home_domain: &str) -> Value {
+    if let Value::Object(map) = &mut body {
+        map.retain(|k, _| k == "deposit" || k == "withdraw" || k == "fee" || k == "features");
+        for section in ["deposit", "withdraw"] {
+            if let Some(Value::Object(assets)) = map.get_mut(section) {
+                for asset in assets.values_mut() {
+                    if let Value::Object(a) = asset {
+                        a.retain(|k, _| {
+                            matches!(
+                                k.as_str(),
+                                "enabled"
+                                    | "authentication_required"
+                                    | "min_amount"
+                                    | "max_amount"
+                                    | "fee_fixed"
+                                    | "fee_percent"
+                                    | "fee_minimum"
+                                    | "fields"
+                            )
+                        });
+                    }
+                }
+            }
+        }
+    }
+    body
+}
+
+/// Validate and sanitize a SEP-24 interactive / transaction response.
+fn sanitize_interactive(mut body: Value, home_domain: &str) -> Value {
+    if let Value::Object(map) = &mut body {
+        map.retain(|k, _| {
+            matches!(
+                k.as_str(),
+                "type" | "url" | "id" | "more_info_url" | "status" | "message"
+            )
+        });
+        sanitize_url_field(map, "url", home_domain);
+        sanitize_url_field(map, "more_info_url", home_domain);
+    }
+    body
+}
+
+/// Read a response body with a hard size cap.
+async fn read_bounded(resp: reqwest::Response) -> Result<Value, Sep24Error> {
+    if let Some(len) = resp.content_length() {
+        if len as usize > MAX_RESPONSE_BYTES {
+            return Err(Sep24Error::Proxy("anchor response too large".to_string()));
+        }
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| Sep24Error::Proxy(e.to_string()))?;
+    if bytes.len() > MAX_RESPONSE_BYTES {
+        return Err(Sep24Error::Proxy("anchor response too large".to_string()));
+    }
+    serde_json::from_slice::<Value>(&bytes).map_err(|e| Sep24Error::Proxy(e.to_string()))
+}
+
+/// Minimal per-anchor circuit breaker.
+#[derive(Default)]
+struct CircuitBreaker {
+    failures: u32,
+    opened_at: Option<Instant>,
+}
+
+impl CircuitBreaker {
+    fn is_open(&mut self) -> bool {
+        if let Some(at) = self.opened_at {
+            if at.elapsed() >= CB_OPEN_DURATION {
+                self.opened_at = None;
+                self.failures = 0;
+                return false;
+            }
+            return true;
+        }
+        false
+    }
+
+    fn record_success(&mut self) {
+        self.failures = 0;
+        self.opened_at = None;
+    }
+
+    fn record_failure(&mut self) {
+        self.failures = self.failures.saturating_add(1);
+        if self.failures >= CB_FAILURE_THRESHOLD {
+            self.opened_at = Some(Instant::now());
+        }
+    }
 }
 
 #[derive(Clone)]
 pub struct Sep24State {
     pub client: Arc<Client>,
+    breakers: Arc<Mutex<HashMap<String, CircuitBreaker>>>,
 }
 
 impl Default for Sep24State {
@@ -50,11 +208,34 @@ impl Sep24State {
     #[must_use]
     pub fn new() -> Self {
         let client = Client::builder()
-            .timeout(Duration::from_secs(30))
+            .timeout(UPSTREAM_TIMEOUT)
             .build()
             .unwrap_or_else(|_| Client::new());
         Self {
             client: Arc::new(client),
+            breakers: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    /// Returns `Err` if the anchor's circuit breaker is open.
+    fn check_breaker(&self, anchor: &str) -> Result<(), Sep24Error> {
+        let mut map = self.breakers.lock().unwrap_or_else(|e| e.into_inner());
+        let cb = map.entry(anchor.to_string()).or_default();
+        if cb.is_open() {
+            return Err(Sep24Error::Proxy(
+                "anchor temporarily unavailable (circuit open)".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn record(&self, anchor: &str, ok: bool) {
+        let mut map = self.breakers.lock().unwrap_or_else(|e| e.into_inner());
+        let cb = map.entry(anchor.to_string()).or_default();
+        if ok {
+            cb.record_success();
+        } else {
+            cb.record_failure();
         }
     }
 }
@@ -73,6 +254,7 @@ pub struct InfoQuery {
 #[utoipa::path(
     get,
     path = "/api/sep24/info",
+    operation_id = "sep24_get_info",
     params(
         ("transfer_server" = String, Query, description = "Transfer server URL")
     ),
@@ -92,24 +274,32 @@ pub async fn get_info(
             "Transfer server not in allowed list".to_string(),
         ));
     }
-    let url = format!("{}/info", base_url(&q.transfer_server));
-    let resp = state
-        .client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| Sep24Error::Proxy(e.to_string()))?;
+    let anchor = base_url(&q.transfer_server);
+    state.check_breaker(&anchor)?;
+    let url = format!("{anchor}/info");
+    let resp = match state.client.get(&url).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            state.record(&anchor, false);
+            return Err(Sep24Error::Proxy(e.to_string()));
+        }
+    };
 
     let status = resp.status();
-    let body = resp
-        .json::<Value>()
-        .await
-        .map_err(|e| Sep24Error::Proxy(e.to_string()))?;
+    let body = match read_bounded(resp).await {
+        Ok(b) => b,
+        Err(e) => {
+            state.record(&anchor, false);
+            return Err(e);
+        }
+    };
 
     if !status.is_success() {
+        state.record(&anchor, false);
         return Err(Sep24Error::Anchor(status.as_u16(), body));
     }
-    Ok(Json(body))
+    state.record(&anchor, true);
+    Ok(Json(sanitize_info(body, &anchor)))
 }
 
 /// POST /api/sep24/deposit/interactive
@@ -158,10 +348,9 @@ pub async fn post_deposit_interactive(
             "Transfer server not in allowed list".to_string(),
         ));
     }
-    let url = format!(
-        "{}/transactions/deposit/interactive",
-        base_url(&body.transfer_server)
-    );
+    let anchor = base_url(&body.transfer_server);
+    state.check_breaker(&anchor)?;
+    let url = format!("{anchor}/transactions/deposit/interactive");
 
     let mut req = state.client.post(&url);
     if let Some(jwt) = &body.jwt {
@@ -176,22 +365,29 @@ pub async fn post_deposit_interactive(
         "amount": body.amount,
         "lang": body.lang,
     });
-    let resp = req
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| Sep24Error::Proxy(e.to_string()))?;
+    let resp = match req.json(&payload).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            state.record(&anchor, false);
+            return Err(Sep24Error::Proxy(e.to_string()));
+        }
+    };
 
     let status = resp.status();
-    let data = resp
-        .json::<Value>()
-        .await
-        .map_err(|e| Sep24Error::Proxy(e.to_string()))?;
+    let data = match read_bounded(resp).await {
+        Ok(d) => d,
+        Err(e) => {
+            state.record(&anchor, false);
+            return Err(e);
+        }
+    };
 
     if !status.is_success() {
+        state.record(&anchor, false);
         return Err(Sep24Error::Anchor(status.as_u16(), data));
     }
-    Ok(Json(data))
+    state.record(&anchor, true);
+    Ok(Json(sanitize_interactive(data, &anchor)))
 }
 
 /// POST /api/sep24/withdraw/interactive
@@ -241,10 +437,9 @@ pub async fn post_withdraw_interactive(
             "Transfer server not in allowed list".to_string(),
         ));
     }
-    let url = format!(
-        "{}/transactions/withdraw/interactive",
-        base_url(&body.transfer_server)
-    );
+    let anchor = base_url(&body.transfer_server);
+    state.check_breaker(&anchor)?;
+    let url = format!("{anchor}/transactions/withdraw/interactive");
 
     let mut req = state.client.post(&url);
     if let Some(jwt) = &body.jwt {
@@ -260,22 +455,29 @@ pub async fn post_withdraw_interactive(
         "amount": body.amount,
         "lang": body.lang,
     });
-    let resp = req
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| Sep24Error::Proxy(e.to_string()))?;
+    let resp = match req.json(&payload).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            state.record(&anchor, false);
+            return Err(Sep24Error::Proxy(e.to_string()));
+        }
+    };
 
     let status = resp.status();
-    let data = resp
-        .json::<Value>()
-        .await
-        .map_err(|e| Sep24Error::Proxy(e.to_string()))?;
+    let data = match read_bounded(resp).await {
+        Ok(d) => d,
+        Err(e) => {
+            state.record(&anchor, false);
+            return Err(e);
+        }
+    };
 
     if !status.is_success() {
+        state.record(&anchor, false);
         return Err(Sep24Error::Anchor(status.as_u16(), data));
     }
-    Ok(Json(data))
+    state.record(&anchor, true);
+    Ok(Json(sanitize_interactive(data, &anchor)))
 }
 
 /// GET /`api/sep24/transactions?transfer_server=&jwt`=&...
@@ -298,6 +500,7 @@ pub struct TransactionsQuery {
 #[utoipa::path(
     get,
     path = "/api/sep24/transactions",
+    operation_id = "sep24_get_transactions",
     params(
         ("transfer_server" = String, Query, description = "Transfer server URL"),
         ("jwt" = Option<String>, Query, description = "JWT token"),
@@ -372,6 +575,7 @@ pub struct TransactionQuery {
 #[utoipa::path(
     get,
     path = "/api/sep24/transaction",
+    operation_id = "sep24_get_transaction",
     params(
         ("transfer_server" = String, Query, description = "Transfer server URL"),
         ("id" = String, Query, description = "Transaction ID"),
@@ -433,6 +637,7 @@ pub struct Sep24AnchorInfo {
 #[utoipa::path(
     get,
     path = "/api/sep24/anchors",
+    operation_id = "sep24_list_anchors",
     responses(
         (status = 200, description = "List of SEP-24 anchors")
     ),

@@ -26,6 +26,8 @@ import {
   Shield,
   Gauge,
   X,
+  Anchor,
+  Award,
 } from "lucide-react";
 import { useUserPreferences } from "@/contexts/UserPreferencesContext";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
@@ -44,6 +46,8 @@ const navGroups = [
     key: "networkData",
     items: [
       { key: "corridors", icon: Compass, path: "/corridors" },
+      { key: "anchors", icon: Anchor, path: "/anchors" },
+      { key: "scorecards", icon: Award, path: "/anchors/scorecards" },
       { key: "network", icon: Share2, path: "/network" },
       { key: "trustlines", icon: Users, path: "/trustlines" },
       { key: "liquidity", icon: Waves, path: "/liquidity" },
@@ -64,6 +68,7 @@ const navGroups = [
   {
     key: "monitoring",
     items: [
+      { key: "status", icon: Activity, path: "/status" },
       { key: "networkHealth", icon: Activity, path: "/health" },
       { key: "alerts", icon: Activity, path: "/alerts" },
       { key: "corridorAlerts", icon: Bell, path: "/corridor-alerts" },

@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use serde::Serialize;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{ConnectOptions, SqlitePool};
@@ -8,12 +8,10 @@ use uuid::Uuid;
 
 use crate::admin_audit_log::AdminAuditLogger;
 use crate::cache::CacheManager;
-use crate::models::api_key::{
-    generate_api_key, hash_api_key, ApiKey, ApiKeyInfo, CreateApiKeyRequest, CreateApiKeyResponse,
-};
+use crate::models::api_key::{ApiKey, ApiKeyInfo, CreateApiKeyRequest, CreateApiKeyResponse};
 use crate::models::{
-    Anchor, AnchorDetailResponse, AnchorMetricsHistory, Asset, CorridorRecord, CreateAnchorRequest,
-    MetricRecord, MuxedAccountAnalytics, MuxedAccountUsage, SnapshotRecord,
+    Anchor, AnchorDetailResponse, AnchorMetricsHistory, Asset, CreateAnchorRequest, MetricRecord,
+    MuxedAccountAnalytics, MuxedAccountUsage, SnapshotRecord,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1050,9 +1048,10 @@ impl Database {
                     r"
                     INSERT INTO payments (
                         id, transaction_hash, source_account, destination_account,
-                        asset_type, asset_code, asset_issuer, amount, created_at
+                        asset_type, asset_code, asset_issuer, amount, amount_stroops,
+                        created_at
                     )
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                     ON CONFLICT (id) DO NOTHING
                     ",
                 )
@@ -1063,6 +1062,9 @@ impl Database {
                 .bind(&payment.asset_type)
                 .bind(&payment.asset_code)
                 .bind(&payment.asset_issuer)
+                // `amount` (REAL) is kept for legacy aggregate queries only;
+                // `amount_stroops` is the exact value (#3002).
+                .bind(payment.amount.to_f64_lossy())
                 .bind(payment.amount)
                 .bind(payment.created_at)
                 .execute(&mut *tx)
@@ -1635,11 +1637,19 @@ impl Database {
     }
 
     /// Validates an API key using the plaintext key.
+    ///
+    /// Pass `required_scope` to enforce scope checking; `None` skips scope
+    /// validation (for backward compatibility with call sites that do their own
+    /// scope check separately).
     #[tracing::instrument(skip(self, plain_key))]
-    pub async fn validate_api_key(&self, plain_key: &str) -> Result<Option<ApiKey>> {
+    pub async fn validate_api_key(
+        &self,
+        plain_key: &str,
+        required_scope: Option<&str>,
+    ) -> Result<Option<ApiKey>> {
         self.execute_with_timing("validate_api_key", async {
             crate::db::api_keys::ApiKeyDb::new(self.pool.clone())
-                .validate_api_key(plain_key)
+                .validate_api_key(plain_key, required_scope)
                 .await
         })
         .await

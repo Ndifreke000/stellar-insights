@@ -10,6 +10,7 @@ from .resources import (
     ApiKeysResource,
     AssetVerificationResource,
     AuthResource,
+    ContractEventsResource,
     CorridorsResource,
     CostCalculatorResource,
     GovernanceResource,
@@ -19,6 +20,18 @@ from .resources import (
     PricesResource,
     TransactionsResource,
     WebhooksResource,
+)
+from .types import (
+    ApiErrorBody,
+    CheckStatus,
+    Corridor,
+    CorridorDetail,
+    PageLinks,
+    PageMeta,
+    PaginatedResponse,
+    PreflightCheck,
+    PreflightDecision,
+    PreflightResponse,
 )
 
 
@@ -39,6 +52,7 @@ class PayRaider:
         base_url: str = "https://api.payraider.io",
         max_retries: int = 3,
         retry_delay: float = 0.5,
+        max_retry_delay: float = 30.0,
         timeout: float = 30.0,
     ) -> None:
         self._http = HttpClient(
@@ -47,6 +61,7 @@ class PayRaider:
             base_url=base_url,
             max_retries=max_retries,
             retry_delay=retry_delay,
+            max_retry_delay=max_retry_delay,
             timeout=timeout,
         )
         self.anchors = AnchorsResource(self._http)
@@ -63,6 +78,7 @@ class PayRaider:
         self.network = NetworkResource(self._http)
         self.governance = GovernanceResource(self._http)
         self.asset_verification = AssetVerificationResource(self._http)
+        self.contract_events = ContractEventsResource(self._http)
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -74,4 +90,19 @@ class PayRaider:
         await self.aclose()
 
 
-__all__ = ["PayRaider", "PayRaiderError"]
+__all__ = [
+    "PayRaider",
+    "PayRaiderError",
+    "ApiErrorBody",
+    "CheckStatus",
+    "Corridor",
+    "CorridorDetail",
+    "PageLinks",
+    "PageMeta",
+    "PaginatedResponse",
+    "PreflightCheck",
+    "PreflightDecision",
+    "PreflightResponse",
+    "IndexedEvent",
+    "EventQuery",
+]

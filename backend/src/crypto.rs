@@ -21,14 +21,15 @@ pub fn encrypt_data(plain_text: &str, key_hex: &str) -> Result<String> {
         ));
     }
 
-    let key = Key::<Aes256Gcm>::from_slice(&key_bytes);
-    let cipher = Aes256Gcm::new(key);
+    let key = Key::<Aes256Gcm>::try_from(key_bytes.as_slice())
+        .map_err(|_| anyhow!("Encryption key must be exactly 32 bytes (64 hex characters)"))?;
+    let cipher = Aes256Gcm::new(&key);
 
     // 96-bit nonce; unique per message. `AeadCore::generate_nonce` was removed
     // upstream, so the nonce is filled manually instead.
     let mut nonce_bytes = [0u8; 12];
     rand::rng().fill_bytes(&mut nonce_bytes);
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    let nonce = Nonce::from(nonce_bytes);
 
     let cipher_text = cipher
         .encrypt(&nonce, plain_text.as_bytes())
@@ -65,8 +66,9 @@ pub fn decrypt_data(encrypted_data: &str, key_hex: &str) -> Result<String> {
         ));
     }
 
-    let key = Key::<Aes256Gcm>::from_slice(&key_bytes);
-    let cipher = Aes256Gcm::new(key);
+    let key = Key::<Aes256Gcm>::try_from(key_bytes.as_slice())
+        .map_err(|_| anyhow!("Encryption key must be exactly 32 bytes (64 hex characters)"))?;
+    let cipher = Aes256Gcm::new(&key);
 
     let nonce_bytes = base64_standard
         .decode(parts[0])
@@ -75,13 +77,32 @@ pub fn decrypt_data(encrypted_data: &str, key_hex: &str) -> Result<String> {
         .decode(parts[1])
         .map_err(|e| anyhow!("Invalid ciphertext base64: {e}"))?;
 
-    let nonce = Nonce::from_slice(&nonce_bytes);
+    // The nonce comes from caller-supplied data; reject a wrong length
+    // instead of panicking.
+    let nonce = Nonce::try_from(nonce_bytes.as_slice()).map_err(|_| {
+        anyhow!(
+            "Invalid nonce length: expected 12 bytes, got {}",
+            nonce_bytes.len()
+        )
+    })?;
 
     let plain_text_bytes = cipher
-        .decrypt(nonce, cipher_text_bytes.as_ref())
+        .decrypt(&nonce, cipher_text_bytes.as_ref())
         .map_err(|e| anyhow!("Decryption failed: {e}"))?;
 
     String::from_utf8(plain_text_bytes).map_err(|e| anyhow!("Invalid UTF-8 in decrypted data: {e}"))
+}
+
+/// Compares two byte strings in time that depends only on their lengths,
+/// not on where they first differ. Use this for secrets, MACs and tokens so
+/// an attacker cannot recover them byte-by-byte through response timing.
+#[must_use]
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let diff = a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y));
+    std::hint::black_box(diff) == 0
 }
 
 /// Helper function to check if a string appears to be encrypted
@@ -161,6 +182,14 @@ impl CryptoService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn constant_time_eq_matches_equality() {
+        assert!(constant_time_eq(b"sha256=abc", b"sha256=abc"));
+        assert!(!constant_time_eq(b"sha256=abc", b"sha256=abd"));
+        assert!(!constant_time_eq(b"sha256=abc", b"sha256=ab"));
+        assert!(constant_time_eq(b"", b""));
+    }
 
     fn generate_test_key() -> String {
         let mut key = [0u8; 32];

@@ -5,8 +5,8 @@
 
 use crate::network::NetworkConfig;
 use crate::rpc::stellar::{
-    GetLedgersResult, HealthResponse, HorizonOperation, HorizonTransaction, LedgerInfo, OrderBook,
-    Payment, RpcLedger, StellarRpcClient, Trade,
+    GetLedgersResult, HealthResponse, HorizonOperation, HorizonPath, HorizonTransaction,
+    LedgerInfo, OrderBook, Payment, RpcLedger, StellarRpcClient, Trade,
 };
 
 use super::error::RpcError;
@@ -96,6 +96,16 @@ pub trait StellarRpcClientTrait: Send + Sync {
         limit: u32,
         sponsored: bool,
     ) -> Result<Vec<crate::rpc::stellar::HorizonAsset>, RpcError>;
+
+    /// Fetch paths for a strict-send payment
+    async fn fetch_paths_strict_send(
+        &self,
+        _source_asset: &crate::rpc::stellar::Asset,
+        _source_amount: &str,
+        _destination_asset: &crate::rpc::stellar::Asset,
+    ) -> Result<Vec<HorizonPath>, RpcError> {
+        Ok(vec![])
+    }
 }
 
 /// Wrapper that implements the trait for the existing StellarRpcClient
@@ -196,6 +206,22 @@ impl StellarRpcClientTrait for StellarRpcClient {
         sponsored: bool,
     ) -> Result<Vec<crate::rpc::stellar::HorizonAsset>, RpcError> {
         StellarRpcClient::fetch_assets(self, limit, sponsored).await
+    }
+
+    /// Fetch paths for a strict-send payment
+    async fn fetch_paths_strict_send(
+        &self,
+        source_asset: &crate::rpc::stellar::Asset,
+        source_amount: &str,
+        destination_asset: &crate::rpc::stellar::Asset,
+    ) -> Result<Vec<crate::rpc::horizon::models::HorizonPath>, RpcError> {
+        StellarRpcClient::fetch_paths_strict_send(
+            self,
+            source_asset,
+            source_amount,
+            destination_asset,
+        )
+        .await
     }
 }
 

@@ -2,6 +2,9 @@
 # CRITICAL: NEVER COMMIT THESE FILES!
 # ============================================
 
+# PR / local change summaries
+pr-changes.md
+
 # Rust build artifacts - NEVER commit!
 **/target/
 target/
@@ -103,6 +106,7 @@ AGENTS.md
 somzilla.md
 pr-*.md
 PR_ISSUE_*.md
+CHANGES_SUMMARY.md
 
 # ============================================
 # Local AI / editor tooling — NEVER commit!
@@ -117,3 +121,19 @@ PR_ISSUE_*.md
 .cline/
 .continue/# PR templates - NEVER commit
 .github/PR_*.md
+
+# Plugin MCP server bundle: built by `npm run build:plugin` in sdk/mcp-server
+# and published to the plugin-dist branch by .github/workflows/plugin.yml.
+plugins/payraider/server/server.mjs
+
+# Local change summary (not for commit)
+CHANGES_2800_2802.md
+
+# Internal change-log notes (not part of the tracked repo)
+docs/changes-2809-2812.md
+
+# Local change summary (not for commit)
+CHANGES_3010_3013.md
+CHANGES_2805_2808.md
+
+CHANGES_3014_3017.md

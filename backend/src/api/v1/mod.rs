@@ -1,13 +1,21 @@
 use crate::api::{
-    account_merges, anchors, cache_stats, corridor_alerts, corridors, cost_calculator, digest,
-    fee_bump, liquidity_pools, metrics, oauth, price_feed as price_feed_api, rpc, sep24_proxy,
-    webhooks,
+    account_merges, anchors, cache_stats, corridors, cost_calculator, digest, fee_bump,
+    liquidity_pools, metrics, oauth, price_feed as price_feed_api, rpc, sep24_proxy, webhooks,
 };
 use crate::auth_middleware::auth_middleware;
 use crate::cache::CacheManager;
 use crate::database::Database;
-use crate::deprecation_middleware::{default_deprecation_map, deprecation_middleware};
 use crate::handlers::job_monitoring;
+use crate::ip_whitelist_middleware::IpWhitelistConfig;
+use crate::middleware::api_versioning::{
+    api_versioning_middleware, ApiVersionPolicy, ApiVersionSummary,
+};
+use crate::middleware::batch_endpoints::{batch_http_handler, BatchDispatcher, BatchHandlerState};
+use crate::middleware::field_selection_parameter::{
+    field_selection_middleware, FieldSelectionParameter,
+};
+use crate::models::batch_endpoints::BatchConfig;
+use crate::models::field_selection_parameter::FieldSelectionConfig;
 use crate::rate_limit::{api_key_rate_limit_middleware, rate_limit_middleware, RateLimiter};
 use crate::rpc::StellarRpcClient;
 use crate::services::account_merge_detector::AccountMergeDetector;
@@ -17,11 +25,9 @@ use crate::services::price_feed::PriceFeedClient;
 use crate::state::AppState;
 use axum::{
     middleware,
-    routing::{get, put},
+    routing::{get, post, put},
     Json, Router,
 };
-use serde::Serialize;
-use std::collections::HashMap;
 use std::sync::Arc;
 use tower_http::cors::CorsLayer;
 
@@ -38,6 +44,15 @@ fn sep10_service_from_env(
     let network_passphrase = std::env::var("STELLAR_NETWORK_PASSPHRASE")
         .unwrap_or_else(|_| crate::network::NetworkConfig::from_env().network_passphrase);
 
+    // #2982 — challenges are real transactions signed by the server key.
+    let Ok(server_secret) = std::env::var("SEP10_SERVER_SECRET") else {
+        tracing::warn!(
+            "SEP-10 disabled, wallet-authenticated routes not mounted: SEP10_SERVER_SECRET is not set"
+        );
+        return None;
+    };
+    let horizon_url = crate::network::NetworkConfig::from_env().horizon_url;
+
     match crate::auth::sep10_simple::Sep10Service::new(
         server_public_key,
         network_passphrase,
@@ -45,7 +60,17 @@ fn sep10_service_from_env(
         // Challenges and sessions live in Redis. Without a connection the
         // service fails closed, so wallet sign-in only works with REDIS_URL.
         cache.redis_handle(),
-    ) {
+    )
+    .and_then(|service| service.with_signing_secret(&server_secret))
+    .map(|service| {
+        let service = service.with_horizon_url(horizon_url);
+        match std::env::var("SEP10_WEB_AUTH_DOMAIN") {
+            Ok(domain) if !domain.trim().is_empty() => {
+                service.with_web_auth_domain(domain.trim().to_string())
+            }
+            _ => service,
+        }
+    }) {
         Ok(service) => Some(Arc::new(service)),
         Err(error) => {
             tracing::warn!("SEP-10 disabled, wallet-authenticated routes not mounted: {error}");
@@ -63,44 +88,8 @@ fn job_monitoring_routes(pool: sqlx::SqlitePool) -> Router {
         .with_state(Arc::new(Database::new(pool)))
 }
 
-#[derive(Serialize)]
-struct ApiVersion {
-    current: String,
-    supported: Vec<String>,
-    deprecated: Vec<String>,
-    sunset_dates: HashMap<String, String>,
-}
-
-async fn get_api_version() -> Json<ApiVersion> {
-    let mut sunset_dates = HashMap::new();
-    // Sunset date is intentionally far-future until v2 is fully implemented.
-    // Update this once v2 reaches feature parity with v1.
-    // See docs/API_V2_COVERAGE_1864.md for the current gap analysis.
-    sunset_dates.insert("v1".to_string(), "2026-12-31T00:00:00Z".to_string());
-
-    Json(ApiVersion {
-        current: "v1".to_string(),
-        supported: vec!["v1".to_string(), "v2".to_string()],
-        deprecated: vec![],
-        sunset_dates,
-    })
-}
-
-async fn v2_not_implemented() -> Json<serde_json::Value> {
-    Json(serde_json::json!({
-        "message": "API v2 is reserved for future releases",
-        "status": "not_implemented"
-    }))
-}
-
-fn v2_routes() -> Router {
-    Router::new()
-        .route("/status", get(v2_not_implemented))
-        // Catch-all: return a structured JSON "not implemented" response for any
-        // /api/v2/* path that doesn't exist yet, rather than a bare 404. This
-        // prevents clients from getting a confusing empty response while v2 is
-        // still a stub. See docs/API_V2_COVERAGE_1864.md for full gap analysis.
-        .fallback(v2_not_implemented)
+async fn get_api_version() -> Json<ApiVersionSummary> {
+    Json(ApiVersionPolicy::default().version_summary())
 }
 
 pub fn routes(
@@ -121,6 +110,9 @@ pub fn routes(
     pool: sqlx::SqlitePool,
     cache: Arc<CacheManager>,
 ) -> Router {
+    // API v2 (#2994) shares the cached corridor state.
+    let v2_state = cached_state.clone();
+
     // 1. Cached routes
     let cached_routes = Router::new()
         .route("/anchors", get(anchors::get_anchors))
@@ -129,17 +121,27 @@ pub fn routes(
             "/corridors/{corridor_key}",
             get(corridors::get_corridor_detail),
         )
+        .route(
+            "/corridors/{corridor_key}/failures",
+            get(corridors::get_corridor_failures),
+        )
         // Pre-payment check for off-ramps: public and read-only so an
         // integrator can try it before taking an API key.
         .route(
             "/preflight",
             get(crate::api::preflight::preflight_get).post(crate::api::preflight::preflight_post),
         )
+        .route(
+            "/preflight/batch",
+            post(crate::api::preflight::preflight_batch),
+        )
         .with_state(cached_state);
 
     // 2. Public anchor routes
     let public_anchor_routes = Router::new()
         .route("/health", get(crate::handlers::health_check))
+        .route("/livez", get(crate::handlers::probes::livez))
+        .route("/readyz", get(crate::handlers::probes::readyz))
         .route("/db/pool-metrics", get(crate::handlers::pool_metrics))
         .route("/anchors/{id}", get(anchors::get_anchor))
         .route(
@@ -147,6 +149,19 @@ pub fn routes(
             get(anchors::get_anchor_by_account),
         )
         .route("/anchors/{id}/assets", get(anchors::get_anchor_assets))
+        .route("/anchors/{id}/score", get(anchors::get_anchor_health_score))
+        .route(
+            "/anchors/{id}/settlement-stages",
+            get(anchors::get_anchor_settlement_stages),
+        )
+        .route(
+            "/toml/validate",
+            axum::routing::post(anchors::validate_toml_content),
+        )
+        .route(
+            "/toml/validate/{domain}",
+            get(anchors::validate_toml_domain),
+        )
         .route("/analytics/muxed", get(anchors::get_muxed_analytics))
         .route("/db/slow-queries", get(crate::handlers::slow_queries))
         .route("/db/index-report", get(crate::handlers::index_report))
@@ -239,9 +254,24 @@ pub fn routes(
         )
         .nest(
             "/corridor-alerts",
-            crate::api::corridor_alerts::routes(app_state.clone()),
+            crate::api::corridor_alerts::public_router().with_state(app_state.clone()),
+        )
+        .nest(
+            "/notifications",
+            crate::api::device_tokens::routes(pool.clone()),
         )
         .nest("/jobs", job_monitoring_routes(pool.clone()));
+
+    // Per-user corridor alert configs/events. Their handlers extract
+    // AuthUser, which only auth_middleware provides; mounted without it
+    // (as part of service_routes) every one of them returned 401 even for
+    // a valid bearer token.
+    let corridor_alert_routes = Router::new()
+        .nest(
+            "/corridor-alerts",
+            crate::api::corridor_alerts::protected_router().with_state(app_state.clone()),
+        )
+        .layer(middleware::from_fn(auth_middleware));
 
     // Replay control (start/list/inspect/delete replay sessions, cleanup
     // checkpoints) — the handlers existed in crate::api::replay_handlers but
@@ -250,7 +280,10 @@ pub fn routes(
     // file). Gated behind auth_middleware like protected_routes above,
     // since these start background jobs and delete data.
     let replay_routes = Router::new()
-        .nest("/replay", crate::api::replay_handlers::routes(app_state.clone()))
+        .nest(
+            "/replay",
+            crate::api::replay_handlers::routes(app_state.clone()),
+        )
         .layer(middleware::from_fn(auth_middleware));
 
     // 5b. Read-only reference modules. Their handlers and OpenAPI entries
@@ -271,18 +304,28 @@ pub fn routes(
     // (see issue #2659); falls back to an empty router so the `.merge()`
     // below doesn't need its own cfg.
     #[cfg(feature = "quests")]
-    let achievements_routes = Router::new().nest("/achievements", crate::api::achievements::routes());
+    let achievements_routes =
+        Router::new().nest("/achievements", crate::api::achievements::routes());
     #[cfg(not(feature = "quests"))]
     let achievements_routes: Router = Router::new();
     let reference_routes = Router::new()
-        // `POST /network/switch` is a placeholder that changes nothing, so
-        // only the two read endpoints are exposed.
+        // The network is fixed per deployment; `POST /network/switch` returns
+        // 410 Gone so clients are not told a no-op succeeded (#2993).
         .route("/network/info", get(crate::api::network::get_network_info))
+        .route(
+            "/network/switch",
+            axum::routing::post(crate::api::network::switch_network_gone),
+        )
         .route(
             "/network/available",
             get(crate::api::network::get_available_networks),
         )
         .merge(achievements_routes)
+        // Public snapshot integrity checks (#2597): read-only, no auth.
+        .nest(
+            "/snapshots",
+            crate::api::snapshots::verify_routes(pool.clone()),
+        )
         .nest(
             "/assets",
             crate::api::asset_verification::routes(pool.clone()),
@@ -357,6 +400,14 @@ pub fn routes(
         )
         .layer(middleware::from_fn(auth_middleware));
 
+    // 5f. Per-user UI preferences (dashboard layout etc.), JWT only.
+    let preference_routes = crate::api::user_preferences::routes(pool.clone())
+        .layer(middleware::from_fn(auth_middleware));
+
+    // 5g. Admin API traffic overview (admin JWT).
+    let api_analytics_routes = crate::api::api_analytics::routes(app_state.db.clone())
+        .layer(middleware::from_fn(auth_middleware));
+
     // 6. OAuth routes
     let oauth_routes = oauth::routes(pool.clone());
 
@@ -421,6 +472,13 @@ pub fn routes(
     ));
     let auth_routes = crate::api::auth::routes(auth_service.clone());
 
+    let field_selection = Arc::new(FieldSelectionParameter::new(FieldSelectionConfig::default()));
+    let version_policy = Arc::new(ApiVersionPolicy::default());
+    let admin_ip_whitelist = IpWhitelistConfig::from_env().ok().map(Arc::new);
+    let jwt_secret_ext = crate::auth_middleware::JwtSecret(Arc::from(auth_service.jwt_secret()));
+    let revocation_store_ext =
+        crate::auth_middleware::TokenRevocationStore(Arc::new(auth_service.db_pool().clone()));
+
     // V1 router (mounted at /api/v1 and also preserved at root for compatibility)
     let v1_router = Router::new()
         .merge(cached_routes)
@@ -437,6 +495,8 @@ pub fn routes(
         .merge(billing_routes)
         .merge(transaction_routes)
         .merge(alert_routes)
+        .merge(preference_routes)
+        .merge(api_analytics_routes)
         .merge(oauth_routes)
         .merge(digest_routes)
         .merge(admin_ip_whitelist_routes)
@@ -444,6 +504,16 @@ pub fn routes(
         .merge(audit_log_routes)
         .merge(twofa_routes)
         .merge(replay_routes)
+        .merge(corridor_alert_routes)
+        // Unified search (public, read-only).
+        .merge(crate::api::search::routes(app_state.clone()))
+        // Trends, anomalies and health scores from stored hourly aggregates.
+        .merge(crate::api::corridor_insights::routes(app_state.clone()))
+        .merge(crate::api::corridor_report::routes(app_state.clone()))
+        .layer(middleware::from_fn_with_state(
+            field_selection.clone(),
+            field_selection_middleware,
+        ))
         // auth_middleware (layered on protected_routes, protected_webhook_routes,
         // gdpr_routes, digest_routes, admin_ip_whitelist_routes,
         // audit_log_routes, and the protected half of auth_routes, above)
@@ -453,17 +523,45 @@ pub fn routes(
         // before this -- every one of those "protected" groups would 500
         // (Extension rejection), not 401, on every call. Applied here so
         // one Extension layer covers all of them via the merged router.
-        .layer(axum::Extension(crate::auth_middleware::JwtSecret(
-            Arc::from(auth_service.jwt_secret()),
-        )))
-        .layer(axum::Extension(
-            crate::auth_middleware::TokenRevocationStore(Arc::new(auth_service.db_pool().clone())),
+        .layer(axum::Extension(jwt_secret_ext.clone()))
+        .layer(axum::Extension(revocation_store_ext.clone()))
+        .layer(axum::Extension(rate_limiter.clone()));
+
+    // Sub-router executed for each sub-request inside POST /api/v1/batch.
+    // Built from v1_router WITHOUT the /batch route itself so recursive batch
+    // calls are structurally impossible and every sub-request traverses the
+    // exact same auth, RBAC, versioning, and field-selection middleware stack.
+    let batch_sub_router = Router::new()
+        .nest("/api/v1", v1_router.clone())
+        .nest("/api/v2", crate::api::v2::routes(v2_state.clone()))
+        .nest("/api", v1_router.clone())
+        .merge(v1_router.clone())
+        .layer(middleware::from_fn_with_state(
+            version_policy.clone(),
+            api_versioning_middleware,
         ));
+
+    let batch_dispatcher = Arc::new(BatchDispatcher::new(
+        BatchConfig::default(),
+        rate_limiter.clone(),
+        field_selection,
+        admin_ip_whitelist,
+    ));
+    let batch_routes = Router::new()
+        .route("/api/v1/batch", post(batch_http_handler))
+        .route("/api/batch", post(batch_http_handler))
+        .with_state(BatchHandlerState {
+            dispatcher: batch_dispatcher,
+            sub_router: batch_sub_router,
+        })
+        .layer(axum::Extension(jwt_secret_ext))
+        .layer(axum::Extension(revocation_store_ext));
 
     // Combine all routes
     Router::new()
+        .merge(batch_routes)
         .nest("/api/v1", v1_router.clone())
-        .nest("/api/v2", v2_routes())
+        .nest("/api/v2", crate::api::v2::routes(v2_state.clone()))
         .route("/api/version", get(get_api_version))
         .route(
             "/api/metrics/frontend",
@@ -489,12 +587,9 @@ pub fn routes(
         .layer(middleware::from_fn(
             crate::request_id::request_id_middleware,
         ))
-        .layer(middleware::from_fn(
-            crate::api_v1_middleware::version_middleware,
-        ))
         .layer(middleware::from_fn_with_state(
-            default_deprecation_map(),
-            deprecation_middleware,
+            version_policy,
+            api_versioning_middleware,
         ))
         .layer(middleware::from_fn_with_state(
             rate_limiter.clone(),

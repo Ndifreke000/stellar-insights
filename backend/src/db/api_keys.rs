@@ -7,6 +7,13 @@ use crate::models::api_key::{
     generate_api_key, ApiKey, ApiKeyInfo, CreateApiKeyRequest, CreateApiKeyResponse,
 };
 
+/// Columns of an API key row plus its configured per-minute limit. The limit
+/// lives in `api_keys_rate_limit_config` (the table the rate limiter reads);
+/// keys without a row report the limiter's default.
+pub(crate) const KEY_SELECT: &str =
+    "SELECT k.*, COALESCE(c.limit_per_minute, 200) AS rate_limit_per_minute \
+     FROM api_keys k LEFT JOIN api_keys_rate_limit_config c ON c.api_key_id = k.id";
+
 pub struct ApiKeyDb {
     pool: SqlitePool,
 }
@@ -59,11 +66,25 @@ impl ApiKeyDb {
             )
         })?;
 
-        let key = sqlx::query_as::<_, ApiKey>("SELECT * FROM api_keys WHERE id = $1")
+        if let Some(limit) = req.rate_limit_per_minute {
+            anyhow::ensure!(limit > 0, "rate_limit_per_minute must be positive");
+            sqlx::query(
+                "INSERT INTO api_keys_rate_limit_config (api_key_id, limit_per_minute) VALUES ($1, $2)",
+            )
             .bind(&id)
-            .fetch_one(&mut *tx)
+            .bind(limit)
+            .execute(&mut *tx)
             .await
-            .with_context(|| format!("Failed to fetch newly created API key with id: {}", id))?;
+            .with_context(|| format!("Failed to store rate limit for API key id: {}", id))?;
+        }
+
+        let key = sqlx::query_as::<_, ApiKey>(sqlx::AssertSqlSafe(format!(
+            "{KEY_SELECT} WHERE k.id = $1"
+        )))
+        .bind(&id)
+        .fetch_one(&mut *tx)
+        .await
+        .with_context(|| format!("Failed to fetch newly created API key with id: {}", id))?;
 
         tx.commit().await.with_context(|| {
             format!(
@@ -81,13 +102,9 @@ impl ApiKeyDb {
     /// Lists all API keys for a given wallet address.
     #[tracing::instrument(skip(self), fields(wallet_address = %wallet_address))]
     pub async fn list_api_keys(&self, wallet_address: &str) -> Result<Vec<ApiKeyInfo>> {
-        let keys = sqlx::query_as::<_, ApiKey>(
-            r"
-            SELECT * FROM api_keys
-            WHERE wallet_address = $1
-            ORDER BY created_at DESC
-            ",
-        )
+        let keys = sqlx::query_as::<_, ApiKey>(sqlx::AssertSqlSafe(format!(
+            "{KEY_SELECT} WHERE k.wallet_address = $1 ORDER BY k.created_at DESC"
+        )))
         .bind(wallet_address)
         .fetch_all(&self.pool)
         .await
@@ -102,9 +119,9 @@ impl ApiKeyDb {
         id: &str,
         wallet_address: &str,
     ) -> Result<Option<ApiKeyInfo>> {
-        let key = sqlx::query_as::<_, ApiKey>(
-            "SELECT * FROM api_keys WHERE id = $1 AND wallet_address = $2",
-        )
+        let key = sqlx::query_as::<_, ApiKey>(sqlx::AssertSqlSafe(format!(
+            "{KEY_SELECT} WHERE k.id = $1 AND k.wallet_address = $2"
+        )))
         .bind(id)
         .bind(wallet_address)
         .fetch_optional(&self.pool)
@@ -158,12 +175,9 @@ impl ApiKeyDb {
             )
         })?;
 
-        let existing = sqlx::query_as::<_, ApiKey>(
-            r"
-                SELECT * FROM api_keys
-                WHERE id = $1 AND wallet_address = $2 AND status = 'active'
-                ",
-        )
+        let existing = sqlx::query_as::<_, ApiKey>(sqlx::AssertSqlSafe(format!(
+            "{KEY_SELECT} WHERE k.id = $1 AND k.wallet_address = $2 AND k.status = 'active'"
+        )))
         .bind(id)
         .bind(wallet_address)
         .fetch_optional(&mut *tx)
@@ -227,11 +241,29 @@ impl ApiKeyDb {
             )
         })?;
 
-        let key = sqlx::query_as::<_, ApiKey>("SELECT * FROM api_keys WHERE id = $1")
-            .bind(&new_id)
-            .fetch_one(&mut *tx)
-            .await
-            .with_context(|| format!("Failed to fetch rotated API key with id: {}", new_id))?;
+        // Keep a custom per-key limit across rotation.
+        sqlx::query(
+            "INSERT INTO api_keys_rate_limit_config (api_key_id, limit_per_minute)
+             SELECT $1, limit_per_minute FROM api_keys_rate_limit_config WHERE api_key_id = $2",
+        )
+        .bind(&new_id)
+        .bind(&existing.id)
+        .execute(&mut *tx)
+        .await
+        .with_context(|| {
+            format!(
+                "Failed to copy rate limit to rotated API key id: {}",
+                new_id
+            )
+        })?;
+
+        let key = sqlx::query_as::<_, ApiKey>(sqlx::AssertSqlSafe(format!(
+            "{KEY_SELECT} WHERE k.id = $1"
+        )))
+        .bind(&new_id)
+        .fetch_one(&mut *tx)
+        .await
+        .with_context(|| format!("Failed to fetch rotated API key with id: {}", new_id))?;
 
         tx.commit().await.with_context(|| {
             format!(
@@ -248,18 +280,34 @@ impl ApiKeyDb {
 
     /// Validates an API key using the plaintext key.
     ///
-    /// Looks up candidates by stored prefix (fast), then verifies each one
-    /// with Argon2 (slow, intentional). This avoids a full-table scan while
-    /// keeping Argon2's brute-force resistance.
+    /// # Security audit (#2798)
+    ///
+    /// **Storage**: raw keys are never stored. `generate_api_key` returns a
+    /// one-time plaintext which is immediately hashed with Argon2id; only the
+    /// PHC-format hash and a fixed-length display prefix (`si_live_<16 chars>…`)
+    /// are persisted.
+    ///
+    /// **Lookup**: the prefix narrows candidates to a tiny set before Argon2
+    /// verification, so we avoid a full-table scan without exposing the secret.
+    /// Argon2 `verify_password` is constant-time against the specific hash it
+    /// loads, which prevents timing-based key enumeration.
+    ///
+    /// **Scope enforcement**: the caller may supply `required_scope`; when
+    /// set, keys that do not carry that scope are rejected after hash
+    /// verification so scope-bypass is impossible without a valid key.
     #[tracing::instrument(skip(self, plain_key))]
-    pub async fn validate_api_key(&self, plain_key: &str) -> Result<Option<ApiKey>> {
-        use crate::models::api_key::{extract_key_prefix, verify_api_key};
+    pub async fn validate_api_key(
+        &self,
+        plain_key: &str,
+        required_scope: Option<&str>,
+    ) -> Result<Option<ApiKey>> {
+        use crate::models::api_key::{extract_key_prefix, has_scope, verify_api_key};
 
         let prefix = extract_key_prefix(plain_key);
 
-        let candidates = sqlx::query_as::<_, ApiKey>(
-            "SELECT * FROM api_keys WHERE key_prefix = $1 AND status = 'active'",
-        )
+        let candidates = sqlx::query_as::<_, ApiKey>(sqlx::AssertSqlSafe(format!(
+            "{KEY_SELECT} WHERE k.key_prefix = $1 AND k.status = 'active'"
+        )))
         .bind(&prefix)
         .fetch_all(&self.pool)
         .await
@@ -283,6 +331,19 @@ impl ApiKeyDb {
             }
 
             if verify_api_key(plain_key, &k.key_hash) {
+                // Scope check: enforce before granting access (#2798).
+                if let Some(scope) = required_scope {
+                    if !has_scope(&k.scopes, scope) {
+                        tracing::warn!(
+                            api_key_id = %k.id,
+                            required = scope,
+                            granted = %k.scopes,
+                            "API key scope insufficient"
+                        );
+                        return Ok(None);
+                    }
+                }
+
                 // best-effort last_used_at update
                 let _ = sqlx::query("UPDATE api_keys SET last_used_at = $1 WHERE id = $2")
                     .bind(Utc::now().to_rfc3339())

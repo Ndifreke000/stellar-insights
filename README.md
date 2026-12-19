@@ -1,177 +1,89 @@
-# PayRaider
+# Stellar Insights
 
-> **PayRaider has moved to the [Pay-Raider organisation](https://github.com/Pay-Raider).**
-> Development continues in separate repositories:
-> [backend](https://github.com/Pay-Raider/payraider-backend) ·
-> [web app](https://github.com/Pay-Raider/payraider-app) ·
-> [plugin & SDKs](https://github.com/Pay-Raider/payraider-plugin) ·
-> [contracts](https://github.com/Pay-Raider/payraider-contracts) ·
-> [mobile](https://github.com/Pay-Raider/payraider-mobile).
-> This repository is kept for its history and is no longer updated.
+Stellar Insights is a platform for monitoring and analyzing the Stellar network, providing real-time insights into transactions, assets, anchors, and network health.
 
-[![Coverage](https://codecov.io/gh/Ndifreke000/stellar-insights/branch/main/graph/badge.svg)](https://codecov.io/gh/Ndifreke000/stellar-insights)
-[![Coverage CI](https://github.com/Ndifreke000/stellar-insights/actions/workflows/coverage.yml/badge.svg)](https://github.com/Ndifreke000/stellar-insights/actions/workflows/coverage.yml)
+## Features
 
-**Check a Stellar payment corridor before you pay out.**
+- Real-time transaction monitoring
+- Asset and anchor analytics
+- Network health metrics
+- Preflight checks for cross-border payments
+- Stellar TOML (SEP-1) discovery for anchors
 
-Off-ramps and payout apps lose money when a payment goes out on a corridor
-that is degraded or too thin for the amount. PayRaider answers one question
-before the money moves: *is this corridor healthy enough to pay on right
-now?*
+## Getting Started
 
-```bash
-curl -s "https://<your-payraider-host>/api/v1/preflight?source_asset=USDC&destination_asset=NGN&amount_usd=2500"
-```
-
-returns `proceed`, `caution`, `hold` or `unknown`, the checks behind it
-(success rate of recent payments including failed ones, liquidity against the
-amount, sample size, corridor health) and healthier corridors to the same
-currency.
-
-- **Observed, not modelled.** Decisions come from recent payments on the
-  Stellar ledger. No data means `unknown`, never a guess.
-- **Free to try.** No API key needed; keys raise the rate limit.
-- **Paid in USDC on Stellar.** The Pro plan is bought with a USDC payment that
-  the API verifies on the ledger.
-- **Fits any stack.** REST, TypeScript and Python SDKs, an MCP server for AI
-  agents, and a Claude plugin.
-
-Integration guide: [docs/PLUGIN.md](docs/PLUGIN.md).
-
-### What is in this repository
-
-| Path | What it is |
-| --- | --- |
-| `backend/` | Rust API (Axum, SQLite): corridor data, the pre-payment check, wallet sign-in, API keys and USDC billing |
-| `sdk/typescript`, `sdk/python` | Client SDKs |
-| `sdk/mcp-server`, `plugins/payraider` | MCP server and Claude plugin |
-| `frontend/` | Next.js dashboard, corridor explorer and self-serve API keys |
-| `contracts/` | The `payraider` Soroban contract that anchors snapshot hashes on-chain |
-| `mobile/` | React Native app ([status](mobile/README.md#current-status)) |
-
-The dashboard also carries features from the project's earlier scope
-(governance, quests, GDPR tooling and others). They are kept but are not part
-of the off-ramp product.
-
-## 🔧 Quick start
-
-No database server to install — SQLite runs in-process and the file is created
-on first start.
-
-1. Run backend
+### Backend
 
 ```bash
 cd backend
 cp .env.example .env
-# DATABASE_URL already defaults to sqlite:./payraider.db
-# replace the CHANGE_ME placeholders: the backend refuses to start with them
-#   JWT_SECRET=$(openssl rand -base64 48)
-#   ENCRYPTION_KEY=$(openssl rand -hex 32)
-#   SEP10_SERVER_PUBLIC_KEY=<a real Stellar public key>
-# set STELLAR_RPC_URL etc. as needed
 cargo run
 ```
 
-2. Run frontend
+The SQLite database is created automatically on first start.
+
+### Frontend
 
 ```bash
 cd frontend
-cp .env.example .env.local   # NEXT_PUBLIC_API_URL must point at the backend
-pnpm install
-pnpm dev
+npm install
+npm run dev
 ```
 
-## Plugin: check a corridor before you pay
-
-Off-ramp and payout apps can ask whether a corridor is healthy enough to pay
-on right now. The check is public and read-only, and needs no API key:
+### SDKs
 
 ```bash
-curl -s -X POST http://localhost:8080/api/v1/preflight \
-  -H 'content-type: application/json' \
-  -d '{"source_asset":"USDC","destination_asset":"NGN","amount_usd":2500}'
+# TypeScript
+cd sdk/typescript && npm install && npm test
+
+# Python
+cd python && pip install -e .[dev] && pytest
 ```
 
-It returns `proceed`, `caution`, `hold` or `unknown` with the checks behind the
-decision and healthier alternative corridors. The same check is available
-through the TypeScript and Python SDKs, as an MCP server you can host
-(`sdk/mcp-server`), and as a Claude plugin (`plugins/payraider`). See
-[docs/PLUGIN.md](docs/PLUGIN.md).
+### Contracts
 
-## Database
+```bash
+cd contracts && cargo test --workspace
+```
 
-**SQLite only.** This is a compile-time property, not a configuration one:
-`sqlx` is built with only the `sqlite` feature, `backend/src/database.rs` uses
-`SqlitePool`/`SqliteConnectOptions` directly, and every migration is written in
-SQLite-flavoured SQL.
+## Stellar TOML Fetching
 
-Setting a `postgresql://` `DATABASE_URL` does **not** switch databases — it
-fails to parse as `SqliteConnectOptions` and the backend refuses to start.
-Adding Postgres support is a code change. Whether to make it is being tracked
-in issue #1876.
+When resolving anchor metadata from remote `stellar.toml` files, the backend enforces bounded fetches to protect workers from oversized or slow responses:
 
-## Deployed contracts
+- **Body size cap:** responses larger than 100 KB are rejected.
+- **Timeouts:** short connect and read timeouts are applied to every remote fetch.
+- **Caching:** `Cache-Control: max-age` is honored, clamped between a minimum and maximum TTL so stale or overly aggressive caching is avoided.
 
-The backend integrates with **`payraider`** via `SNAPSHOT_CONTRACT_ID`.
-[`contracts/.env.testnet`](contracts/.env.testnet) is generated by
-`deploy-contracts-testnet.sh` — prefer reading it over copying IDs from here.
+## RPC Provider Selection
 
-| Contract | Env var | Testnet ID (historical) |
-|---|---|---|
-| PayRaider | `PAYRAIDER_CONTRACT_ID` / `SNAPSHOT_CONTRACT_ID` | `CAPHQZ4BBT43HU5EUSJAOPKWB66HGLTN4AKJUALV3R2RXS4A6IOXWUTL` |
+The backend's RPC provider pool scores providers by health instead of selecting them round-robin:
 
-Other contract crates under `contracts/` are archived and not built in CI.
-See [`contracts/archive/README.md`](contracts/archive/README.md).
+- **EWMA metrics:** each provider tracks an exponentially weighted moving average of latency and error rate.
+- **Weighted selection:** healthy, low-latency providers receive proportionally more traffic; slow or failing providers are deprioritized.
+- **Observability:** per-provider health metrics (latency, error rate, weight) are exposed for monitoring.
 
-## 🧪 Local safety checks (already built)
+## API
 
-- `scripts/check_folder_size.sh` (fails if any folder >200MB)
-- [`.github/workflows/enforce-folder-size.yml`](.github/workflows/enforce-folder-size.yml)
+Try the core preflight endpoint:
 
-## 📁 Structure
+```bash
+curl -s "http://localhost:8080/api/v1/preflight?source_asset=USDC&destination_asset=NGN&amount_usd=2500"
+```
 
-| Path | Contents |
-|---|---|
-| `backend/` | Rust analytics engine — REST, GraphQL and WebSocket API |
-| `frontend/` | Next.js dashboard |
-| `mobile/` | React Native (Expo) app — [current status](mobile/README.md#current-status) |
-| `contracts/` | Soroban contracts (Rust, `no_std`) |
-| `sdk/` | TypeScript and Python API clients |
-| `docs/` | Project documentation |
-| `scripts/` | Build, deploy and maintenance scripts |
-| `tests/` | Cross-cutting / end-to-end tests |
-| `k8s/`, `terraform/` | Deployment manifests and infrastructure as code — **`terraform/` is not used by the actual deployment** (Render Blueprint + SQLite, see `docs/DEPLOY.md`); kept as a reference, see issue #2650 |
-| `elk/`, `monitoring/` | Logging and observability stack configs — **`elk/` is not used by the actual deployment**; kept as a reference, see issue #2650 |
+(Port per your `.env`.)
 
-## 📌 Notes
+## Contributing
 
-- History has been cleaned to reduce clone size.
-- Use `git lfs` for large binaries.
-- For full operational details, see `docs/` and module READMEs.
+See the issue tracker for open tasks. Run `cargo test` in `backend/` before submitting a PR.
 
-## SDK status
+## License
 
-`sdk/` ships four packages: `typescript`, `python`, `react`, and `mcp-server`.
-**Neither the mobile app nor the web frontend currently consumes any of them.**
-The mobile app makes API calls via its own internal `axios`-based `apiClient`
-(`mobile/src/services/api.ts`); the frontend has its own `src/lib/api-client.ts`.
-The TypeScript SDK is published publicly (`"publishConfig": {"access": "public"}`)
-but its correctness against the real backend API is therefore untested by any
-internal usage.
-
-Known gaps:
-- **`@payraider/sdk` (typescript):** public, but not imported by mobile or frontend.
-- **`@payraider/react`:** wraps the TypeScript SDK, also not consumed internally.
-- **`@payraider/mcp-server`:** a separate product surface (AI-agent tooling);
-  candidate for extraction into its own repository. See
-  [`sdk/mcp-server/README.md`](sdk/mcp-server/README.md).
-
-The storage library situation in mobile is intentionally kept simple:
-`react-native-mmkv` (encrypted, MMKV-based) for general key-value storage,
-`react-native-keychain` for the MMKV encryption key and auth tokens,
-and `react-native-biometrics` for biometric prompts. All three are actively used.
+MIT — see [`LICENSE`](LICENSE) for details.
 
 ## Handsoff notes
 
-<!-- handsoff-issue-2354 -->
-- #2354: 🟡 MEDIUM: Health Check Too Simple
+<!-- handsoff-issue-2883 -->
+- #2883: Notification center: unified inbox across alerts, digests and system notices
+
+<!-- handsoff-issue-3040 -->
+- #3040: GraphQL: query depth and complexity limits

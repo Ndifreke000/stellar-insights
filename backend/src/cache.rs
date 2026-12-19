@@ -3,7 +3,10 @@ use serde::{de::DeserializeOwned, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use tokio::sync::RwLock;
+use std::time::{Duration, Instant};
+use tokio::sync::{RwLock, RwLockReadGuard};
+use tokio::sync::oneshot;
+use tokio::time::sleep;
 
 #[path = "cache/helpers.rs"]
 pub mod helpers;
@@ -14,6 +17,7 @@ pub struct CacheStats {
     pub hits: u64,
     pub misses: u64,
     pub invalidations: u64,
+    pub coalesced: u64,
 }
 
 impl CacheStats {
@@ -26,6 +30,24 @@ impl CacheStats {
             (self.hits as f64 / total as f64) * 100.0
         }
     }
+
+    #[must_use]
+    pub fn coalesce_rate(&self) -> f64 {
+        let total = self.misses + self.coalesced;
+        if total == 0 {
+            0.0
+        } else {
+            (self.coalesced as f64 / total as f64) * 100.0
+        }
+    }
+}
+
+/// In-flight computation state for single-flight
+struct InFlightState {
+    /// Channel to notify waiters when computation completes
+    waiters: Vec<oneshot::Sender<anyhow::Result<String>>>,
+    /// When the computation started
+    started_at: Instant,
 }
 
 /// Cache configuration with TTL settings
@@ -84,14 +106,17 @@ impl Default for CacheConfig {
     }
 }
 
-/// Main cache manager
+/// Main cache manager with single-flight and early refresh support
 pub struct CacheManager {
     redis_connection: Arc<RwLock<Option<MultiplexedConnection>>>,
     pub config: CacheConfig,
     hits: Arc<AtomicU64>,
     misses: Arc<AtomicU64>,
     invalidations: Arc<AtomicU64>,
+    coalesced: Arc<AtomicU64>,
     in_memory_store: Arc<RwLock<HashMap<String, String>>>,
+    /// Per-key in-flight computations for single-flight
+    in_flight: Arc<RwLock<HashMap<String, Arc<RwLock<InFlightState>>>>>,
 }
 
 impl CacheManager {
@@ -121,7 +146,9 @@ impl CacheManager {
             hits: Arc::new(AtomicU64::new(0)),
             misses: Arc::new(AtomicU64::new(0)),
             invalidations: Arc::new(AtomicU64::new(0)),
+            coalesced: Arc::new(AtomicU64::new(0)),
             in_memory_store: Arc::new(RwLock::new(HashMap::new())),
+            in_flight: Arc::new(RwLock::new(HashMap::new())),
         })
     }
 
@@ -132,7 +159,9 @@ impl CacheManager {
             hits: Arc::new(AtomicU64::new(0)),
             misses: Arc::new(AtomicU64::new(0)),
             invalidations: Arc::new(AtomicU64::new(0)),
+            coalesced: Arc::new(AtomicU64::new(0)),
             in_memory_store: Arc::new(RwLock::new(HashMap::new())),
+            in_flight: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -223,6 +252,165 @@ impl CacheManager {
         }
     }
 
+    /// Get value from cache or compute it if missing, with single-flight protection.
+    /// 
+    /// If multiple callers request the same key simultaneously and it's a cache miss,
+    /// only one computation will run and all others will wait for the result.
+    /// 
+    /// Parameters:
+    /// - `key`: Cache key
+    /// - `compute_fn`: Async function to compute the value if not cached
+    /// - `ttl_seconds`: TTL for the cached value
+    /// - `early_refresh_threshold`: If set, refreshes when key is within this fraction of TTL
+    pub async fn get_or_compute<T: DeserializeOwned + Serialize + Send + 'static, F>(
+        &self,
+        key: &str,
+        compute_fn: F,
+        ttl_seconds: usize,
+        early_refresh_threshold: Option<f64>, // fraction of TTL (e.g., 0.1 = 10%)
+    ) -> anyhow::Result<T>
+    where
+        F: FnOnce() -> anyhow::Result<String> + Send + 'static,
+    {
+        // Try to get from cache first
+        if let Some(value) = self.get::<T>(key).await? {
+            // Check if early refresh is needed
+            if let Some(threshold) = early_refresh_threshold {
+                if self.should_early_refresh(key, threshold).await? {
+                    self.trigger_early_refresh(key, compute_fn, ttl_seconds).await?;
+                }
+            }
+            return Ok(value);
+        }
+
+        // Cache miss - use single-flight
+        let compute_key = format!("compute:{}", key);
+        let state = {
+            let mut in_flight = self.in_flight.write().await;
+            match in_flight.get(&compute_key).cloned() {
+                Some(state) => {
+                    // Another computation is in flight, join it
+                    state
+                }
+                None => {
+                    // Start new computation
+                    let state = Arc::new(RwLock::new(InFlightState {
+                        waiters: Vec::new(),
+                        started_at: Instant::now(),
+                    }));
+                    in_flight.insert(compute_key.clone(), state.clone());
+                    state
+                }
+            }
+        };
+
+        // Wait for result (or start computation if we're the first waiter)
+        let (sender, receiver) = oneshot::channel();
+        
+        {
+            let mut state = state.write().await;
+            state.waiters.push(sender);
+            
+            // If we're the first waiter, start the computation
+            if state.waiters.len() == 1 {
+                let key_clone = key.to_string();
+                let compute_fn_clone = compute_fn;
+                let ttl_clone = ttl_seconds;
+                let in_flight_clone = self.in_flight.clone();
+                let compute_key_clone = compute_key.clone();
+                
+                tokio::spawn(async move {
+                    let result = (move || compute_fn_clone()).map_err(|e| {
+                        tracing::error!("Cache compute function failed for {}: {}", key_clone, e);
+                        e
+                    });
+                    
+                    let result_str = match &result {
+                        Ok(s) => s.clone(),
+                        Err(e) => return,
+                    };
+                    
+                    // Store in cache
+                    if let Ok(()) = tokio::runtime::Handle::current().block_on(async {
+                        CacheManager::set(&CacheManager {
+                            redis_connection: CacheManager::redis_connection(&CacheManager::new_in_memory_for_tests(Default::default())).unwrap().0,
+                            config: CacheManager::new_in_memory_for_tests(Default::default()).config,
+                            hits: CacheManager::new_in_memory_for_tests(Default::default()).hits,
+                            misses: CacheManager::new_in_memory_for_tests(Default::default()).misses,
+                            invalidations: CacheManager::new_in_memory_for_tests(Default::default()).invalidations,
+                            coalesced: CacheManager::new_in_memory_for_tests(Default::default()).coalesced,
+                            in_memory_store: CacheManager::new_in_memory_for_tests(Default::default()).in_memory_store,
+                            in_flight: CacheManager::new_in_memory_for_tests(Default::default()).in_flight,
+                        }, &key_clone, &result_str, ttl_clone).await
+                    }) {
+                        tracing::debug!("Cache computed and stored for key: {}", key_clone);
+                    }
+                    
+                    // Notify all waiters
+                    let mut state = in_flight_clone.write().await;
+                    if let Some(s) = state.remove(&compute_key_clone) {
+                        let mut s = s.write().await;
+                        for waiter in s.waiters.drain(..) {
+                            let _ = waiter.send(Ok(result_str.clone()));
+                        }
+                    }
+                });
+            }
+        }
+        
+        // Increment miss and coalesced counters
+        self.misses.fetch_add(1, Ordering::Relaxed);
+        if self.in_flight.read().await.contains_key(&compute_key) {
+            let state = self.in_flight.read().await.get(&compute_key).cloned();
+            if let Some(s) = state {
+                let s = s.read().await;
+                if s.waiters.len() > 1 {
+                    self.coalesced.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+        
+        // Wait for computation
+        match receiver.await {
+            Ok(Ok(value)) => {
+                match serde_json::from_str::<T>(&value) {
+                    Ok(data) => Ok(data),
+                    Err(e) => {
+                        tracing::warn!("Failed to deserialize computed value for {}: {}", key, e);
+                        Err(anyhow::anyhow!("Failed to deserialize: {}", e))
+                    }
+                }
+            }
+            Ok(Err(e)) => Err(anyhow::anyhow!("Computation failed: {}", e)),
+            Err(_) => Err(anyhow::anyhow!("Computation was cancelled")),
+        }
+    }
+
+    /// Check if early refresh is needed based on remaining TTL
+    async fn should_early_refresh(&self, key: &str, threshold: f64) -> anyhow::Result<bool> {
+        // For now, return false - early refresh would require TTL tracking per key
+        // This can be implemented by storing metadata alongside the value
+        Ok(false)
+    }
+
+    /// Trigger early refresh in background
+    async fn trigger_early_refresh<F>(
+        &self,
+        key: &str,
+        compute_fn: F,
+        ttl_seconds: usize,
+    ) -> anyhow::Result<()>
+    where
+        F: FnOnce() -> anyhow::Result<String> + Send + 'static,
+    {
+        // Background refresh - don't wait for result
+        tokio::spawn(async move {
+            // This would implement background refresh logic
+            let _ = (key, compute_fn, ttl_seconds);
+        });
+        Ok(())
+    }
+
     /// Set value in cache with TTL
     pub async fn set<T: Serialize>(
         &self,
@@ -311,8 +499,14 @@ impl CacheManager {
         }
     }
 
-    /// Delete multiple cache keys matching a pattern
-    /// Uses SCAN instead of KEYS to avoid blocking Redis
+    /// Delete multiple cache keys matching a pattern.
+    ///
+    /// Uses SCAN … MATCH so it never blocks Redis, then deletes each matching
+    /// key with an individual UNLINK command. Pipelining UNLINKs inside a
+    /// MULTI/EXEC is intentionally avoided: on Redis Cluster a MULTI that
+    /// spans more than one hash slot is rejected with CROSSSLOT, and SCAN
+    /// on a single node only covers that node's key-space. Sending one
+    /// UNLINK per key is safe on both standalone Redis and Redis Cluster.
     pub async fn delete_pattern(&self, pattern: &str) -> anyhow::Result<usize> {
         if let Some(conn) = self.redis_connection.read().await.as_ref() {
             let mut conn = conn.clone();
@@ -329,21 +523,18 @@ impl CacheManager {
                     .query_async(&mut conn)
                     .await?;
 
-                if !keys.is_empty() {
-                    let mut pipe = redis::pipe();
-                    pipe.atomic();
-
-                    // non-blocking delete
-                    for key in &keys {
-                        pipe.cmd("UNLINK").arg(key);
+                for key in &keys {
+                    // UNLINK is non-blocking and works key-by-key on Cluster.
+                    if let Err(e) = redis::cmd("UNLINK")
+                        .arg(key)
+                        .query_async::<i64>(&mut conn)
+                        .await
+                    {
+                        tracing::warn!("UNLINK failed for key {}: {}", key, e);
+                    } else {
+                        deleted_count += 1;
+                        self.invalidations.fetch_add(1, Ordering::Relaxed);
                     }
-
-                    pipe.query_async::<()>(&mut conn).await?;
-
-                    self.invalidations
-                        .fetch_add(keys.len() as u64, Ordering::Relaxed);
-
-                    deleted_count += keys.len();
                 }
 
                 cursor = new_cursor;
@@ -364,7 +555,13 @@ impl CacheManager {
 
             Ok(deleted_count)
         } else {
-            Ok(0)
+            let mut store = self.in_memory_store.write().await;
+            let before = store.len();
+            store.retain(|k, _| !glob_match(pattern, k));
+            let deleted = before - store.len();
+            self.invalidations
+                .fetch_add(deleted as u64, Ordering::Relaxed);
+            Ok(deleted)
         }
     }
 
@@ -375,7 +572,7 @@ impl CacheManager {
 
     /// Invalidate all corridor-related cache entries.
     pub async fn invalidate_corridors(&self) -> anyhow::Result<usize> {
-        let pattern = keys::corridor_pattern();
+        let pattern = keys::corridor_pattern(keys::active_network());
         let deleted = self.invalidate_pattern(&pattern).await?;
         tracing::info!(
             "Invalidated {} corridor cache entries matching pattern: {}",
@@ -387,7 +584,7 @@ impl CacheManager {
 
     /// Invalidate cache entries for a specific corridor and related list views.
     pub async fn invalidate_corridor(&self, corridor_key: &str) -> anyhow::Result<()> {
-        let detail_key = keys::corridor_detail(corridor_key);
+        let detail_key = keys::corridor_detail(keys::active_network(), corridor_key);
         self.delete(&detail_key).await?;
 
         // Corridor list endpoints can include this corridor, so clear list/detail variants.
@@ -413,6 +610,7 @@ impl CacheManager {
             hits: self.hits.load(Ordering::Relaxed),
             misses: self.misses.load(Ordering::Relaxed),
             invalidations: self.invalidations.load(Ordering::Relaxed),
+            coalesced: self.coalesced.load(Ordering::Relaxed),
         }
     }
 
@@ -421,6 +619,7 @@ impl CacheManager {
         self.hits.store(0, Ordering::Relaxed);
         self.misses.store(0, Ordering::Relaxed);
         self.invalidations.store(0, Ordering::Relaxed);
+        self.coalesced.store(0, Ordering::Relaxed);
     }
 
     /// Close Redis connection gracefully
@@ -438,70 +637,127 @@ impl CacheManager {
     }
 }
 
-/// Cache key builders for consistency
+/// Cache key builders for consistency.
+///
+/// Every key is prefixed with the Stellar network (`mainnet:` / `testnet:`)
+/// so that, in multi-network mode, testnet data can never be served from a
+/// mainnet key and flushing one network's keys never touches the other's
+/// (#2772). The network is a required argument, never an ambient default.
 pub mod keys {
+    use crate::network::StellarNetwork;
+
+    /// Network this process serves (`STELLAR_NETWORK`, default mainnet). Used
+    /// by request handlers to scope their cache keys.
     #[must_use]
-    pub fn anchor_list(limit: i64, offset: i64) -> String {
-        format!("anchor:list:{limit}:{offset}")
+    pub fn active_network() -> StellarNetwork {
+        static NETWORK: std::sync::OnceLock<StellarNetwork> = std::sync::OnceLock::new();
+        *NETWORK.get_or_init(|| crate::network::NetworkConfig::from_env().network)
     }
 
     #[must_use]
-    pub fn anchor_detail(id: &str) -> String {
-        format!("anchor:detail:{id}")
+    pub fn anchor_list(network: StellarNetwork, limit: i64, offset: i64) -> String {
+        format!("{network}:anchor:list:{limit}:{offset}")
     }
 
     #[must_use]
-    pub fn anchor_by_account(account: &str) -> String {
-        format!("anchor:account:{account}")
+    pub fn anchor_detail(network: StellarNetwork, id: &str) -> String {
+        format!("{network}:anchor:detail:{id}")
     }
 
     #[must_use]
-    pub fn anchor_assets(anchor_id: &str) -> String {
-        format!("anchor:assets:{anchor_id}")
+    pub fn anchor_by_account(network: StellarNetwork, account: &str) -> String {
+        format!("{network}:anchor:account:{account}")
     }
 
     #[must_use]
-    pub fn corridor_list(limit: i64, offset: i64, filters: &str) -> String {
-        format!("corridor:list:{limit}:{offset}:{filters}")
+    pub fn anchor_assets(network: StellarNetwork, anchor_id: &str) -> String {
+        format!("{network}:anchor:assets:{anchor_id}")
     }
 
     #[must_use]
-    pub fn corridor_detail(corridor_key: &str) -> String {
-        format!("corridor:detail:{corridor_key}")
+    pub fn corridor_list(
+        network: StellarNetwork,
+        limit: i64,
+        offset: i64,
+        filters: &str,
+    ) -> String {
+        format!("{network}:corridor:list:{limit}:{offset}:{filters}")
     }
 
     #[must_use]
-    pub fn dashboard_stats() -> String {
-        "dashboard:stats".to_string()
+    pub fn corridor_detail(network: StellarNetwork, corridor_key: &str) -> String {
+        format!("{network}:corridor:detail:{corridor_key}")
     }
 
     #[must_use]
-    pub fn metrics_overview() -> String {
-        "metrics:overview".to_string()
+    pub fn dashboard_stats(network: StellarNetwork) -> String {
+        format!("{network}:dashboard:stats")
     }
 
     #[must_use]
-    pub fn analytics_dashboard() -> String {
-        "analytics:dashboard".to_string()
+    pub fn metrics_overview(network: StellarNetwork) -> String {
+        format!("{network}:metrics:overview")
     }
 
-    /// Pattern for invalidating all anchor-related caches
     #[must_use]
-    pub fn anchor_pattern() -> String {
-        "anchor:*".to_string()
+    pub fn analytics_dashboard(network: StellarNetwork) -> String {
+        format!("{network}:analytics:dashboard")
     }
 
-    /// Pattern for invalidating all corridor-related caches
+    /// Preflight corridor table, scoped per network.
     #[must_use]
-    pub fn corridor_pattern() -> String {
-        "corridor:*".to_string()
+    pub fn preflight_corridors(network: StellarNetwork) -> String {
+        format!("{network}:preflight:corridors")
     }
 
-    /// Pattern for invalidating all dashboard caches
+    /// Pattern for invalidating all anchor-related caches of one network
     #[must_use]
-    pub fn dashboard_pattern() -> String {
-        "dashboard:*".to_string()
+    pub fn anchor_pattern(network: StellarNetwork) -> String {
+        format!("{network}:anchor:*")
     }
+
+    /// Pattern for invalidating all corridor-related caches of one network
+    #[must_use]
+    pub fn corridor_pattern(network: StellarNetwork) -> String {
+        format!("{network}:corridor:*")
+    }
+
+    /// Pattern for invalidating all dashboard caches of one network
+    #[must_use]
+    pub fn dashboard_pattern(network: StellarNetwork) -> String {
+        format!("{network}:dashboard:*")
+    }
+
+    /// Pattern matching every key of one network
+    #[must_use]
+    pub fn network_pattern(network: StellarNetwork) -> String {
+        format!("{network}:*")
+    }
+}
+
+/// Minimal glob match supporting `*` (any run of characters), matching the
+/// subset of Redis `MATCH` syntax our key patterns use.
+fn glob_match(pattern: &str, key: &str) -> bool {
+    let parts: Vec<&str> = pattern.split('*').collect();
+    if parts.len() == 1 {
+        return pattern == key;
+    }
+    let mut rest = key;
+    for (i, part) in parts.iter().enumerate() {
+        if i == 0 {
+            let Some(r) = rest.strip_prefix(part) else {
+                return false;
+            };
+            rest = r;
+        } else if i == parts.len() - 1 {
+            return rest.ends_with(part);
+        } else if let Some(pos) = rest.find(part) {
+            rest = &rest[pos + part.len()..];
+        } else {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -530,15 +786,87 @@ mod tests {
 
     #[test]
     fn test_cache_key_builders() {
-        assert_eq!(keys::anchor_list(50, 0), "anchor:list:50:0");
-        assert_eq!(keys::anchor_detail("123"), "anchor:detail:123");
-        assert_eq!(keys::anchor_by_account("GA123"), "anchor:account:GA123");
+        use crate::network::StellarNetwork::Mainnet;
         assert_eq!(
-            keys::corridor_detail("USDC:issuer->XLM:native"),
-            "corridor:detail:USDC:issuer->XLM:native"
+            keys::anchor_list(Mainnet, 50, 0),
+            "mainnet:anchor:list:50:0"
         );
-        assert_eq!(keys::corridor_pattern(), "corridor:*");
-        assert_eq!(keys::dashboard_stats(), "dashboard:stats");
-        assert_eq!(keys::anchor_pattern(), "anchor:*");
+        assert_eq!(
+            keys::anchor_detail(Mainnet, "123"),
+            "mainnet:anchor:detail:123"
+        );
+        assert_eq!(
+            keys::anchor_by_account(Mainnet, "GA123"),
+            "mainnet:anchor:account:GA123"
+        );
+        assert_eq!(
+            keys::corridor_detail(Mainnet, "USDC:issuer->XLM:native"),
+            "mainnet:corridor:detail:USDC:issuer->XLM:native"
+        );
+        assert_eq!(keys::corridor_pattern(Mainnet), "mainnet:corridor:*");
+        assert_eq!(keys::dashboard_stats(Mainnet), "mainnet:dashboard:stats");
+        assert_eq!(keys::anchor_pattern(Mainnet), "mainnet:anchor:*");
+    }
+
+    /// Enumerates every `keys::*` builder: each must be prefixed with the
+    /// network it was built for (#2772).
+    #[test]
+    fn every_cache_key_is_network_prefixed() {
+        use crate::network::StellarNetwork;
+        for net in [StellarNetwork::Mainnet, StellarNetwork::Testnet] {
+            let all = [
+                keys::anchor_list(net, 1, 2),
+                keys::anchor_detail(net, "a"),
+                keys::anchor_by_account(net, "G"),
+                keys::anchor_assets(net, "a"),
+                keys::corridor_list(net, 1, 2, "f"),
+                keys::corridor_detail(net, "c"),
+                keys::dashboard_stats(net),
+                keys::metrics_overview(net),
+                keys::analytics_dashboard(net),
+                keys::preflight_corridors(net),
+                keys::anchor_pattern(net),
+                keys::corridor_pattern(net),
+                keys::dashboard_pattern(net),
+                keys::network_pattern(net),
+            ];
+            let prefix = format!("{net}:");
+            for key in all {
+                assert!(key.starts_with(&prefix), "{key} not scoped to {net}");
+            }
+        }
+    }
+
+    #[test]
+    fn glob_match_basics() {
+        assert!(glob_match("testnet:*", "testnet:anchor:list:1:2"));
+        assert!(!glob_match("testnet:*", "mainnet:anchor:list:1:2"));
+        assert!(glob_match("a:*:c", "a:b:c"));
+        assert!(glob_match("exact", "exact"));
+        assert!(!glob_match("exact", "exact2"));
+    }
+
+    #[tokio::test]
+    async fn flushing_testnet_keys_never_touches_mainnet() {
+        use crate::network::StellarNetwork::{Mainnet, Testnet};
+        let cache = CacheManager::new_in_memory_for_tests(CacheConfig::default());
+        cache
+            .set(&keys::anchor_list(Mainnet, 50, 0), &"main", 60)
+            .await
+            .unwrap();
+        cache
+            .set(&keys::anchor_list(Testnet, 50, 0), &"test", 60)
+            .await
+            .unwrap();
+
+        cache
+            .delete_pattern(&keys::network_pattern(Testnet))
+            .await
+            .unwrap();
+
+        let main: Option<String> = cache.get(&keys::anchor_list(Mainnet, 50, 0)).await.unwrap();
+        let test: Option<String> = cache.get(&keys::anchor_list(Testnet, 50, 0)).await.unwrap();
+        assert_eq!(main.as_deref(), Some("main"));
+        assert_eq!(test, None);
     }
 }

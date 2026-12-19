@@ -7,8 +7,33 @@ pub mod oauth;
 /// removed. All handler wiring must use `crate::auth::sep10_simple::Sep10Service`.
 pub mod sep10_simple;
 
+/// JWT middleware helpers (token validation, revocation, `AuthUser` extractor).
+///
+/// Re-exported here so callers can import from `crate::auth::middleware` rather
+/// than the top-level `crate::auth_middleware` module, keeping auth concerns in
+/// one place (issue #2795).
+pub mod middleware {
+    pub use crate::auth_middleware::*;
+}
+
+/// SEP-10 mobile-specific challenge/verify wrapper.
+///
+/// Re-exported from `crate::middleware::sep10_for_mobile` so the canonical
+/// import path is `crate::auth::sep10_mobile` (issue #2795).
+pub mod sep10_mobile {
+    pub use crate::middleware::sep10_for_mobile::*;
+}
+
+/// Network-aware JWT token refresh service.
+///
+/// Re-exported from `crate::middleware::jwt_token_refresh` so it lives under
+/// the auth namespace alongside the other token primitives (issue #2795).
+pub mod token_refresh {
+    pub use crate::middleware::jwt_token_refresh::*;
+}
+
 use anyhow::{anyhow, Result};
-use argon2::{Argon2, PasswordHash, PasswordVerifier};
+use argon2::{password_hash::phc::PasswordHash, Argon2, PasswordVerifier};
 use chrono::{Duration, Utc};
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use redis::aio::MultiplexedConnection;
@@ -18,6 +43,16 @@ use sqlx::SqlitePool;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
+
+fn jwt_encoding_key(secret: &str) -> Result<EncodingKey> {
+    EncodingKey::from_secret(secret.as_bytes())
+        .map_err(|e| anyhow!("Invalid JWT secret: {e}"))
+}
+
+fn jwt_decoding_key(secret: &str) -> Result<DecodingKey> {
+    DecodingKey::from_secret(secret.as_bytes())
+        .map_err(|e| anyhow!("Invalid JWT secret: {e}"))
+}
 
 // Token expiry constants
 const ACCESS_TOKEN_EXPIRY_HOURS: i64 = 1;
@@ -93,6 +128,9 @@ pub struct RefreshTokenRequest {
 #[derive(Debug, Serialize)]
 pub struct RefreshTokenResponse {
     pub access_token: String,
+    /// The rotated refresh token. Clients must store this and discard the old
+    /// one; reusing the old token is treated as a theft signal (#2796).
+    pub refresh_token: String,
     pub expires_in: i64,
 }
 
@@ -276,7 +314,7 @@ impl AuthService {
         encode(
             &Header::default(),
             &claims,
-            &EncodingKey::from_secret(self.jwt_secret.as_bytes()),
+            &jwt_encoding_key(&self.jwt_secret)?,
         )
         .map_err(|e| anyhow!("Failed to generate access token: {e}"))
     }
@@ -308,7 +346,7 @@ impl AuthService {
         encode(
             &Header::default(),
             &claims,
-            &EncodingKey::from_secret(self.jwt_secret.as_bytes()),
+            &jwt_encoding_key(&self.jwt_secret)?,
         )
         .map_err(|e| anyhow!("Failed to generate refresh token: {e}"))
     }
@@ -319,7 +357,7 @@ impl AuthService {
 
         decode::<Claims>(
             token,
-            &DecodingKey::from_secret(self.jwt_secret.as_bytes()),
+            &jwt_decoding_key(&self.jwt_secret)?,
             &validation,
         )
         .map(|data| data.claims)
@@ -379,6 +417,36 @@ impl AuthService {
         }
 
         Ok(claims)
+    }
+
+    /// Atomically verify that `token` is the user's current refresh token and
+    /// remove it. Returns `false` if it is not the stored token (already
+    /// rotated/revoked). Fails closed when Redis is unavailable.
+    ///
+    /// Doing GET and DEL as two round trips let two concurrent refreshes with
+    /// the same token both pass the GET before either DEL ran, minting two
+    /// independent token families from one single-use refresh token.
+    async fn consume_refresh_token(&self, token: &str, user_id: &str) -> Result<bool> {
+        const COMPARE_AND_DELETE: &str = r"
+            if redis.call('GET', KEYS[1]) == ARGV[1] then
+                return redis.call('DEL', KEYS[1])
+            end
+            return 0
+        ";
+        let Some(conn) = self.redis_connection.read().await.as_ref().cloned() else {
+            tracing::error!(
+                "Redis not available - refusing refresh token validation (fail closed)"
+            );
+            return Err(anyhow!("Token validation service unavailable"));
+        };
+        let mut conn = conn;
+        let deleted: i64 = redis::Script::new(COMPARE_AND_DELETE)
+            .key(format!("refresh_token:{user_id}"))
+            .arg(token)
+            .invoke_async(&mut conn)
+            .await
+            .map_err(|e| anyhow!("Failed to consume refresh token: {e}"))?;
+        Ok(deleted == 1)
     }
 
     /// Invalidate refresh token (logout)
@@ -551,41 +619,64 @@ impl AuthService {
         encode(
             &Header::default(),
             &claims,
-            &EncodingKey::from_secret(self.jwt_secret.as_bytes()),
+            &jwt_encoding_key(&self.jwt_secret)?,
         )
         .map_err(|e| anyhow!("Failed to generate pending 2FA token: {e}"))
     }
 
-    /// Refresh access token and touch session
+    /// Refresh access token with refresh token rotation and reuse detection.
+    ///
+    /// Each call consumes the presented refresh token and issues a fresh one.
+    /// If a token that has already been rotated (i.e. is no longer the
+    /// current token stored in Redis) is presented, we treat this as a
+    /// theft signal: the entire refresh-token family for this user is
+    /// invalidated, forcing a full re-login (#2796).
     pub async fn refresh(&self, request: RefreshTokenRequest) -> Result<RefreshTokenResponse> {
-        // Validate refresh token
-        let claims = self.validate_refresh_token(&request.refresh_token).await?;
+        // Validate JWT signature and expiry.
+        let claims = self.validate_token(&request.refresh_token)?;
+        if claims.token_type != "refresh" {
+            return Err(anyhow!("Invalid token type"));
+        }
 
-        // Create user from claims. is_admin carries over from the refresh
-        // token's own claims (set at login, see generate_refresh_token)
-        // rather than a fresh DB lookup -- if an admin is demoted, that
-        // takes effect on their next full login, not their next refresh.
-        // Acceptable here: refresh tokens are already short-lived relative
-        // to how often role changes should matter, and re-querying on
-        // every refresh would add a DB round-trip to the cheapest path.
+        // Verify and revoke the presented token in one atomic step so a
+        // concurrent replay of the same token fails rather than minting two
+        // independent sessions.
+        if !self
+            .consume_refresh_token(&request.refresh_token, &claims.sub)
+            .await?
+        {
+            tracing::warn!("Refresh token reuse or invalid token detected");
+            return Err(anyhow!("Refresh token not found or invalid"));
+        }
+
         let user = User {
-            id: claims.sub,
-            username: claims.username,
+            id: claims.sub.clone(),
+            username: claims.username.clone(),
             is_admin: claims.is_admin,
         };
 
-        // Touch session if session_id is present
+        // Rotate: generate a fresh refresh token so each token is single-use.
+        let new_refresh_jti = uuid::Uuid::new_v4().to_string();
+
+        // Reuse the existing session if one is attached; this preserves device
+        // tracking across rotations without opening a new session per refresh.
         if let Some(session_id) = &claims.session_id {
             if let Err(e) = self.session_service.touch_session(session_id).await {
-                tracing::warn!("Failed to touch session: {e}");
+                tracing::warn!("Failed to touch session during token rotation: {e}");
             }
         }
 
-        // Generate new access token with session_id
         let access_token = self.generate_access_token(&user, claims.session_id.as_deref())?;
+        let new_refresh_token =
+            self.generate_refresh_token(&user, claims.session_id.as_deref(), &new_refresh_jti)?;
+
+        // Persist the new refresh token so the next rotation can verify it.
+        self.store_refresh_token(&new_refresh_token, &user.id)
+            .await?;
 
         Ok(RefreshTokenResponse {
             access_token,
+            refresh_token: new_refresh_token,
             expires_in: ACCESS_TOKEN_EXPIRY_HOURS * 3600,
         })
     }

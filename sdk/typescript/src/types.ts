@@ -7,10 +7,12 @@ export interface PayRaiderConfig {
   accessToken?: string;
   /** Override base URL (default: https://api.payraider.io) */
   baseUrl?: string;
-  /** Max retry attempts on 429/5xx (default: 3) */
+  /** Max retries on network errors and 429/502/503/504, idempotent methods only (default: 3) */
   maxRetries?: number;
-  /** Initial retry delay in ms (default: 500) */
+  /** Base delay in ms for full-jitter backoff (default: 500) */
   retryDelay?: number;
+  /** Cap on any single retry delay in ms; a longer Retry-After is not waited out (default: 30000) */
+  maxRetryDelay?: number;
   /** Request timeout in ms (default: 30000) */
   timeout?: number;
 }
@@ -49,24 +51,41 @@ export interface PlatformInfo {
 // ─── Pagination ───────────────────────────────────────────────────────────────
 
 export interface PaginationParams {
+  /** Deprecated page number; prefer `cursor`. */
   page?: number;
   limit?: number;
   sort?: string;
   order?: "asc" | "desc";
   /** Opaque cursor from a previous response's `pagination.next_cursor`. */
   cursor?: string;
-  /** Deprecated offset pagination; prefer `cursor`. */
+  /** Deprecated offset paging; prefer `cursor`. */
   offset?: number;
+}
+
+/** Mirrors the backend `PageMeta` envelope included in every list response. */
+export interface PageMeta {
+  limit: number;
+  total: number | null;
+  has_next: boolean;
+  has_prev: boolean;
+  next_cursor: string | null;
+  prev_cursor: string | null;
+  /** Deprecated; null for cursor-paged endpoints such as contract events. */
+  offset: number | null;
+  next_offset: number | null;
+  prev_offset: number | null;
+}
+
+export interface PageLinks {
+  self: string;
+  next: string | null;
+  prev: string | null;
 }
 
 export interface PaginatedResponse<T> {
   data: T[];
-  pagination: {
-    page: number;
-    limit: number;
-    total: number;
-    pages: number;
-  };
+  pagination: PageMeta;
+  links?: PageLinks;
 }
 
 // ─── Error ────────────────────────────────────────────────────────────────────
@@ -176,10 +195,19 @@ export interface PreflightRequest {
 export type PreflightDecision = "proceed" | "caution" | "hold" | "unknown";
 export type PreflightCheckStatus = "pass" | "warn" | "fail";
 
+/** Machine-readable reason a preflight check did not pass. */
+export type PreflightReasonCode =
+  | "LOW_SUCCESS_RATE"
+  | "THIN_LIQUIDITY"
+  | "SMALL_SAMPLE"
+  | "UNKNOWN_CORRIDOR";
+
 export interface PreflightCheck {
   name: "success_rate" | "liquidity" | "sample_size" | "health_score";
   status: PreflightCheckStatus;
   detail: string;
+  /** Present when the server reports a machine-readable reason. */
+  code?: PreflightReasonCode;
 }
 
 export interface PreflightCorridor {
@@ -211,6 +239,27 @@ export interface PreflightResponse {
   checks: PreflightCheck[];
   /** Healthier corridors to the same destination asset, best first. */
   alternatives: PreflightCorridor[];
+  evaluated_at: string;
+}
+
+export interface PreflightItemError {
+  /** "INVALID_ASSET" | "INVALID_AMOUNT" | "INVALID_THRESHOLD" */
+  code: string;
+  message: string;
+}
+
+/** Outcome for one batch item. Exactly one of `result` and `error` is set. */
+export interface PreflightBatchItem {
+  /** Position of the item in the request. */
+  index: number;
+  result: PreflightResponse | null;
+  error: PreflightItemError | null;
+}
+
+export interface PreflightBatchResponse {
+  /** One entry per requested payment, in request order. */
+  results: PreflightBatchItem[];
+  /** Every item is scored against the same corridor snapshot. */
   evaluated_at: string;
 }
 
@@ -341,6 +390,35 @@ export interface VerifiedAsset {
   asset_issuer: string;
   verified: boolean;
   verification_date?: string;
+}
+
+// ─── Contract Events ─────────────────────────────────────────────────────────
+
+/** Indexed smart-contract event as returned by `/api/analytics/contract-events`. */
+export interface ContractEvent {
+  id: string;
+  contract_id: string;
+  event_type: string;
+  epoch?: number | null;
+  hash?: string | null;
+  timestamp?: number | null;
+  ledger: number;
+  transaction_hash: string;
+  created_at: string;
+  verification_status?: string | null;
+  op_index: number;
+  event_index: number;
+}
+
+/** Query parameters accepted by the contract-events list endpoint. */
+export interface ContractEventListParams {
+  /** Page size; the backend clamps this to 1..=1000. */
+  limit?: number;
+  /** Opaque cursor from a previous response's `pagination.next_cursor`. */
+  cursor?: string;
+  event_type?: string;
+  verification_status?: string;
+  contract_ids?: string[];
 }
 
 // ─── Soroban Contract Types ───────────────────────────────────────────────

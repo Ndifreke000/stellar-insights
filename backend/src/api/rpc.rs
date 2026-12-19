@@ -18,6 +18,23 @@ pub struct PaginationQuery {
     #[serde(default = "default_limit")]
     pub limit: u32,
     pub cursor: Option<String>,
+    /// Optional asset code filter (e.g. `USDC` or `XLM`).
+    pub asset_code: Option<String>,
+    /// Optional status filter (`successful` or `failed`).
+    pub status: Option<String>,
+    /// Optional free-text search across transaction hash, source, and destination.
+    pub search: Option<String>,
+    /// Optional sort direction (`desc` default, or `asc`).
+    pub sort_order: Option<String>,
+}
+
+fn bad_request(message: &str) -> (StatusCode, Json<ErrorResponse>) {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(ErrorResponse {
+            error: message.to_string(),
+        }),
+    )
 }
 
 const fn default_limit() -> u32 {
@@ -125,11 +142,71 @@ pub async fn get_payments(
         ));
     }
     match client.fetch_payments(limit, cursor).await {
-        Ok(payments) => {
+        Ok(mut payments) => {
             // Results are newest-first; a full page means older records may remain.
+            // Derive next_cursor from the unfiltered Horizon page so cursor
+            // advancement stays monotonic even when client filters narrow rows.
             let next_cursor = (payments.len() as u32 >= limit)
                 .then(|| payments.last().map(|p| p.paging_token.clone()))
                 .flatten();
+
+            if let Some(asset_code) = params
+                .asset_code
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let wanted = asset_code.to_ascii_lowercase();
+                payments.retain(|p| {
+                    let code = if p.asset_type == "native" {
+                        "xlm".to_string()
+                    } else {
+                        p.get_asset_code().unwrap_or_default().to_ascii_lowercase()
+                    };
+                    code.contains(&wanted)
+                });
+            }
+
+            if let Some(status) = params
+                .status
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if status.eq_ignore_ascii_case("successful") {
+                    payments.retain(crate::rpc::Payment::succeeded);
+                } else if status.eq_ignore_ascii_case("failed") {
+                    payments.retain(|p| !p.succeeded());
+                }
+            }
+
+            if let Some(search) = params
+                .search
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let q = search.to_ascii_lowercase();
+                payments.retain(|p| {
+                    p.transaction_hash.to_ascii_lowercase().contains(&q)
+                        || p.from
+                            .as_deref()
+                            .is_some_and(|s| s.to_ascii_lowercase().contains(&q))
+                        || p.to
+                            .as_deref()
+                            .is_some_and(|s| s.to_ascii_lowercase().contains(&q))
+                        || p.id.to_ascii_lowercase().contains(&q)
+                });
+            }
+
+            if params
+                .sort_order
+                .as_deref()
+                .is_some_and(|dir| dir.eq_ignore_ascii_case("asc"))
+            {
+                payments.reverse();
+            }
+
             Ok(Json(
                 PaginatedResponse::from_tokens(payments, i64::from(limit), next_cursor, None)
                     .with_links(&uri),
@@ -164,10 +241,13 @@ pub async fn get_account_payments(
     Path(account_id): Path<String>,
     Query(params): Query<PaginationQuery>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
-    match client
-        .fetch_account_payments(&account_id, params.limit)
-        .await
-    {
+    // account_id is interpolated into the upstream Horizon URL path, so it
+    // must be a well-formed account address (no '/', '?', '..' etc.).
+    if crate::validation::validate_stellar_address(&account_id).is_err() {
+        return Err(bad_request("The account id is not a valid Stellar address"));
+    }
+    let limit = params.limit.clamp(1, MAX_HORIZON_LIMIT);
+    match client.fetch_account_payments(&account_id, limit).await {
         Ok(payments) => Ok(Json(payments)),
         Err(e) => Err((
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -197,8 +277,15 @@ pub async fn get_trades(
     State(client): State<Arc<StellarRpcClient>>,
     Query(params): Query<PaginationQuery>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
-    let cursor = params.cursor.as_deref();
-    match client.fetch_trades(params.limit, cursor).await {
+    // Same guards as get_payments: Horizon rejects limit > 200 (which we
+    // would surface as a 500), and a non-numeric cursor could smuggle extra
+    // query parameters into the upstream URL.
+    let limit = params.limit.clamp(1, MAX_HORIZON_LIMIT);
+    let cursor = params.cursor.as_deref().filter(|c| !c.is_empty());
+    if cursor.is_some_and(|c| !c.bytes().all(|b| b.is_ascii_digit() || b == b'-')) {
+        return Err(bad_request("The pagination cursor is invalid"));
+    }
+    match client.fetch_trades(limit, cursor).await {
         Ok(trades) => Ok(Json(trades)),
         Err(e) => Err((
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -246,7 +333,11 @@ pub async fn get_order_book(
     };
 
     match client
-        .fetch_order_book(&selling_asset, &buying_asset, params.limit)
+        .fetch_order_book(
+            &selling_asset,
+            &buying_asset,
+            params.limit.clamp(1, MAX_HORIZON_LIMIT),
+        )
         .await
     {
         Ok(order_book) => Ok(Json(order_book)),
