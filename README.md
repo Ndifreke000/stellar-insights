@@ -14,24 +14,19 @@ Stellar Insights is a platform for analyzing Stellar network data, providing ins
 The `contracts/` workspace builds and tests only the live, deployed contracts. Legacy contracts that are no longer deployed are kept for reference under `contracts/archive/` and are excluded from the Cargo workspace, so `cargo test --workspace` does not build or test them. See [`contracts/archive/README.md`](contracts/archive/README.md) for details.
 
 ```bash
-cd contracts && cargo test --workspace
+cd contracts
+cargo test --workspace
 ```
 
-## Stellar TOML Fetching
+## Transaction builder signing safety
 
-When resolving anchor metadata from remote `stellar.toml` files, the backend enforces bounded fetches to protect workers from oversized or slow responses:
+The transaction builder (`/transactions/builder`) shows a decoded preview of the built transaction before anything is signed. The preview renders the transaction XDR as human-readable operations and highlights the network, fee, and destination so users can verify exactly what they are about to sign. Signing is blocked until the user explicitly confirms the preview matches the intended transaction.
 
-- **Body size cap:** responses larger than 100 KB are rejected.
-- **Timeouts:** short connect and read timeouts are applied to every remote fetch.
-- **Caching:** `Cache-Control: max-age` is honored, clamped between a minimum and maximum TTL so stale or overly aggressive caching is avoided.
+## Performance budgets
 
-## RPC Provider Selection
+Frontend JavaScript bundle sizes are enforced per route in CI by `.github/workflows/performance-budget.yml`. The workflow compares built route bundles against the configured budgets and fails when a route exceeds its limit. Pull requests also receive a bundle-size diff report so regressions are visible during review.
 
-The backend's RPC provider pool scores providers by health instead of selecting them round-robin:
-
-- **EWMA metrics:** each provider tracks an exponentially weighted moving average of latency and error rate.
-- **Weighted selection:** healthy, low-latency providers receive proportionally more traffic; slow or failing providers are deprioritized.
-- **Observability:** per-provider health metrics (latency, error rate, weight) are exposed for monitoring.
+Heavy chart libraries are loaded lazily so they do not inflate the initial JavaScript payload for routes that do not need them.
 
 ## Cost Calculator
 

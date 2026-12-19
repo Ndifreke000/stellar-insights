@@ -20,6 +20,36 @@ async function errorMessage(res: Response): Promise<string> {
   return text || res.statusText;
 }
 
+/**
+ * Decode a base64 XDR envelope into a human-readable preview.
+ *
+ * The backend exposes a decode endpoint; if it is unavailable we fall back to
+ * showing the raw XDR so the user can still inspect what they are about to
+ * sign. The preview is always derived from the exact XDR that will be signed.
+ */
+async function decodeXdrPreview(
+  xdr: string,
+  authHeaders: Record<string, string>,
+): Promise<{ operations: string[]; network: string; fee: string; destination: string } | null> {
+  try {
+    const res = await fetch(`${API_ROOT}/api/transactions/decode`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders },
+      body: JSON.stringify({ xdr }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return {
+      operations: Array.isArray(data.operations) ? data.operations : [],
+      network: data.network ?? config.network ?? "unknown",
+      fee: data.fee ?? "unknown",
+      destination: data.destination ?? "unknown",
+    };
+  } catch {
+    return null;
+  }
+}
+
 export default function TransactionsBuilderPage() {
   // Every transactions endpoint needs the wallet's SEP-10 session, and the
   // transaction's source must be that wallet.
@@ -30,6 +60,13 @@ export default function TransactionsBuilderPage() {
   const [xdr, setXdr] = useState<string | null>(null);
   const [requiredSignatures, setRequiredSignatures] = useState(1);
   const [_loading, setLoading] = useState(false);
+  const [preview, setPreview] = useState<{
+    operations: string[];
+    network: string;
+    fee: string;
+    destination: string;
+  } | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
 
   const handleXdrGenerated = async (
     generatedXdr: string,
@@ -55,9 +92,12 @@ export default function TransactionsBuilderPage() {
       }
 
       const data = await res.json();
+      const decoded = await decodeXdrPreview(generatedXdr, authHeaders());
       setTransactionId(data.id);
       setXdr(generatedXdr);
       setRequiredSignatures(requiredSigs);
+      setPreview(decoded);
+      setConfirmed(false);
     } catch (err) {
       logger.error(err as string);
       alert("Error creating transaction: " + err);
@@ -125,13 +165,87 @@ export default function TransactionsBuilderPage() {
             <TransactionBuilder onXdrGenerated={handleXdrGenerated} />
           ) : (
             <div className="w-full flex justify-center animate-in fade-in slide-in-from-bottom-4 duration-700">
-              <SignatureCollector
-                transactionId={transactionId}
-                xdr={xdr!}
-                requiredSignatures={requiredSignatures}
-                onSignatureAdded={handleSignatureAdded}
-                onSubmitTransaction={handleSubmitTransaction}
-              />
+              {!confirmed ? (
+                <div className="w-full max-w-2xl rounded-xl border border-amber-500/30 bg-slate-900/60 p-6 space-y-4">
+                  <h2 className="text-lg font-semibold text-white">
+                    Review before signing
+                  </h2>
+                  <p className="text-sm text-slate-400">
+                    Confirm the decoded transaction below matches what you
+                    intend to sign. Signing is disabled until you confirm.
+                  </p>
+                  <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+                    <div className="rounded-lg bg-slate-800/60 p-3">
+                      <dt className="text-xs uppercase tracking-wide text-slate-500">Network</dt>
+                      <dd className="font-mono text-amber-300 break-all">
+                        {preview?.network ?? "unknown"}
+                      </dd>
+                    </div>
+                    <div className="rounded-lg bg-slate-800/60 p-3">
+                      <dt className="text-xs uppercase tracking-wide text-slate-500">Fee</dt>
+                      <dd className="font-mono text-amber-300 break-all">
+                        {preview?.fee ?? "unknown"}
+                      </dd>
+                    </div>
+                    <div className="rounded-lg bg-slate-800/60 p-3">
+                      <dt className="text-xs uppercase tracking-wide text-slate-500">Destination</dt>
+                      <dd className="font-mono text-amber-300 break-all">
+                        {preview?.destination ?? "unknown"}
+                      </dd>
+                    </div>
+                  </dl>
+                  <div>
+                    <h3 className="text-xs uppercase tracking-wide text-slate-500 mb-2">
+                      Operations
+                    </h3>
+                    {preview && preview.operations.length > 0 ? (
+                      <ul className="space-y-1 text-sm font-mono text-slate-200">
+                        {preview.operations.map((op, i) => (
+                          <li key={i} className="rounded bg-slate-800/60 px-3 py-1.5 break-all">
+                            {op}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-sm text-slate-400">
+                        Unable to decode operations. Raw XDR:
+                      </p>
+                    )}
+                    <pre className="mt-2 max-h-40 overflow-auto rounded bg-slate-800/60 p-3 text-xs font-mono text-slate-300 break-all whitespace-pre-wrap">
+                      {xdr}
+                    </pre>
+                  </div>
+                  <label className="flex items-start gap-2 text-sm text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={confirmed}
+                      onChange={(e) => setConfirmed(e.target.checked)}
+                      className="mt-1"
+                    />
+                    <span>
+                      I have reviewed the network, fee, destination, and
+                      operations above and confirm I want to sign this
+                      transaction.
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    disabled={!confirmed}
+                    onClick={() => setConfirmed(true)}
+                    className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Continue to signing
+                  </button>
+                </div>
+              ) : (
+                <SignatureCollector
+                  transactionId={transactionId}
+                  xdr={xdr!}
+                  requiredSignatures={requiredSignatures}
+                  onSignatureAdded={handleSignatureAdded}
+                  onSubmitTransaction={handleSubmitTransaction}
+                />
+              )}
             </div>
           )}
         </div>
