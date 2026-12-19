@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { useRouter } from "@/i18n/navigation";
 import {
   Anchor,
@@ -25,6 +25,11 @@ interface AnchorTableProps {
 
 type SortField = "name" | "reliability_score" | "failure_rate" | "total_transactions";
 type SortOrder = "asc" | "desc";
+
+// Virtualization constants
+const ROW_HEIGHT = 64;
+const OVERSCAN = 5;
+const VIRTUALIZE_THRESHOLD = 50;
 
 // Map backend status to display status
 const mapBackendStatus = (backendStatus: string): string => {
@@ -62,6 +67,11 @@ const AnchorTable: React.FC<AnchorTableProps> = ({ anchors, loading = false }) =
   const router = useRouter();
   const [sortField, setSortField] = useState<SortField>("reliability_score");
   const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
+
+  // Virtualization state
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(600);
 
   // Handle sorting
   const handleSort = (field: SortField) => {
@@ -112,6 +122,43 @@ const AnchorTable: React.FC<AnchorTableProps> = ({ anchors, loading = false }) =
         : (bValue as number) - (aValue as number);
     });
   }, [anchors, sortField, sortOrder]);
+
+  const shouldVirtualize = sortedAnchors.length > VIRTUALIZE_THRESHOLD;
+
+  // Track scroll position and viewport height for virtualization
+  const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    setScrollTop(e.currentTarget.scrollTop);
+  }, []);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const updateHeight = () => setViewportHeight(el.clientHeight || 600);
+    updateHeight();
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(updateHeight);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    window.addEventListener("resize", updateHeight);
+    return () => window.removeEventListener("resize", updateHeight);
+  }, [shouldVirtualize]);
+
+  // Compute visible window
+  const { startIndex, endIndex } = useMemo(() => {
+    if (!shouldVirtualize) {
+      return { startIndex: 0, endIndex: sortedAnchors.length };
+    }
+    const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT);
+    const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+    const end = Math.min(sortedAnchors.length, start + visibleCount + OVERSCAN * 2);
+    return { startIndex: start, endIndex: end };
+  }, [shouldVirtualize, scrollTop, viewportHeight, sortedAnchors.length]);
+
+  const visibleAnchors = useMemo(
+    () => sortedAnchors.slice(startIndex, endIndex),
+    [sortedAnchors, startIndex, endIndex]
+  );
 
   // Handle row click
   const handleRowClick = (anchorId: string) => {
@@ -196,9 +243,14 @@ const AnchorTable: React.FC<AnchorTableProps> = ({ anchors, loading = false }) =
   return (
     <div className="bg-white dark:bg-slate-800 rounded-lg border border-gray-200 dark:border-slate-700 overflow-hidden">
       {/* Desktop Table */}
-      <div className="hidden lg:block overflow-x-auto">
+      <div
+        ref={scrollContainerRef}
+        onScroll={shouldVirtualize ? handleScroll : undefined}
+        className="hidden lg:block overflow-x-auto overflow-y-auto"
+        style={shouldVirtualize ? { maxHeight: viewportHeight } : undefined}
+      >
         <table className="w-full">
-          <thead className="bg-gray-50 dark:bg-slate-700/50">
+          <thead className="bg-gray-50 dark:bg-slate-700/50 sticky top-0 z-10">
             <tr>
               <th
                 onClick={() => handleSort("name")}
@@ -236,114 +288,108 @@ const AnchorTable: React.FC<AnchorTableProps> = ({ anchors, loading = false }) =
                   {getSortIcon("failure_rate")}
                 </div>
               </th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground dark:text-gray-300 uppercase tracking-wider">
-                Success Rate
-              </th>
               <th
                 onClick={() => handleSort("total_transactions")}
                 className="px-6 py-3 text-left text-xs font-medium text-muted-foreground dark:text-gray-300 uppercase tracking-wider cursor-pointer hover:bg-gray-100 dark:hover:bg-slate-700 transition-colors"
+                aria-label="Sort by total transactions"
+                aria-sort={getSortDirection("total_transactions")}
               >
                 <div className="flex items-center gap-2">
-                  Transactions
+                  Total Transactions
                   {getSortIcon("total_transactions")}
                 </div>
               </th>
               <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground dark:text-gray-300 uppercase tracking-wider">
-                7-Day Trend
+                Trend
+              </th>
+              <th className="px-6 py-3 text-left text-xs font-medium text-muted-foreground dark:text-gray-300 uppercase tracking-wider">
+                Actions
               </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-200 dark:divide-slate-700">
-            {sortedAnchors.map((anchor) => {
-              const successRate = anchor.total_transactions > 0
-                ? (anchor.successful_transactions / anchor.total_transactions) * 100
-                : 0;
-              const historicalData = generateMockHistoricalData(anchor.reliability_score);
-              const displayStatus = mapBackendStatus(anchor.status);
-
+            {shouldVirtualize && startIndex > 0 && (
+              <tr aria-hidden="true" style={{ height: startIndex * ROW_HEIGHT }}>
+                <td colSpan={6} />
+              </tr>
+            )}
+            {visibleAnchors.map((anchor, idx) => {
+              const rowIndex = startIndex + idx;
               return (
                 <tr
-                  key={anchor.id}
-                  onClick={() => handleRowClick(anchor.stellar_account)}
-                  className="hover:bg-gray-50 dark:hover:bg-slate-700/50 cursor-pointer transition-colors"
+                  key={anchor.id ?? anchor.name ?? rowIndex}
+                  tabIndex={0}
+                  role="row"
+                  aria-rowindex={rowIndex + 2}
+                  onClick={() => handleRowClick(anchor.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      handleRowClick(anchor.id);
+                    }
+                  }}
+                  className="hover:bg-gray-50 dark:hover:bg-slate-700/50 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  style={shouldVirtualize ? { height: ROW_HEIGHT } : undefined}
                 >
-                  <td className="px-6 py-4">
-                    <div className="flex items-center">
-                      <div className="w-10 h-10 bg-blue-100 dark:bg-blue-900/30 rounded-lg flex items-center justify-center mr-3 flex-shrink-0">
-                        <Anchor className="w-5 h-5 text-blue-600 dark:text-link-primary" />
+                  <td className="px-6 py-4 whitespace-nowrap">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-full bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center">
+                        <Anchor className="w-5 h-5 text-blue-600 dark:text-blue-400" />
                       </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-medium text-gray-900 dark:text-white truncate">
+                      <div>
+                        <div className="font-medium text-gray-900 dark:text-white">
                           {sanitizeText(anchor.name)}
                         </div>
-                        <div className="text-xs text-muted-foreground dark:text-muted-foreground font-mono truncate">
-                          {truncateAddress(anchor.stellar_account)}
+                        <div className="text-sm text-muted-foreground">
+                          {truncateAddress(anchor.id)}
                         </div>
                       </div>
                     </div>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span
-                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium ${getHealthStatusColor(anchor.status)}`}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${getHealthStatusColor(
+                        anchor.status
+                      )}`}
                     >
                       {getHealthStatusIcon(anchor.status)}
-                      {displayStatus}
+                      {mapBackendStatus(anchor.status)}
                     </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="flex items-center gap-3">
-                      <div className="text-sm font-semibold text-gray-900 dark:text-white">
-                        {anchor.reliability_score.toFixed(1)}%
-                      </div>
-                      <div className="w-20 bg-gray-200 dark:bg-slate-600 rounded-full h-2">
-                        <div
-                          className={`h-2 rounded-full transition-all ${anchor.reliability_score >= 95
-                            ? "bg-green-500"
-                            : anchor.reliability_score >= 85
-                              ? "bg-yellow-500"
-                              : "bg-red-500"
-                            }`}
-                          style={{ width: `${Math.min(anchor.reliability_score, 100)}%` }}
-                        />
-                      </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-lg font-semibold text-gray-900 dark:text-white">
+                        {anchor.reliability_score.toFixed(1)}
+                      </span>
+                      <span className="text-sm text-muted-foreground">/ 100</span>
                     </div>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="text-sm font-medium text-red-600 dark:text-red-400">
-                      {anchor.failure_rate.toFixed(1)}%
-                    </div>
+                    <span
+                      className={`text-sm font-medium ${
+                        anchor.failure_rate > 5
+                          ? "text-red-600 dark:text-red-400"
+                          : anchor.failure_rate > 2
+                          ? "text-yellow-600 dark:text-yellow-400"
+                          : "text-green-600 dark:text-green-400"
+                      }`}
+                    >
+                      {anchor.failure_rate.toFixed(2)}%
+                    </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="text-sm text-gray-900 dark:text-white">
-                      {successRate.toFixed(1)}%
-                    </div>
-                    <div className="text-xs text-muted-foreground dark:text-muted-foreground">
-                      {formatNumber(anchor.successful_transactions)}/
+                    <span className="text-sm font-medium text-gray-900 dark:text-white">
                       {formatNumber(anchor.total_transactions)}
-                    </div>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="text-sm font-medium text-gray-900 dark:text-white">
-                      {formatNumber(anchor.total_transactions)}
-                    </div>
-                    <div className="text-xs text-red-500 dark:text-red-400">
-                      {formatNumber(anchor.failed_transactions)} failed
-                    </div>
+                    </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="w-24 h-10">
                       <ResponsiveContainer width="100%" height="100%">
-                        <LineChart data={historicalData}>
+                        <LineChart data={generateMockHistoricalData(anchor.reliability_score)}>
                           <Line
                             type="monotone"
                             dataKey="score"
-                            stroke={
-                              anchor.reliability_score >= 95
-                                ? "#10b981"
-                                : anchor.reliability_score >= 85
-                                  ? "#f59e0b"
-                                  : "#ef4444"
-                            }
+                            stroke="#3b82f6"
                             strokeWidth={2}
                             dot={false}
                           />
@@ -351,130 +397,95 @@ const AnchorTable: React.FC<AnchorTableProps> = ({ anchors, loading = false }) =
                       </ResponsiveContainer>
                     </div>
                   </td>
+                  <td className="px-6 py-4 whitespace-nowrap">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleRowClick(anchor.id);
+                      }}
+                      className="inline-flex items-center gap-1 text-sm text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
+                      aria-label={`View details for ${anchor.name}`}
+                    >
+                      View
+                      <ExternalLink className="w-4 h-4" />
+                    </button>
+                  </td>
                 </tr>
               );
             })}
+            {shouldVirtualize && endIndex < sortedAnchors.length && (
+              <tr
+                aria-hidden="true"
+                style={{ height: (sortedAnchors.length - endIndex) * ROW_HEIGHT }}
+              >
+                <td colSpan={6} />
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
 
-      {/* Mobile/Tablet Cards */}
+      {/* Mobile Cards */}
       <div className="lg:hidden divide-y divide-gray-200 dark:divide-slate-700">
-        {sortedAnchors.map((anchor) => {
-          const successRate = anchor.total_transactions > 0
-            ? (anchor.successful_transactions / anchor.total_transactions) * 100
-            : 0;
-          const historicalData = generateMockHistoricalData(anchor.reliability_score);
-          const displayStatus = mapBackendStatus(anchor.status);
-
-          return (
-            <div
-              key={anchor.id}
-              onClick={() => handleRowClick(anchor.stellar_account)}
-              className="p-4 hover:bg-gray-50 dark:hover:bg-slate-700/50 cursor-pointer transition-colors"
-            >
-              {/* Header */}
-              <div className="flex items-start justify-between mb-3">
-                <div className="flex items-center flex-1 min-w-0 mr-3">
-                  <div className="w-10 h-10 bg-blue-100 dark:bg-blue-900/30 rounded-lg flex items-center justify-center mr-3 flex-shrink-0">
-                    <Anchor className="w-5 h-5 text-blue-600 dark:text-link-primary" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-gray-900 dark:text-white truncate">
-                      {sanitizeText(anchor.name)}
-                    </div>
-                    <div className="text-xs text-muted-foreground dark:text-muted-foreground font-mono truncate">
-                      {truncateAddress(anchor.stellar_account)}
-                    </div>
-                  </div>
+        {sortedAnchors.map((anchor, idx) => (
+          <div
+            key={anchor.id ?? anchor.name ?? idx}
+            tabIndex={0}
+            role="button"
+            onClick={() => handleRowClick(anchor.id)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                handleRowClick(anchor.id);
+              }
+            }}
+            className="p-4 hover:bg-gray-50 dark:hover:bg-slate-700/50 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-full bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center shrink-0">
+                  <Anchor className="w-5 h-5 text-blue-600 dark:text-blue-400" />
                 </div>
-                <span
-                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium ${getHealthStatusColor(anchor.status)} flex-shrink-0`}
-                >
-                  {getHealthStatusIcon(anchor.status)}
-                  {displayStatus}
-                </span>
-              </div>
-
-              {/* Metrics Grid */}
-              <div className="grid grid-cols-2 gap-3 mb-3">
-                <div>
-                  <div className="text-xs text-muted-foreground dark:text-muted-foreground mb-1">
-                    Reliability Score
+                <div className="min-w-0">
+                  <div className="font-medium text-gray-900 dark:text-white truncate">
+                    {sanitizeText(anchor.name)}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold text-gray-900 dark:text-white">
-                      {anchor.reliability_score.toFixed(1)}%
-                    </span>
-                    <div className="flex-1 bg-gray-200 dark:bg-slate-600 rounded-full h-2">
-                      <div
-                        className={`h-2 rounded-full ${anchor.reliability_score >= 95
-                          ? "bg-green-500"
-                          : anchor.reliability_score >= 85
-                            ? "bg-yellow-500"
-                            : "bg-red-500"
-                          }`}
-                        style={{ width: `${Math.min(anchor.reliability_score, 100)}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs text-muted-foreground dark:text-muted-foreground mb-1">
-                    Failure Rate
-                  </div>
-                  <div className="text-sm font-semibold text-red-600 dark:text-red-400">
-                    {anchor.failure_rate.toFixed(1)}%
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs text-muted-foreground dark:text-muted-foreground mb-1">
-                    Success Rate
-                  </div>
-                  <div className="text-sm font-medium text-gray-900 dark:text-white">
-                    {successRate.toFixed(1)}%
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs text-muted-foreground dark:text-muted-foreground mb-1">
-                    Total Transactions
-                  </div>
-                  <div className="text-sm font-medium text-gray-900 dark:text-white">
-                    {formatNumber(anchor.total_transactions)}
+                  <div className="text-sm text-muted-foreground truncate">
+                    {truncateAddress(anchor.id)}
                   </div>
                 </div>
               </div>
-
-              {/* Trend */}
-              <div className="flex items-center justify-between pt-3 border-t border-gray-200 dark:border-slate-700">
-                <div className="flex items-center gap-2">
-                  <BarChart3 className="w-4 h-4 text-muted-foreground" />
-                  <span className="text-xs text-muted-foreground dark:text-muted-foreground">7-day trend</span>
-                  <div className="w-20 h-6">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={historicalData}>
-                        <Line
-                          type="monotone"
-                          dataKey="score"
-                          stroke={
-                            anchor.reliability_score >= 95
-                              ? "#10b981"
-                              : anchor.reliability_score >= 85
-                                ? "#f59e0b"
-                                : "#ef4444"
-                          }
-                          strokeWidth={2}
-                          dot={false}
-                        />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium shrink-0 ${getHealthStatusColor(
+                  anchor.status
+                )}`}
+              >
+                {getHealthStatusIcon(anchor.status)}
+                {mapBackendStatus(anchor.status)}
+              </span>
+            </div>
+            <div className="mt-3 grid grid-cols-3 gap-3 text-sm">
+              <div>
+                <div className="text-muted-foreground">Reliability</div>
+                <div className="font-semibold text-gray-900 dark:text-white">
+                  {anchor.reliability_score.toFixed(1)}
                 </div>
-                <ExternalLink className="w-4 h-4 text-blue-600 dark:text-link-primary" />
+              </div>
+              <div>
+                <div className="text-muted-foreground">Failure Rate</div>
+                <div className="font-semibold text-gray-900 dark:text-white">
+                  {anchor.failure_rate.toFixed(2)}%
+                </div>
+              </div>
+              <div>
+                <div className="text-muted-foreground">Transactions</div>
+                <div className="font-semibold text-gray-900 dark:text-white">
+                  {formatNumber(anchor.total_transactions)}
+                </div>
               </div>
             </div>
-          );
-        })}
+          </div>
+        ))}
       </div>
     </div>
   );
