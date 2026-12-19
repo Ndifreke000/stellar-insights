@@ -159,21 +159,4 @@ tightened.
 
 ### Storage access patterns
 
-- Prefer `instance` storage for small, frequently-read values (admin, config). It is loaded once per invocation.
-- Use `persistent` storage keyed by a specific ID (e.g. `DataKey::Proposal(id)`) rather than loading an entire map.
-- Avoid unbounded `Map` or `Vec` reads — cost scales linearly with size.
-
-### Reducing write cost
-
-- Batch multiple writes in a single invocation where possible.
-- Only write fields that changed; avoid re-serializing unchanged data.
-
-### Event emission
-
-- Events are cheap but not free. Avoid emitting large payloads in hot paths.
-- Use `symbol_short!` for event topics — it avoids a heap allocation.
-
-### TTL extensions
-
-- `extend_ttl` calls add a small fixed cost. Group them at the end of a function.
-- Use a high `threshold` value so TTL extensions are rare in practice.
+- Prefer `instance` storage for small, frequently-
