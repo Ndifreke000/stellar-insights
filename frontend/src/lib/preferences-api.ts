@@ -64,3 +64,27 @@ export function hasAuthToken(): boolean {
     return false;
   }
 }
+
+/**
+ * Persist a preference change with an optimistic update and rollback.
+ *
+ * `apply` is called immediately with the next document so the UI can update
+ * before the network round-trip; if the PUT fails, `rollback` restores the
+ * previous document. Returns the server's canonical document on success.
+ */
+export async function savePreferencesOptimistic(
+  previous: UserPreferences,
+  next: UserPreferences,
+  apply: (prefs: UserPreferences) => void,
+  rollback: (prefs: UserPreferences) => void,
+): Promise<UserPreferences> {
+  apply(next);
+  try {
+    const saved = await putPreferences(next);
+    apply(saved);
+    return saved;
+  } catch (err) {
+    rollback(previous);
+    throw err;
+  }
+}
