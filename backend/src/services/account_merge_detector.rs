@@ -80,6 +80,15 @@ impl AccountMergeDetector {
             .await
             .map_err(crate::rpc::CallError::into_anyhow)?;
 
+        self.process_operations(ledger_sequence, &operations).await
+    }
+
+    /// Extracts account merges from a slice of Horizon operations and persists them.
+    pub async fn process_operations(
+        &self,
+        ledger_sequence: u64,
+        operations: &[HorizonOperation],
+    ) -> Result<u64> {
         let mut inserted = 0_u64;
 
         for operation in operations
@@ -311,5 +320,115 @@ impl AccountMergeDetector {
         .context("Failed to fetch destination account patterns")?;
 
         Ok(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::SqlitePool;
+
+    async fn setup_detector() -> AccountMergeDetector {
+        let pool = SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("in-memory SQLite");
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .expect("run migrations");
+        let rpc_client = Arc::new(StellarRpcClient::new_with_defaults(true));
+        AccountMergeDetector::new(pool, rpc_client)
+    }
+
+    fn merge_op(id: &str, source: &str, into: Option<&str>) -> HorizonOperation {
+        HorizonOperation {
+            id: id.to_string(),
+            paging_token: id.to_string(),
+            transaction_hash: format!("tx_{id}"),
+            source_account: source.to_string(),
+            operation_type: "account_merge".to_string(),
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            account: Some(source.to_string()),
+            into: into.map(ToString::to_string),
+            amount: None,
+        }
+    }
+
+    fn payment_op(id: &str, source: &str) -> HorizonOperation {
+        HorizonOperation {
+            id: id.to_string(),
+            paging_token: id.to_string(),
+            transaction_hash: format!("tx_{id}"),
+            source_account: source.to_string(),
+            operation_type: "payment".to_string(),
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            account: None,
+            into: None,
+            amount: Some("100.0".to_string()),
+        }
+    }
+
+    #[tokio::test]
+    async fn detects_and_persists_account_merge_from_fixture_operations() {
+        let detector = setup_detector().await;
+
+        let ops = vec![
+            payment_op("op-1", "GACCOUNT_A"),
+            merge_op("op-2", "GACCOUNT_A", Some("GACCOUNT_B")),
+            merge_op("op-3", "GACCOUNT_X", None), // missing destination, should be skipped
+        ];
+
+        let inserted = detector
+            .process_operations(100, &ops)
+            .await
+            .expect("process fixture ops");
+        assert_eq!(inserted, 1);
+
+        // Reprocessing the same operations should be idempotent.
+        let inserted_again = detector
+            .process_operations(100, &ops)
+            .await
+            .expect("reprocess fixture ops");
+        assert_eq!(inserted_again, 0);
+
+        let resolution = detector
+            .resolve_lineage("GACCOUNT_A")
+            .await
+            .expect("resolve lineage");
+        assert_eq!(resolution.surviving_account, "GACCOUNT_B");
+        assert_eq!(resolution.chain, vec!["GACCOUNT_A", "GACCOUNT_B"]);
+    }
+
+    #[tokio::test]
+    async fn resolves_chained_merges_a_to_b_to_c() {
+        let detector = setup_detector().await;
+
+        let ledger1_ops = vec![merge_op("op-10", "GACCOUNT_A", Some("GACCOUNT_B"))];
+        let ledger2_ops = vec![merge_op("op-20", "GACCOUNT_B", Some("GACCOUNT_C"))];
+
+        assert_eq!(
+            detector.process_operations(200, &ledger1_ops).await.unwrap(),
+            1
+        );
+        assert_eq!(
+            detector.process_operations(201, &ledger2_ops).await.unwrap(),
+            1
+        );
+
+        let res_a = detector.resolve_lineage("GACCOUNT_A").await.unwrap();
+        assert_eq!(res_a.surviving_account, "GACCOUNT_C");
+        assert_eq!(res_a.chain, vec!["GACCOUNT_A", "GACCOUNT_B", "GACCOUNT_C"]);
+        assert!(!res_a.cycle_detected);
+
+        let res_b = detector.resolve_lineage("GACCOUNT_B").await.unwrap();
+        assert_eq!(res_b.surviving_account, "GACCOUNT_C");
+
+        let merged_into_c = detector.merged_into("GACCOUNT_C").await.unwrap();
+        let sources: Vec<&str> = merged_into_c
+            .iter()
+            .map(|e| e.source_account.as_str())
+            .collect();
+        assert!(sources.contains(&"GACCOUNT_A"));
+        assert!(sources.contains(&"GACCOUNT_B"));
     }
 }
