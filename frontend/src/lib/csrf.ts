@@ -8,6 +8,10 @@
  * backend sets an httpOnly session cookie after SEP-10; the frontend
  * authenticates with `credentials: 'include'` and protects
  * state-changing requests with a double-submit CSRF token.
+ *
+ * This module is the single source of truth for CSRF handling. The
+ * former `csrf-client.ts` helpers are re-exported from here so every
+ * mutating call site shares one implementation.
  */
 
 /** Name of the cookie the backend sets with the CSRF token. */
@@ -74,6 +78,31 @@ export function withCsrfHeaders(
     return headers
   }
 
+  return { ...headers, [CSRF_HEADER_NAME]: token }
+}
+
+/**
+ * Assert that a CSRF token is present before issuing a mutating request.
+ * Throws when the double-submit cookie is missing so mutations without a
+ * token are rejected client-side instead of silently going unprotected.
+ */
+export function requireCsrfToken(): string {
+  const token = getCsrfTokenFromCookie()
+  if (!token) {
+    throw new Error('Missing CSRF token: mutating request rejected')
+  }
+  return token
+}
+
+/**
+ * Build headers for a mutating request, requiring a CSRF token to be
+ * present. Use this for POST/PUT/PATCH/DELETE calls so a missing token
+ * fails fast rather than sending an unprotected mutation.
+ */
+export function withRequiredCsrfHeaders(
+  headers: Record<string, string> = {}
+): Record<string, string> {
+  const token = requireCsrfToken()
   return { ...headers, [CSRF_HEADER_NAME]: token }
 }
 
