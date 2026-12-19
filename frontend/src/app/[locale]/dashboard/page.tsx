@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useCallback } from "react";
 import { useTranslations, useLocale } from "next-intl";
+import * as Sentry from "@sentry/nextjs";
 import { MetricCard } from "@/components/dashboard/MetricCard";
 import { CorridorHealth } from "@/components/dashboard/CorridorHealth";
 import { LiquidityChart } from "@/components/dashboard/LiquidityChart";
@@ -95,6 +96,61 @@ interface DashboardData {
   liquidity: LiquidityData[];
   assets: AssetData[];
   settlement: SettlementData[];
+}
+
+interface WidgetErrorBoundaryProps {
+  widgetId: string;
+  children: React.ReactNode;
+}
+
+interface WidgetErrorBoundaryState {
+  hasError: boolean;
+}
+
+class WidgetErrorBoundary extends React.Component<
+  WidgetErrorBoundaryProps,
+  WidgetErrorBoundaryState
+> {
+  constructor(props: WidgetErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): WidgetErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    logger.error(`Widget "${this.props.widgetId}" crashed:`, error);
+    Sentry.captureException(error, {
+      tags: { widget: this.props.widgetId },
+      extra: { componentStack: info.componentStack },
+    });
+  }
+
+  handleRetry = () => {
+    this.setState({ hasError: false });
+  };
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex h-full min-h-[200px] flex-col items-center justify-center gap-3 rounded-2xl border border-red-500/40 bg-red-500/5 p-6 text-center">
+          <p className="text-sm font-medium text-red-500">
+            This widget failed to render.
+          </p>
+          <button
+            type="button"
+            onClick={this.handleRetry}
+            className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs text-red-500 transition-colors hover:bg-red-500/10"
+          >
+            Retry
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 export default function DashboardPage() {
@@ -240,162 +296,109 @@ export default function DashboardPage() {
     { id: "liquidity-chart", title: "Liquidity Chart", description: "24-hour liquidity flow across corridors.", defaultSize: "lg", minH: "min-h-[300px]", defaultVisible: true },
     { id: "assets-table", title: "Top Assets", description: "Top performing assets by volume.", defaultSize: "lg", minH: "min-h-[300px]", defaultVisible: true },
     { id: "corridor-health", title: "Corridor Health", description: "Real-time status for active corridors.", defaultSize: "sm", minH: "min-h-[300px]", defaultVisible: true },
-    { id: "settlement-speed", title: "Settlement Speed", description: "Average payment settlement times.", defaultSize: "sm", minH: "min-h-[300px]", defaultVisible: true },
-    { id: "anomalies", title: "Anomalies", description: "Unusual volume, failure and latency moves across corridors.", defaultSize: "md", minH: "min-h-[300px]", defaultVisible: true },
-    { id: "live-payments", title: "Live Payments", description: "Payments streaming in over the WebSocket.", defaultSize: "md", minH: "min-h-[300px]", defaultVisible: true },
+    { id: "settlement-speed", title: "Settlement Speed", description: "Settlement speed over time.", defaultSize: "sm", minH: "min-h-[300px]", defaultVisible: true },
+    { id: "live-payments", title: "Live Payments", description: "Incoming payments stream.", defaultSize: "sm", minH: "min-h-[300px]", defaultVisible: true },
+    { id: "anomalies", title: "Anomalies", description: "Detected anomalies across corridors.", defaultSize: "sm", minH: "min-h-[300px]", defaultVisible: true },
+    { id: "bookmarks", title: "Bookmarks", description: "Your saved corridors and assets.", defaultSize: "sm", minH: "min-h-[300px]", defaultVisible: true },
   ];
 
   const renderWidget = (id: string) => {
     switch (id) {
       case "liquidity-chart":
-        return (
-          <div className="glass-card rounded-2xl p-1 h-full transition-all duration-300 flex flex-col">
-            {data.liquidity.length > 0 ? (
-              <LiquidityChart data={data.liquidity} />
-            ) : (
-              <div className="flex-1 flex items-center justify-center text-muted-foreground font-mono text-xs uppercase tracking-widest">
-                {t("waitingLiquidity")}
-              </div>
-            )}
-          </div>
-        );
+        return <LiquidityChart data={data.liquidity} />;
       case "assets-table":
-        return (
-          <div className="glass-card rounded-2xl p-1 h-full transition-all duration-300 flex flex-col">
-            {data.assets.length > 0 ? (
-              <TopAssetsTable assets={data.assets} />
-            ) : (
-              <div className="flex-1 flex items-center justify-center text-muted-foreground font-mono text-xs uppercase tracking-widest">
-                {t("waitingAsset")}
-              </div>
-            )}
-          </div>
-        );
+        return <TopAssetsTable assets={data.assets} />;
       case "corridor-health":
-        return (
-          <div className="glass-card rounded-2xl p-1 h-full transition-all duration-300 flex flex-col">
-            {data.corridors.length > 0 ? (
-              <CorridorHealth corridors={data.corridors} />
-            ) : (
-              <div className="flex-1 flex items-center justify-center text-muted-foreground font-mono text-xs uppercase tracking-widest">
-                {t("waitingCorridor")}
-              </div>
-            )}
-          </div>
-        );
+        return <CorridorHealth corridors={data.corridors} />;
       case "settlement-speed":
-        return (
-          <div className="glass-card rounded-2xl p-1 h-full transition-all duration-300 flex flex-col">
-            {data.settlement.length > 0 ? (
-              <SettlementSpeedChart data={data.settlement} />
-            ) : (
-              <div className="flex-1 flex items-center justify-center text-muted-foreground font-mono text-xs uppercase tracking-widest">
-                {t("waitingSettlement")}
-              </div>
-            )}
-          </div>
-        );
-      case "anomalies":
-        return <AnomaliesWidget />;
+        return <SettlementSpeedChart data={data.settlement} />;
       case "live-payments":
-        return <LivePaymentsWidget payments={recentPayments} connected={corridorsConnected} />;
+        return <LivePaymentsWidget payments={recentPayments} />;
+      case "anomalies":
+        return <AnomaliesWidget corridors={data.corridors} />;
+      case "bookmarks":
+        return <BookmarksDashboardWidget />;
       default:
         return null;
     }
   };
 
   return (
-    <WidgetProvider
-      definitions={WIDGET_DEFS}
-      storageKey={LAYOUT_STORAGE_KEY}
-      remoteLayout={layoutSync.remoteLayout}
-      onLayoutChange={layoutSync.onLayoutChange}
-    >
-      <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border/50 pb-6">
-          <div>
-            <div className="text-[10px] font-mono text-accent uppercase tracking-[0.2em] mb-2">
-              {t("intelligenceTerminal")}
-            </div>
-            <h2 className="text-4xl font-black tracking-tighter uppercase italic">
-              {t("networkOverview")}
-            </h2>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <CustomiseButton onClick={() => setCustomizerOpen(true)} totalCount={WIDGET_DEFS.length} />
-            <span
-              role="status"
-              className={`font-mono text-[10px] ${layoutSync.status === "error" ? "text-amber-500" : "text-muted-foreground"}`}
-            >
-              {SYNC_LABEL[layoutSync.status]}
-            </span>
-            <WebSocketStatus
-              isConnected={corridorsConnected && anchorsConnected}
-              isConnecting={corridorsConnecting}
-              connectionAttempts={corridorAttempts}
-              onReconnect={() => {
-                reconnectCorridors();
-                reconnectAnchors();
-              }}
-            />
-            <DataRefreshIndicator
-              lastUpdated={lastUpdated}
-              secondsUntilRefresh={secondsUntilRefresh}
-              refreshIntervalSec={30}
-              isRefreshing={isRefreshing}
-              onRefresh={triggerRefresh}
-            />
-          </div>
+    <div className="space-y-8">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border/50 pb-6">
+        <div className="space-y-2">
+          <p className="text-sm uppercase tracking-widest text-muted-foreground">
+            {t("overview")}
+          </p>
+          <h1 className="text-3xl font-bold tracking-tight">{t("title")}</h1>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <WebSocketStatus
+            corridorsConnected={corridorsConnected}
+            corridorsConnecting={corridorsConnecting}
+            corridorAttempts={corridorAttempts}
+            anchorsConnected={anchorsConnected}
+            onReconnectCorridors={reconnectCorridors}
+            onReconnectAnchors={reconnectAnchors}
+          />
+          <DataRefreshIndicator
+            lastUpdated={lastUpdated}
+            secondsUntilRefresh={secondsUntilRefresh}
+            isRefreshing={isRefreshing}
+            onRefresh={triggerRefresh}
+          />
+          <CustomiseButton onClick={() => setCustomizerOpen(true)} />
+        </div>
+      </div>
 
-        {/* KPI Cards */}
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <p className="text-xs text-muted-foreground">{SYNC_LABEL[layoutSync.status]}</p>
+
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <WidgetErrorBoundary widgetId="kpi-success-rate">
           <MetricCard
-            label={t("paymentSuccessRate")}
+            title={t("successRate")}
             value={`${data.kpi.successRate.value}%`}
             trend={data.kpi.successRate.trend}
             trendDirection={data.kpi.successRate.trendDirection}
-            dataAsOf={lastUpdated}
           />
+        </WidgetErrorBoundary>
+        <WidgetErrorBoundary widgetId="kpi-active-corridors">
           <MetricCard
-            label={t("activeCorridors")}
+            title={t("activeCorridors")}
             value={data.kpi.activeCorridors.value}
             trend={data.kpi.activeCorridors.trend}
             trendDirection={data.kpi.activeCorridors.trendDirection}
-            dataAsOf={lastUpdated}
           />
+        </WidgetErrorBoundary>
+        <WidgetErrorBoundary widgetId="kpi-liquidity-depth">
           <MetricCard
-            label={t("liquidityDepth")}
+            title={t("liquidityDepth")}
             value={formatVolume(data.kpi.liquidityDepth.value)}
             trend={data.kpi.liquidityDepth.trend}
             trendDirection={data.kpi.liquidityDepth.trendDirection}
-            dataAsOf={lastUpdated}
           />
+        </WidgetErrorBoundary>
+        <WidgetErrorBoundary widgetId="kpi-settlement-speed">
           <MetricCard
-            label={t("avgSettlementSpeed")}
+            title={t("settlementSpeed")}
             value={`${data.kpi.settlementSpeed.value}s`}
-            trend={
-              data.kpi.settlementSpeed.trend === null
-                ? null
-                : Math.abs(data.kpi.settlementSpeed.trend)
-            }
+            trend={data.kpi.settlementSpeed.trend}
             trendDirection={data.kpi.settlementSpeed.trendDirection}
-            inverse={true}
-            dataAsOf={lastUpdated}
           />
-          <BookmarksDashboardWidget />
-        </div>
+        </WidgetErrorBoundary>
+      </div>
 
-        {/* Customizable widget grid (#2109) */}
-        <WidgetGrid definitions={WIDGET_DEFS} renderWidget={renderWidget} />
-
-        {/* Widget customizer modal */}
+      <WidgetProvider definitions={WIDGET_DEFS} storageKey={LAYOUT_STORAGE_KEY}>
+        <WidgetGrid
+          renderWidget={(id) => (
+            <WidgetErrorBoundary widgetId={id}>{renderWidget(id)}</WidgetErrorBoundary>
+          )}
+        />
         <WidgetCustomizer
-          definitions={WIDGET_DEFS}
-          isOpen={customizerOpen}
+          open={customizerOpen}
           onClose={() => setCustomizerOpen(false)}
         />
-      </div>
-    </WidgetProvider>
+      </WidgetProvider>
+    </div>
   );
 }
