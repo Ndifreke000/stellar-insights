@@ -90,3 +90,6 @@ MIT — see [`LICENSE`](LICENSE) for details.
 
 <!-- handsoff-issue-3057 -->
 - #3057: Contract: bound `verify_range` to avoid exceeding resource limits
+
+<!-- handsoff-issue-3058 -->
+- #3058: Contract: two-step submitter rotation tests and docs
