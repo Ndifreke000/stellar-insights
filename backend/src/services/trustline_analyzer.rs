@@ -95,10 +95,15 @@ impl TrustlineAnalyzer {
                 continue;
             }
 
-            let total_trustlines = asset.accounts.authorized
-                + asset.accounts.unauthorized
-                + asset.accounts.authorized_to_maintain_liabilities;
-            let total_supply: f64 = asset.balances.authorized.parse().unwrap_or(0.0);
+            let (total_trustlines, effective_authorized, effective_unauthorized, total_supply) =
+                compute_trustline_totals(
+                    asset.accounts.authorized,
+                    asset.accounts.authorized_to_maintain_liabilities,
+                    asset.accounts.unauthorized,
+                    &asset.balances.authorized,
+                    &asset.balances.authorized_to_maintain_liabilities,
+                    &asset.balances.unauthorized,
+                );
 
             sqlx::query(
                 r"
@@ -117,8 +122,8 @@ impl TrustlineAnalyzer {
             .bind(&asset.asset_code)
             .bind(&asset.asset_issuer)
             .bind(total_trustlines)
-            .bind(asset.accounts.authorized)
-            .bind(asset.accounts.unauthorized)
+            .bind(effective_authorized)
+            .bind(effective_unauthorized)
             .bind(total_supply)
             .execute(&mut *tx)
             .await?;
@@ -475,5 +480,138 @@ impl TrustlineAnalyzer {
             spam_accounts_excluded: spam_count,
             cohorts: cohorts_retention,
         })
+    }
+}
+
+/// Stellar trustline authorization state across all three Horizon/protocol states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustlineAuthorizationState {
+    /// Fully authorized to transact and hold the asset (`is_authorized = true`).
+    Authorized,
+    /// Authorized only to maintain existing liabilities (`is_authorized_to_maintain_liabilities = true`).
+    AuthorizedToMaintainLiabilities,
+    /// Not authorized to transact or maintain liabilities.
+    Unauthorized,
+}
+
+/// Normalized classification of a trustline's authorization and clawback flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrustlineFlagSummary {
+    pub state: TrustlineAuthorizationState,
+    pub clawback_enabled: bool,
+    pub can_transact: bool,
+    pub can_maintain_liabilities: bool,
+}
+
+/// Classify a trustline from its Stellar authorization and clawback flags.
+#[must_use]
+pub fn classify_trustline_authorization(
+    is_authorized: bool,
+    is_authorized_to_maintain_liabilities: bool,
+    is_clawback_enabled: bool,
+) -> TrustlineFlagSummary {
+    let state = if is_authorized {
+        TrustlineAuthorizationState::Authorized
+    } else if is_authorized_to_maintain_liabilities {
+        TrustlineAuthorizationState::AuthorizedToMaintainLiabilities
+    } else {
+        TrustlineAuthorizationState::Unauthorized
+    };
+
+    TrustlineFlagSummary {
+        state,
+        clawback_enabled: is_clawback_enabled,
+        can_transact: state == TrustlineAuthorizationState::Authorized,
+        can_maintain_liabilities: matches!(
+            state,
+            TrustlineAuthorizationState::Authorized
+                | TrustlineAuthorizationState::AuthorizedToMaintainLiabilities
+        ),
+    }
+}
+
+/// Aggregate Horizon asset account counts and balances across all three authorization states.
+/// Returns `(total_trustlines, effective_authorized, unauthorized, total_supply)`.
+#[must_use]
+pub fn compute_trustline_totals(
+    authorized: i64,
+    authorized_to_maintain_liabilities: i64,
+    unauthorized: i64,
+    authorized_balance: &str,
+    liabilities_balance: &str,
+    _unauthorized_balance: &str,
+) -> (i64, i64, i64, f64) {
+    let effective_authorized = authorized.saturating_add(authorized_to_maintain_liabilities);
+    let total_trustlines = effective_authorized.saturating_add(unauthorized);
+    let auth_bal: f64 = authorized_balance.parse().unwrap_or(0.0);
+    let liab_bal: f64 = liabilities_balance.parse().unwrap_or(0.0);
+    let total_supply = auth_bal + liab_bal;
+    (
+        total_trustlines,
+        effective_authorized,
+        unauthorized,
+        total_supply,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_all_authorization_and_clawback_flag_combinations() {
+        // Fully authorized (with and without liabilities/clawback flags)
+        for maintain in [false, true] {
+            for clawback in [false, true] {
+                let summary = classify_trustline_authorization(true, maintain, clawback);
+                assert_eq!(summary.state, TrustlineAuthorizationState::Authorized);
+                assert!(summary.can_transact);
+                assert!(summary.can_maintain_liabilities);
+                assert_eq!(summary.clawback_enabled, clawback);
+            }
+        }
+
+        // Authorized to maintain liabilities only
+        for clawback in [false, true] {
+            let summary = classify_trustline_authorization(false, true, clawback);
+            assert_eq!(
+                summary.state,
+                TrustlineAuthorizationState::AuthorizedToMaintainLiabilities
+            );
+            assert!(!summary.can_transact);
+            assert!(summary.can_maintain_liabilities);
+            assert_eq!(summary.clawback_enabled, clawback);
+        }
+
+        // Unauthorized
+        for clawback in [false, true] {
+            let summary = classify_trustline_authorization(false, false, clawback);
+            assert_eq!(summary.state, TrustlineAuthorizationState::Unauthorized);
+            assert!(!summary.can_transact);
+            assert!(!summary.can_maintain_liabilities);
+            assert_eq!(summary.clawback_enabled, clawback);
+        }
+    }
+
+    #[test]
+    fn compute_trustline_totals_includes_maintain_liabilities_state() {
+        let (total, auth, unauth, supply) =
+            compute_trustline_totals(100, 25, 10, "1000.5", "250.25", "50.0");
+
+        assert_eq!(total, 135);
+        assert_eq!(auth, 125);
+        assert_eq!(unauth, 10);
+        assert!((supply - 1250.75).abs() < 1e-6);
+    }
+
+    #[test]
+    fn compute_trustline_totals_handles_invalid_balances_gracefully() {
+        let (total, auth, unauth, supply) =
+            compute_trustline_totals(5, 3, 2, "not-a-number", "", "0");
+
+        assert_eq!(total, 10);
+        assert_eq!(auth, 8);
+        assert_eq!(unauth, 2);
+        assert!((supply - 0.0).abs() < 1e-6);
     }
 }

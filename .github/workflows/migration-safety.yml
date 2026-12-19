@@ -4,11 +4,15 @@ on:
   pull_request:
     paths:
       - 'backend/migrations/**'
+      - 'backend/src/database.rs'
+      - 'backend/tests/query_plan_guard_test.rs'
   push:
     branches:
       - main
     paths:
       - 'backend/migrations/**'
+      - 'backend/src/database.rs'
+      - 'backend/tests/query_plan_guard_test.rs'
 
 jobs:
   lint-migrations:
@@ -49,6 +53,34 @@ jobs:
             echo "Contract phase coverage: $(echo "scale=2; $CONTRACT_MARKERS * 100 / $TOTAL_MIGRATIONS" | bc)%"
           fi
 
+      - name: Verify every migration has a down script
+        run: |
+          echo "Checking that every migration has a corresponding .down.sql..."
+          cd backend/migrations
+          
+          MISSING_DOWN=""
+          for up in *.sql; do
+            # Skip down scripts themselves
+            case "$up" in
+              *.down.sql) continue ;;
+            esac
+            base="${up%.sql}"
+            if [[ ! -f "${base}.down.sql" ]]; then
+              MISSING_DOWN="$MISSING_DOWN $up"
+            fi
+          done
+          
+          if [[ -n "$MISSING_DOWN" ]]; then
+            echo "❌ ERROR: Found migrations without a corresponding .down.sql script:"
+            echo "$MISSING_DOWN"
+            echo ""
+            echo "Every migration must be reversible. Add a matching .down.sql file."
+            echo "See docs/DATABASE_MIGRATIONS.md for details."
+            exit 1
+          fi
+          
+          echo "✅ Every migration has a corresponding down script"
+
   test-schema-compatibility:
     name: Test schema compatibility
     runs-on: ubuntu-latest
@@ -85,6 +117,13 @@ jobs:
           cd backend
           # Create a temporary SQLite database for testing
           DATABASE_URL=sqlite::memory: cargo test --test schema_compatibility -- --test-threads=1
+        env:
+          DATABASE_URL: "sqlite::memory:"
+
+      - name: Verify EXPLAIN QUERY PLAN index usage for hot queries
+        run: |
+          cd backend
+          DATABASE_URL=sqlite::memory: cargo test --test query_plan_guard_test -- --test-threads=1
         env:
           DATABASE_URL: "sqlite::memory:"
       

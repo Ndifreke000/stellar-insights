@@ -11,16 +11,35 @@ use crate::models::{
     LiquidityPool, LiquidityPoolSnapshot, LiquidityPoolStats, LpReturnsAnalytics, LpSnapshotReturn,
 };
 use crate::rpc::StellarRpcClientTrait;
+use crate::services::price_feed::PriceFeedClient;
 
 pub struct LiquidityPoolAnalyzer {
     pool: Pool<Sqlite>,
     rpc_client: Arc<dyn StellarRpcClientTrait>,
+    price_feed: Option<Arc<PriceFeedClient>>,
 }
 
 impl LiquidityPoolAnalyzer {
     #[must_use]
     pub fn new(pool: Pool<Sqlite>, rpc_client: Arc<dyn StellarRpcClientTrait>) -> Self {
-        Self { pool, rpc_client }
+        Self {
+            pool,
+            rpc_client,
+            price_feed: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_price_feed(
+        pool: Pool<Sqlite>,
+        rpc_client: Arc<dyn StellarRpcClientTrait>,
+        price_feed: Arc<PriceFeedClient>,
+    ) -> Self {
+        Self {
+            pool,
+            rpc_client,
+            price_feed: Some(price_feed),
+        }
     }
 
     // ========================================================================
@@ -68,11 +87,30 @@ impl LiquidityPoolAnalyzer {
             let primary_reserve_f64 = primary_reserve.to_f64().unwrap_or(0.0);
             let secondary_reserve_f64 = secondary_reserve.to_f64().unwrap_or(0.0);
 
-            // Estimate total value (simplified: assume both sides equivalent for AMM)
-            // Use Decimal for precision, then convert to f64 for DB storage
-            let total_value_usd_f64 = (primary_reserve + secondary_reserve)
-                .to_f64()
-                .unwrap_or(0.0);
+            // Value reserves using price feed, falling back to implied pool price when one side is unpriced.
+            let (price_a_usd, price_b_usd) = if let Some(ref feed) = self.price_feed {
+                let asset_a_key = Self::asset_price_key(
+                    &primary_reserve_code,
+                    primary_reserve_issuer.as_deref(),
+                );
+                let asset_b_key = Self::asset_price_key(
+                    &secondary_reserve_code,
+                    secondary_reserve_issuer.as_deref(),
+                );
+                (
+                    feed.get_price_opt(&asset_a_key).await,
+                    feed.get_price_opt(&asset_b_key).await,
+                )
+            } else {
+                (None, None)
+            };
+
+            let total_value_usd_f64 = compute_pool_tvl_usd(
+                primary_reserve_f64,
+                price_a_usd,
+                secondary_reserve_f64,
+                price_b_usd,
+            );
 
             // Compute volume from recent trades
             let trades = self
@@ -467,8 +505,7 @@ impl LiquidityPoolAnalyzer {
     }
 
     /// Look up the earliest snapshot for a pool to use as "initial" reserves.
-    #[allow(dead_code)] // retained for single-pool callers; sync uses batch load
-    async fn compute_impermanent_loss_for_pool(
+    pub async fn compute_impermanent_loss_for_pool(
         &self,
         pool_id: &str,
         current_base_reserve: f64,
@@ -535,5 +572,97 @@ impl LiquidityPoolAnalyzer {
         } else {
             (asset_str.to_string(), None)
         }
+    }
+
+    fn asset_price_key(code: &str, issuer: Option<&str>) -> String {
+        match issuer {
+            Some(iss) if !iss.is_empty() => format!("{code}:{iss}"),
+            _ => code.to_string(),
+        }
+    }
+}
+
+/// Compute a liquidity pool's TVL in USD from reserve amounts and optional USD prices.
+///
+/// - When both sides have positive USD prices, TVL is `reserve_a * price_a + reserve_b * price_b`.
+/// - When only one side is priced, falls back to the constant-product AMM implied price for the
+///   other side (`2.0 * priced_reserve * price`).
+/// - When neither side is priced (or reserves are non-positive), returns `0.0`.
+#[must_use]
+pub fn compute_pool_tvl_usd(
+    reserve_a: f64,
+    price_a_usd: Option<f64>,
+    reserve_b: f64,
+    price_b_usd: Option<f64>,
+) -> f64 {
+    let valid_a = price_a_usd.filter(|p| p.is_finite() && *p > 0.0);
+    let valid_b = price_b_usd.filter(|p| p.is_finite() && *p > 0.0);
+    let res_a = if reserve_a.is_finite() && reserve_a > 0.0 {
+        reserve_a
+    } else {
+        0.0
+    };
+    let res_b = if reserve_b.is_finite() && reserve_b > 0.0 {
+        reserve_b
+    } else {
+        0.0
+    };
+
+    match (valid_a, valid_b) {
+        (Some(pa), Some(pb)) => res_a * pa + res_b * pb,
+        (Some(pa), None) => {
+            if res_b > 0.0 {
+                2.0 * res_a * pa
+            } else {
+                res_a * pa
+            }
+        }
+        (None, Some(pb)) => {
+            if res_a > 0.0 {
+                2.0 * res_b * pb
+            } else {
+                res_b * pb
+            }
+        }
+        (None, None) => 0.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tvl_uses_both_prices_when_available() {
+        // 10,000 XLM @ $0.12 + 1,200 USDC @ $1.00 = $2,400.00
+        let tvl = compute_pool_tvl_usd(10_000.0, Some(0.12), 1_200.0, Some(1.0));
+        assert!((tvl - 2_400.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn tvl_falls_back_to_implied_price_when_side_b_unpriced() {
+        // 5,000 USDC @ $1.00 paired with unpriced token => implied TVL = $10,000.00
+        let tvl = compute_pool_tvl_usd(5_000.0, Some(1.0), 250_000.0, None);
+        assert!((tvl - 10_000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn tvl_falls_back_to_implied_price_when_side_a_unpriced() {
+        // Unpriced token paired with 2,500 XLM @ $0.20 => implied TVL = $1,000.00
+        let tvl = compute_pool_tvl_usd(1_000_000.0, None, 2_500.0, Some(0.20));
+        assert!((tvl - 1_000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn tvl_returns_zero_when_neither_side_is_priced() {
+        let tvl = compute_pool_tvl_usd(10_000.0, None, 10_000.0, None);
+        assert!((tvl - 0.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn tvl_handles_zero_and_negative_inputs_safely() {
+        assert!((compute_pool_tvl_usd(0.0, Some(1.0), 0.0, Some(1.0)) - 0.0).abs() < 1e-6);
+        assert!((compute_pool_tvl_usd(-100.0, Some(1.0), 500.0, Some(2.0)) - 1_000.0).abs() < 1e-6);
+        assert!((compute_pool_tvl_usd(100.0, Some(-1.0), 500.0, Some(0.0)) - 0.0).abs() < 1e-6);
     }
 }

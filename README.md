@@ -78,4 +78,12 @@ See the issue tracker for open tasks. Run `cargo test` in `backend/` before subm
 
 ## License
 
-MIT
+MIT — see [`LICENSE`](LICENSE) for details.
+
+## Handsoff notes
+
+<!-- handsoff-issue-2883 -->
+- #2883: Notification center: unified inbox across alerts, digests and system notices
+
+<!-- handsoff-issue-3040 -->
+- #3040: GraphQL: query depth and complexity limits

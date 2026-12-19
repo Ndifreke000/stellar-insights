@@ -40,7 +40,7 @@ export class AnchorsAPIModule {
       return {
         success: true,
         action: "list",
-        data: { anchors: response.data, total: response.pagination.total, executedAt },
+        data: { anchors: response.data, total: response.pagination.total ?? undefined, executedAt },
       };
     } catch (error) {
       if (error instanceof SDKError) throw error;

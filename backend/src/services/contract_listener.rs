@@ -58,10 +58,6 @@ struct JsonRpcRequest {
 /// RPC response structure
 #[derive(Debug, Deserialize)]
 struct JsonRpcResponse<T> {
-    #[allow(dead_code)]
-    jsonrpc: String,
-    #[allow(dead_code)]
-    id: u64,
     result: Option<T>,
     error: Option<RpcError>,
 }

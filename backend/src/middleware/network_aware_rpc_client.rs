@@ -7,9 +7,7 @@ use crate::models::network_context_middleware::NetworkContext;
 
 #[derive(Clone)]
 pub struct NetworkAwareRpcClient {
-    #[allow(dead_code)]
     config: NetworkAwareRpcConfig,
-    #[allow(dead_code)]
     state: Arc<RwLock<bool>>,
 }
 
@@ -21,12 +19,19 @@ impl NetworkAwareRpcClient {
         }
     }
 
+    pub fn config(&self) -> &NetworkAwareRpcConfig {
+        &self.config
+    }
+
     pub async fn process(&self, context: &NetworkContext) -> Result<()> {
+        let mut active = self.state.write().await;
         match context.network {
             crate::models::network_context_middleware::Network::Testnet => {
+                *active = true;
                 tracing::info!("RPC client using testnet endpoint");
             }
             crate::models::network_context_middleware::Network::Mainnet => {
+                *active = true;
                 tracing::info!("RPC client using mainnet endpoint");
             }
         }

@@ -378,12 +378,6 @@ struct RouteFees {
     spread_bps: f64,
     service_fee_bps: f64,
     network_fee_source: f64,
-    /// Kept for reference; actual slippage is now sourced from Horizon strict-send paths.
-    #[allow(dead_code)]
-    slippage_base_bps: f64,
-    /// Kept for reference; actual slippage is now sourced from Horizon strict-send paths.
-    #[allow(dead_code)]
-    slippage_per_10k_bps: f64,
 }
 
 impl RouteFees {
@@ -393,22 +387,16 @@ impl RouteFees {
                 spread_bps: 35.0,
                 service_fee_bps: 15.0,
                 network_fee_source: 0.12,
-                slippage_base_bps: 8.0,
-                slippage_per_10k_bps: 2.0,
             },
             PaymentRoute::AnchorDirect => Self {
                 spread_bps: 60.0,
                 service_fee_bps: 45.0,
                 network_fee_source: 0.20,
-                slippage_base_bps: 12.0,
-                slippage_per_10k_bps: 3.5,
             },
             PaymentRoute::LiquidityPool => Self {
                 spread_bps: 25.0,
                 service_fee_bps: 25.0,
                 network_fee_source: 0.08,
-                slippage_base_bps: 10.0,
-                slippage_per_10k_bps: 4.0,
             },
         }
     }
