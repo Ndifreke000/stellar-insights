@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 };
 
 export default function NotificationCenterDemoPage() {
-  if (process.env.NEXT_PUBLIC_ENABLE_DEMOS !== 'true') {
+  if (process.env.NODE_ENV === 'production' || process.env.NEXT_PUBLIC_ENABLE_DEMOS !== 'true') {
     notFound();
   }
 

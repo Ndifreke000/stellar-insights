@@ -3,8 +3,15 @@
 import { useWallet } from '@/components/lib/wallet-context';
 import { useState } from 'react';
 import { Shield, CheckCircle, XCircle, Loader2 } from 'lucide-react';
+import { notFound } from 'next/navigation';
+
+const isDemoEnabled = process.env.NODE_ENV !== 'production';
 
 export default function Sep10DemoPage() {
+  if (!isDemoEnabled) {
+    notFound();
+  }
+
   const {
     isConnected,
     address,
@@ -218,68 +225,25 @@ export default function Sep10DemoPage() {
               <li className="flex gap-3">
                 <span className="font-bold text-blue-600">1.</span>
                 <span>
-                  <strong>Connect Wallet:</strong> Connect your Stellar wallet
-                  (Freighter, Albedo, xBull, or Rabet)
+                  Connect your Stellar wallet (e.g., Freighter, Albedo) to the
+                  application.
                 </span>
               </li>
               <li className="flex gap-3">
                 <span className="font-bold text-blue-600">2.</span>
                 <span>
-                  <strong>Request Challenge:</strong> The server generates a
-                  unique challenge transaction
+                  Request a challenge transaction from the server and sign it
+                  with your wallet.
                 </span>
               </li>
               <li className="flex gap-3">
                 <span className="font-bold text-blue-600">3.</span>
                 <span>
-                  <strong>Sign Challenge:</strong> Your wallet signs the
-                  challenge with your private key
-                </span>
-              </li>
-              <li className="flex gap-3">
-                <span className="font-bold text-blue-600">4.</span>
-                <span>
-                  <strong>Verify Signature:</strong> The server verifies your
-                  signature and creates a session
-                </span>
-              </li>
-              <li className="flex gap-3">
-                <span className="font-bold text-blue-600">5.</span>
-                <span>
-                  <strong>Authenticated:</strong> You can now make authenticated
-                  requests using your session token
+                  Submit the signed challenge to receive a JWT token for
+                  authenticated API requests.
                 </span>
               </li>
             </ol>
-          </div>
-
-          {/* Benefits */}
-          <div className="mt-8 bg-blue-50 dark:bg-blue-900/20 rounded-lg p-6">
-            <h3 className="font-bold text-gray-900 dark:text-white mb-3">
-              Benefits of SEP-10
-            </h3>
-            <ul className="space-y-2 text-muted-foreground dark:text-gray-300">
-              <li className="flex items-start gap-2">
-                <CheckCircle className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
-                <span>No passwords to remember or manage</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <CheckCircle className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
-                <span>Cryptographically secure authentication</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <CheckCircle className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
-                <span>Works with any Stellar wallet</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <CheckCircle className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
-                <span>Replay protection and time-bound challenges</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <CheckCircle className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
-                <span>Multi-device support</span>
-              </li>
-            </ul>
           </div>
         </div>
       </div>
