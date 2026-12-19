@@ -71,13 +71,8 @@ struct JsonRpcRequest {
 }
 
 /// RPC response structure
-/// Note: All fields required for JSON deserialization from Stellar RPC
 #[derive(Debug, Deserialize)]
 struct JsonRpcResponse<T> {
-    #[allow(dead_code)] // Required for JSON deserialization
-    jsonrpc: String,
-    #[allow(dead_code)] // Required for JSON deserialization
-    id: u64,
     #[serde(default)]
     result: Option<T>,
     #[serde(default)]
@@ -85,15 +80,150 @@ struct JsonRpcResponse<T> {
 }
 
 /// RPC error details
-/// Note: All fields required for JSON deserialization from Stellar RPC
 #[derive(Debug, Deserialize, Clone)]
 struct RpcError {
-    #[allow(dead_code)] // Required for JSON deserialization
     code: i32,
     message: String,
     #[serde(default)]
-    #[allow(dead_code)] // Required for JSON deserialization
     data: Option<serde_json::Value>,
+}
+
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.data {
+            Some(data) => write!(f, "{} (code={}, data={})", self.message, self.code, data),
+            None => write!(f, "{} (code={})", self.message, self.code),
+        }
+    }
+}
+
+/// Classification of contract submission errors for retry and fee-bump handling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubmissionErrorKind {
+    /// Account sequence number mismatch (`tx_bad_seq`); retry with fresh sequence.
+    BadSequence,
+    /// Transaction fee too low (`tx_insufficient_fee`); retry with bumped fee.
+    InsufficientFee,
+    /// Transient RPC or network error; retry with exponential backoff.
+    Transient,
+    /// Non-retryable configuration or policy error.
+    Fatal,
+}
+
+/// Classify a submission error message into a retry/fee-bump category.
+#[must_use]
+pub fn classify_submission_error(err_msg: &str) -> SubmissionErrorKind {
+    let lower = err_msg.to_ascii_lowercase();
+    if lower.contains("tx_bad_seq") || lower.contains("bad sequence") {
+        SubmissionErrorKind::BadSequence
+    } else if lower.contains("tx_insufficient_fee") || lower.contains("insufficient fee") {
+        SubmissionErrorKind::InsufficientFee
+    } else if lower.contains("no transaction signer configured")
+        || lower.contains("envelope policy")
+        || lower.contains("invalid contract")
+    {
+        SubmissionErrorKind::Fatal
+    } else {
+        SubmissionErrorKind::Transient
+    }
+}
+
+/// Configurable retry and fee-bump policy for snapshot submissions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SubmissionRetryPolicy {
+    pub max_retries: u32,
+    pub base_fee_stroops: u64,
+    pub fee_bump_multiplier: u64,
+    pub max_fee_stroops: u64,
+    pub initial_backoff_ms: u64,
+    pub backoff_multiplier: u64,
+}
+
+impl Default for SubmissionRetryPolicy {
+    fn default() -> Self {
+        Self {
+            max_retries: MAX_RETRIES,
+            base_fee_stroops: 100_000,
+            fee_bump_multiplier: 2,
+            max_fee_stroops: 10_000_000,
+            initial_backoff_ms: INITIAL_BACKOFF_MS,
+            backoff_multiplier: BACKOFF_MULTIPLIER,
+        }
+    }
+}
+
+impl SubmissionRetryPolicy {
+    /// Compute the next fee in stroops after a `tx_insufficient_fee` error, capped at `max_fee_stroops`.
+    #[must_use]
+    pub fn bumped_fee(&self, current_fee: u64) -> u64 {
+        current_fee
+            .saturating_mul(self.fee_bump_multiplier.max(2))
+            .min(self.max_fee_stroops)
+    }
+}
+
+/// Execute a submission attempt closure with retry on `tx_bad_seq`, fee-bump on
+/// `tx_insufficient_fee`, and exponential backoff on transient errors.
+pub async fn execute_with_retry<F, Fut>(
+    policy: &SubmissionRetryPolicy,
+    mut attempt_fn: F,
+) -> Result<SubmissionResult>
+where
+    F: FnMut(u32, u64, bool) -> Fut,
+    Fut: std::future::Future<Output = Result<SubmissionResult>>,
+{
+    let mut attempt = 0u32;
+    let mut current_fee = policy.base_fee_stroops;
+    let mut refresh_sequence = false;
+    let mut backoff_ms = policy.initial_backoff_ms;
+
+    loop {
+        attempt += 1;
+
+        match attempt_fn(attempt, current_fee, refresh_sequence).await {
+            Ok(result) => return Ok(result),
+            Err(e) => {
+                let kind = classify_submission_error(&e.to_string());
+                if kind == SubmissionErrorKind::Fatal || attempt >= policy.max_retries {
+                    return Err(e).context(format!(
+                        "Failed to submit snapshot after {attempt} attempt(s) (kind={kind:?})"
+                    ));
+                }
+
+                match kind {
+                    SubmissionErrorKind::BadSequence => {
+                        refresh_sequence = true;
+                        warn!(
+                            "Attempt {}/{} hit tx_bad_seq: {}. Retrying with fresh sequence...",
+                            attempt, policy.max_retries, e
+                        );
+                    }
+                    SubmissionErrorKind::InsufficientFee => {
+                        let next_fee = policy.bumped_fee(current_fee);
+                        warn!(
+                            "Attempt {}/{} hit tx_insufficient_fee: {}. Bumping fee from {} to {} stroops...",
+                            attempt, policy.max_retries, e, current_fee, next_fee
+                        );
+                        current_fee = next_fee;
+                        refresh_sequence = false;
+                    }
+                    SubmissionErrorKind::Transient => {
+                        refresh_sequence = false;
+                        warn!(
+                            "Attempt {}/{} failed: {}. Retrying in {}ms...",
+                            attempt, policy.max_retries, e, backoff_ms
+                        );
+                    }
+                    SubmissionErrorKind::Fatal => unreachable!(),
+                }
+
+                if backoff_ms > 0 {
+                    tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+                    backoff_ms = backoff_ms.saturating_mul(policy.backoff_multiplier);
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -218,41 +348,31 @@ impl ContractService {
             hex::encode(hash)
         );
 
-        let mut attempt = 0;
-        let mut backoff_ms = INITIAL_BACKOFF_MS;
+        let policy = SubmissionRetryPolicy::default();
+        let result = execute_with_retry(&policy, |attempt, fee_stroops, refresh_seq| async move {
+            debug!(
+                attempt,
+                fee_stroops,
+                refresh_seq,
+                epoch,
+                "Executing contract snapshot submission attempt"
+            );
+            self.try_submit_snapshot(hash, epoch).await
+        })
+        .await;
 
-        loop {
-            attempt += 1;
-
-            match self.try_submit_snapshot(hash, epoch).await {
-                Ok(result) => {
-                    info!(
-                        "✓ Successfully submitted snapshot for epoch {} (tx: {}, ledger: {})",
-                        epoch, result.transaction_hash, result.ledger
-                    );
-                    return Ok(result);
-                }
-                Err(e) => {
-                    if attempt >= MAX_RETRIES {
-                        error!(
-                            "✗ Failed to submit snapshot for epoch {} after {} attempts: {}",
-                            epoch, MAX_RETRIES, e
-                        );
-                        return Err(e).context(format!(
-                            "Failed to submit snapshot after {MAX_RETRIES} retries"
-                        ));
-                    }
-
-                    warn!(
-                        "Attempt {}/{} failed for epoch {}: {}. Retrying in {}ms...",
-                        attempt, MAX_RETRIES, epoch, e, backoff_ms
-                    );
-
-                    tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
-                    backoff_ms *= BACKOFF_MULTIPLIER;
-                }
-            }
+        match &result {
+            Ok(res) => info!(
+                "✓ Successfully submitted snapshot for epoch {} (tx: {}, ledger: {})",
+                epoch, res.transaction_hash, res.ledger
+            ),
+            Err(e) => error!(
+                "✗ Failed to submit snapshot for epoch {}: {}",
+                epoch, e
+            ),
         }
+
+        result
     }
 
     /// Single attempt to submit snapshot (without retry logic)
@@ -828,4 +948,123 @@ fn find_snapshot_in_map(val: &ScVal, epoch: u64) -> Result<Option<([u8; 32], u64
     };
 
     Ok(Some((hash, timestamp)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    fn fast_policy() -> SubmissionRetryPolicy {
+        SubmissionRetryPolicy {
+            max_retries: 3,
+            base_fee_stroops: 100_000,
+            fee_bump_multiplier: 2,
+            max_fee_stroops: 500_000,
+            initial_backoff_ms: 0,
+            backoff_multiplier: 1,
+        }
+    }
+
+    fn ok_result() -> SubmissionResult {
+        SubmissionResult {
+            hash: "00".repeat(32),
+            transaction_hash: "tx_ok_123".to_string(),
+            ledger: 42,
+            timestamp: 1_700_000_000,
+        }
+    }
+
+    #[test]
+    fn classifies_submission_errors_correctly() {
+        assert_eq!(
+            classify_submission_error("Transaction failed: tx_bad_seq"),
+            SubmissionErrorKind::BadSequence
+        );
+        assert_eq!(
+            classify_submission_error("RPC rejected: tx_insufficient_fee"),
+            SubmissionErrorKind::InsufficientFee
+        );
+        assert_eq!(
+            classify_submission_error("No transaction signer configured; cannot submit"),
+            SubmissionErrorKind::Fatal
+        );
+        assert_eq!(
+            classify_submission_error("connection reset by peer"),
+            SubmissionErrorKind::Transient
+        );
+    }
+
+    #[tokio::test]
+    async fn retries_once_with_fresh_sequence_on_tx_bad_seq() {
+        let seen = Arc::new(Mutex::new(Vec::<(u32, u64, bool)>::new()));
+        let seen_clone = Arc::clone(&seen);
+
+        let result = execute_with_retry(&fast_policy(), |attempt, fee, refresh_seq| {
+            let seen_inner = Arc::clone(&seen_clone);
+            async move {
+                seen_inner.lock().unwrap().push((attempt, fee, refresh_seq));
+                if attempt == 1 {
+                    Err(anyhow::anyhow!("Transaction rejected: tx_bad_seq"))
+                } else {
+                    Ok(ok_result())
+                }
+            }
+        })
+        .await;
+
+        assert!(result.is_ok());
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0], (1, 100_000, false));
+        assert_eq!(calls[1], (2, 100_000, true));
+    }
+
+    #[tokio::test]
+    async fn applies_fee_bump_on_tx_insufficient_fee() {
+        let fees = Arc::new(Mutex::new(Vec::<u64>::new()));
+        let fees_clone = Arc::clone(&fees);
+
+        let result = execute_with_retry(&fast_policy(), |attempt, fee, _refresh_seq| {
+            let fees_inner = Arc::clone(&fees_clone);
+            async move {
+                fees_inner.lock().unwrap().push(fee);
+                if attempt < 3 {
+                    Err(anyhow::anyhow!("RPC error: tx_insufficient_fee"))
+                } else {
+                    Ok(ok_result())
+                }
+            }
+        })
+        .await;
+
+        assert!(result.is_ok());
+        assert_eq!(*fees.lock().unwrap(), vec![100_000, 200_000, 400_000]);
+    }
+
+    #[test]
+    fn caps_fee_bump_at_max_fee_stroops() {
+        let policy = fast_policy();
+        assert_eq!(policy.bumped_fee(100_000), 200_000);
+        assert_eq!(policy.bumped_fee(400_000), 500_000);
+        assert_eq!(policy.bumped_fee(500_000), 500_000);
+    }
+
+    #[tokio::test]
+    async fn stops_immediately_on_fatal_error() {
+        let attempts = Arc::new(Mutex::new(0u32));
+        let attempts_clone = Arc::clone(&attempts);
+
+        let result = execute_with_retry(&fast_policy(), |_attempt, _fee, _refresh_seq| {
+            let attempts_inner = Arc::clone(&attempts_clone);
+            async move {
+                *attempts_inner.lock().unwrap() += 1;
+                Err(anyhow::anyhow!("No transaction signer configured"))
+            }
+        })
+        .await;
+
+        assert!(result.is_err());
+        assert_eq!(*attempts.lock().unwrap(), 1);
+    }
 }

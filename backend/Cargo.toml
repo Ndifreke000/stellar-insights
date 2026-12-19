@@ -198,3 +198,6 @@ required-features = ["governance"]
 name = "testnet_smoke"
 path = "tests/testnet/mod.rs"
 required-features = ["testnet-smoke"]
+
+[lints.rust]
+dead_code = "deny"

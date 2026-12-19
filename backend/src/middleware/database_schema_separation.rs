@@ -7,7 +7,6 @@ use crate::models::network_context_middleware::NetworkContext;
 
 #[derive(Clone)]
 pub struct DatabaseSchemaSeparation {
-    #[allow(dead_code)]
     config: SchemaConfig,
     state: Arc<RwLock<String>>,
 }
@@ -18,6 +17,10 @@ impl DatabaseSchemaSeparation {
             config,
             state: Arc::new(RwLock::new(String::new())),
         }
+    }
+
+    pub fn config(&self) -> &SchemaConfig {
+        &self.config
     }
 
     pub async fn process(&self, context: &NetworkContext) -> Result<()> {
