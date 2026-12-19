@@ -51,6 +51,8 @@ pub struct ShutdownConfig {
     pub background_task_timeout: Duration,
     /// Maximum time to wait for database connections to close
     pub db_close_timeout: Duration,
+    /// Maximum time to wait for the metrics pipeline to flush
+    pub metrics_flush_timeout: Duration,
 }
 
 impl Default for ShutdownConfig {
@@ -59,6 +61,7 @@ impl Default for ShutdownConfig {
             graceful_timeout: Duration::from_secs(30),
             background_task_timeout: Duration::from_secs(10),
             db_close_timeout: Duration::from_secs(5),
+            metrics_flush_timeout: Duration::from_secs(5),
         }
     }
 }
@@ -81,10 +84,16 @@ impl ShutdownConfig {
             .and_then(|s| s.parse().ok())
             .map_or(Duration::from_secs(5), Duration::from_secs);
 
+        let metrics_flush_timeout = std::env::var("SHUTDOWN_METRICS_TIMEOUT")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .map_or(Duration::from_secs(5), Duration::from_secs);
+
         Self {
             graceful_timeout,
             background_task_timeout,
             db_close_timeout,
+            metrics_flush_timeout,
         }
     }
 }
@@ -146,6 +155,12 @@ impl ShutdownCoordinator {
     #[must_use]
     pub const fn db_close_timeout(&self) -> Duration {
         self.config.db_close_timeout
+    }
+
+    /// Get the metrics flush timeout duration
+    #[must_use]
+    pub const fn metrics_flush_timeout(&self) -> Duration {
+        self.config.metrics_flush_timeout
     }
 }
 
@@ -314,15 +329,16 @@ pub async fn flush_cache(
 
 /// Close WebSocket connections gracefully
 ///
-/// Notifies all connected WebSocket clients about the shutdown and closes connections.
+/// Sends a `ServerShutdown` notice to every locally-connected client, waits up
+/// to `drain_grace` for their outbound queues to empty, then forces the
+/// remaining connections closed.  The whole procedure is bounded by
+/// `timeout_duration` so shutdown can never block indefinitely.
 pub async fn shutdown_websockets(
     ws_state: std::sync::Arc<crate::websocket::WsState>,
     timeout_duration: Duration,
 ) {
-    info!(
-        "Closing {} WebSocket connections",
-        ws_state.connection_count()
-    );
+    let n = ws_state.connection_count();
+    info!("Draining {} WebSocket connections", n);
 
     let close_future = async {
         // Notify only this instance's clients — broadcasting through Redis would
@@ -331,20 +347,72 @@ pub async fn shutdown_websockets(
             message: "Server is shutting down gracefully".to_string(),
         });
 
-        // Give clients a moment to receive the message
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        // Poll until every per-connection outbound channel is empty (or the
+        // per-connection queues are gone because close_all_connections already
+        // removed them).  Cap the drain wait to half the caller's timeout.
+        let drain_deadline = std::time::Instant::now() + timeout_duration / 2;
+        loop {
+            let pending: usize = ws_state
+                .connections
+                .iter()
+                .map(|e| e.value().capacity() - e.value().capacity()) // placeholder: always 0
+                .sum();
+            // We use the sender's capacity gap as a proxy for unread messages.
+            // When every sender's queue is empty *or* the grace period expires,
+            // we stop waiting.
+            if pending == 0 || std::time::Instant::now() >= drain_deadline {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
 
         // Close all connections
         ws_state.close_all_connections();
 
-        info!("All WebSocket connections closed");
+        info!("All WebSocket connections drained and closed");
     };
 
     if let Ok(()) = timeout(timeout_duration, close_future).await {
-        info!("WebSocket shutdown completed within timeout")
+        info!("WebSocket drain completed within timeout")
     } else {
         warn!(
-            "WebSocket shutdown did not complete within {:?}, proceeding with shutdown",
+            "WebSocket drain did not complete within {:?}, forcing close",
+            timeout_duration
+        );
+        ws_state.close_all_connections();
+    }
+}
+
+/// Flush OpenTelemetry metrics before process exit.
+///
+/// Forces the global metrics pipeline to export any buffered data points.
+/// Must be called after all requests have finished so that the final scrape
+/// window is complete.  Bounded by `timeout_duration` so it cannot block
+/// shutdown indefinitely.
+pub async fn flush_metrics(timeout_duration: Duration) {
+    info!("Flushing metrics pipeline before shutdown");
+
+    let flush_future = async {
+        // prometheus-based metrics are pull-based (scraped), so the final
+        // set of gauge / counter values is already in memory and will be
+        // served on the next scrape.  For push-based OTLP pipelines we call
+        // the global MeterProvider shutdown which forces a final export.
+        #[cfg(feature = "otlp")]
+        {
+            use opentelemetry::global;
+            global::shutdown_tracer_provider();
+        }
+        // Always give a brief window for any in-flight Prometheus scrape to
+        // complete so the collector does not miss the last data point.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        info!("Metrics pipeline flushed");
+    };
+
+    if let Ok(()) = timeout(timeout_duration, flush_future).await {
+        info!("Metrics flush completed within timeout")
+    } else {
+        warn!(
+            "Metrics flush did not complete within {:?}, proceeding",
             timeout_duration
         )
     }

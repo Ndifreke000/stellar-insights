@@ -386,6 +386,36 @@ impl VaultClient {
         }
     }
 
+    /// Return leases that have consumed more than `threshold` fraction of their TTL.
+    ///
+    /// For example, `threshold = 0.80` returns every lease whose elapsed time
+    /// since issuance exceeds 80 % of its `lease_duration`, leaving a 20 %
+    /// window in which the caller can renew before Vault expires the
+    /// credentials.
+    ///
+    /// Returns `(lease_id, remaining_secs)` pairs.
+    pub async fn expiring_leases(&self, threshold: f64) -> Vec<(String, u64)> {
+        let leases = self.lease_manager.read().await;
+        let now = std::time::Instant::now();
+        leases
+            .values()
+            .filter_map(|info| {
+                let elapsed = now.duration_since(info.created_at).as_secs();
+                let ttl = info.lease_duration;
+                if ttl == 0 {
+                    return None; // non-expiring lease, skip
+                }
+                let used_fraction = elapsed as f64 / ttl as f64;
+                if used_fraction >= threshold {
+                    let remaining = ttl.saturating_sub(elapsed);
+                    Some((info.lease_id.clone(), remaining))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
     /// Revoke a lease
     pub async fn revoke_lease(&self, lease_id: &str) -> Result<(), VaultError> {
         let url = format!("{}/v1/sys/leases/revoke", self.config.vault_addr);
