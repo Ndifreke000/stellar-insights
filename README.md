@@ -62,6 +62,14 @@ The backend's RPC provider pool scores providers by health instead of selecting 
 - **Weighted selection:** healthy, low-latency providers receive proportionally more traffic; slow or failing providers are deprioritized.
 - **Observability:** per-provider health metrics (latency, error rate, weight) are exposed for monitoring.
 
+## Cost Calculator
+
+Cost estimates are derived from live Horizon `fee_stats` rather than fixed fee assumptions:
+
+- **Live fee stats:** the calculator fetches `fee_stats` from Horizon and uses the reported base fee and surge-pricing percentiles.
+- **Surge pricing:** fee percentiles (p50/p90/p99) are modeled so estimates rise when network fees spike.
+- **Fallback:** if Horizon is unavailable, the calculator falls back to conservative defaults.
+
 ## API
 
 Try the core preflight endpoint:
