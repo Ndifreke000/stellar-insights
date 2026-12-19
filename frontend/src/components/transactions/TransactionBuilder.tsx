@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 
 export interface TransactionBuilderProps {
   onXdrGenerated: (generatedXdr: string, requiredSigs: number) => Promise<void> | void;
@@ -13,15 +13,65 @@ interface Operation {
   asset?: string;
 }
 
+interface DecodedOperation {
+  type: Operation['type'];
+  destination: string;
+  amount?: string;
+  asset?: string;
+}
+
+interface DecodedTransaction {
+  network: string;
+  fee: string;
+  operations: DecodedOperation[];
+  memo: string;
+  timeout: number;
+}
+
+const NETWORK_PASSPHRASE = 'Test SDF Network ; September 2015';
+const BASE_FEE = '100';
+
+/**
+ * Decode a base64 XDR payload produced by this builder back into a
+ * human-readable transaction preview. Falls back to null when the payload
+ * cannot be decoded so the UI can surface a clear error instead of signing
+ * something the user cannot inspect.
+ */
+function decodeXdr(encoded: string): DecodedTransaction | null {
+  try {
+    const parsed = JSON.parse(atob(encoded));
+    if (!parsed || !Array.isArray(parsed.operations)) {
+      return null;
+    }
+    return {
+      network: NETWORK_PASSPHRASE,
+      fee: BASE_FEE,
+      memo: typeof parsed.memo === 'string' ? parsed.memo : '',
+      timeout: typeof parsed.timeout === 'number' ? parsed.timeout : 30,
+      operations: parsed.operations.map((op: DecodedOperation) => ({
+        type: op.type,
+        destination: op.destination,
+        amount: op.amount,
+        asset: op.asset || 'XLM',
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * TransactionBuilder — Constructs a Stellar transaction and generates XDR.
  * Issue #1838: Implements the transaction-building UI that was previously a
  * maintenance placeholder.
+ * Issue #3075: Adds a decoded XDR preview and explicit signing confirmation.
  *
  * Features:
  * - Operation type selection (payment, changeTrust, createAccount)
  * - Destination address and amount input
  * - XDR generation from the constructed transaction
+ * - Decoded preview highlighting network, fee, and destination
+ * - Explicit confirmation required before signing
  * - Required signature count estimation
  * - Callback to parent via onXdrGenerated
  */
@@ -33,6 +83,9 @@ export function TransactionBuilder({ onXdrGenerated }: TransactionBuilderProps) 
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+
+  const decoded = useMemo(() => (xdr ? decodeXdr(xdr) : null), [xdr]);
 
   const addOperation = useCallback(() => {
     setOperations((prev) => [
@@ -78,6 +131,7 @@ export function TransactionBuilder({ onXdrGenerated }: TransactionBuilderProps) 
     setGenerating(true);
     setError(null);
     setSuccess(null);
+    setConfirmed(false);
 
     try {
       // Build a simplified XDR representation from the operations.
@@ -100,19 +154,41 @@ export function TransactionBuilder({ onXdrGenerated }: TransactionBuilderProps) 
       const encodedXdr = btoa(JSON.stringify(txPayload));
 
       setXdr(encodedXdr);
-
-      // Estimate required signatures: 1 for single-sig, more for multi-sig accounts.
-      // For now, default to 1 (the source account's signature).
-      const requiredSigs = 1;
-
-      await onXdrGenerated(encodedXdr, requiredSigs);
-      setSuccess('Transaction XDR generated successfully');
+      setSuccess('Transaction XDR generated. Review the preview and confirm before signing.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to generate XDR');
     } finally {
       setGenerating(false);
     }
-  }, [operations, validateOperations, onXdrGenerated]);
+  }, [operations, validateOperations]);
+
+  const handleConfirmAndSign = useCallback(async () => {
+    if (!xdr || !decoded) {
+      setError('No valid transaction preview available to sign');
+      return;
+    }
+    if (!confirmed) {
+      setError('Please confirm you have reviewed the transaction preview before signing');
+      return;
+    }
+
+    setGenerating(true);
+    setError(null);
+    setSuccess(null);
+
+    try {
+      // Estimate required signatures: 1 for single-sig, more for multi-sig accounts.
+      // For now, default to 1 (the source account's signature).
+      const requiredSigs = 1;
+
+      await onXdrGenerated(xdr, requiredSigs);
+      setSuccess('Transaction signed and submitted for signing');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to sign transaction');
+    } finally {
+      setGenerating(false);
+    }
+  }, [xdr, decoded, confirmed, onXdrGenerated]);
 
   return (
     <div className="p-6 bg-slate-900/50 rounded-xl border border-slate-800 space-y-6">
@@ -203,24 +279,96 @@ export function TransactionBuilder({ onXdrGenerated }: TransactionBuilderProps) 
         </div>
       )}
 
-      {/* XDR preview */}
-      {xdr && (
-        <div>
-          <h3 className="text-sm font-semibold text-slate-300 mb-1">Generated XDR</h3>
-          <div className="p-3 bg-slate-800/50 rounded-lg overflow-x-auto">
-            <code className="text-xs text-slate-400 break-all">{xdr}</code>
-          </div>
-        </div>
-      )}
-
-      {/* Generate button */}
+      {/* Generate XDR */}
       <button
         onClick={handleGenerate}
-        disabled={generating || operations.length === 0}
-        className="w-full px-4 py-3 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-700 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-colors"
+        disabled={generating}
+        className="w-full px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-lg text-sm font-semibold text-white transition-colors"
       >
-        {generating ? 'Generating...' : 'Generate Transaction XDR'}
+        {generating ? 'Generating...' : 'Generate XDR'}
       </button>
+
+      {/* XDR preview */}
+      {xdr && (
+        <div className="space-y-4">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-300 mb-1">Generated XDR</h3>
+            <div className="p-3 bg-slate-800/50 rounded-lg overflow-x-auto">
+              <code className="text-xs text-slate-300 break-all font-mono">{xdr}</code>
+            </div>
+          </div>
+
+          {/* Decoded preview */}
+          {decoded ? (
+            <div className="p-4 bg-slate-800/50 rounded-lg space-y-3 border border-slate-700">
+              <h3 className="text-sm font-semibold text-slate-300">Transaction Preview</h3>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                <div className="p-2 rounded bg-amber-900/20 border border-amber-800">
+                  <span className="block text-xs text-amber-400 uppercase tracking-wide">Network</span>
+                  <span className="text-amber-200 font-medium">{decoded.network}</span>
+                </div>
+                <div className="p-2 rounded bg-amber-900/20 border border-amber-800">
+                  <span className="block text-xs text-amber-400 uppercase tracking-wide">Fee</span>
+                  <span className="text-amber-200 font-medium">{decoded.fee} stroops</span>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {decoded.operations.map((op, index) => (
+                  <div
+                    key={index}
+                    className="p-3 rounded bg-slate-900/60 border border-slate-700 text-sm space-y-1"
+                  >
+                    <div className="text-slate-300 font-semibold">
+                      {index + 1}. {op.type}
+                    </div>
+                    <div className="text-xs text-slate-400">
+                      Destination:{' '}
+                      <span className="text-amber-200 font-mono break-all">{op.destination}</span>
+                    </div>
+                    {op.type !== 'createAccount' && (
+                      <div className="text-xs text-slate-400">
+                        Amount: <span className="text-slate-200">{op.amount}</span>{' '}
+                        <span className="text-slate-200">{op.asset}</span>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="p-3 bg-red-900/30 border border-red-800 rounded-lg text-sm text-red-400">
+              Unable to decode the generated XDR for preview. Signing is disabled.
+            </div>
+          )}
+
+          {/* Explicit confirmation + sign */}
+          {decoded && (
+            <div className="space-y-3">
+              <label className="flex items-start gap-2 text-sm text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={confirmed}
+                  onChange={(e) => setConfirmed(e.target.checked)}
+                  className="mt-1"
+                />
+                <span>
+                  I have reviewed the transaction preview above and confirm the network, fee,
+                  destination, and operations are correct.
+                </span>
+              </label>
+              <button
+                onClick={handleConfirmAndSign}
+                disabled={!confirmed || generating}
+                className="w-full px-4 py-2 bg-green-600 hover:bg-green-500 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg text-sm font-semibold text-white transition-colors"
+              >
+                {generating ? 'Signing...' : 'Confirm & Sign'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

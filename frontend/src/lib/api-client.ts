@@ -159,4 +159,14 @@ export async function apiDelete<T = unknown>(url: string, options?: ApiOptions):
   return handleResponse<T>(response);
 }
 
+/**
+ * Raw fetch escape hatch for callers that need the Response object itself
+ * (e.g. streaming, non-JSON payloads, or custom status handling). Still goes
+ * through the single fetch layer so CSRF, credentials, and retry behavior
+ * stay consistent.
+ */
+export async function apiFetchRaw(url: string, options?: ApiOptions): Promise<Response> {
+  return apiFetch(url, options);
+}
+
 export { refreshCsrfToken } from './csrf-client';

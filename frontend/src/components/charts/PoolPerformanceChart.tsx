@@ -61,6 +61,7 @@ export function PoolPerformanceChart({
   };
 
   const config = lineConfigs[metric];
+  const chartDescription = `Line chart showing historical ${config.label.toLowerCase()} performance over time across ${chartData.length} data points.`;
 
   return (
     <div className="glass-card rounded-2xl p-6 border border-border/50">
@@ -74,7 +75,12 @@ export function PoolPerformanceChart({
         Historical {config.label.toLowerCase()} performance tracking
       </p>
 
-      <div className="h-[350px] w-full">
+      <div
+        className="h-[350px] w-full"
+        role="img"
+        aria-label={chartDescription}
+        tabIndex={0}
+      >
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={chartData}>
             <CartesianGrid
@@ -156,6 +162,26 @@ export function PoolPerformanceChart({
           </LineChart>
         </ResponsiveContainer>
       </div>
+
+      <table className="sr-only">
+        <caption>{config.label} Over Time data table</caption>
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">{config.label}</th>
+            {metric === "apy" && <th scope="col">IL %</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {chartData.map((row, index) => (
+            <tr key={`${row.timestamp}-${index}`}>
+              <th scope="row">{row.timestamp}</th>
+              <td>{formatValue(row[config.key as keyof typeof row] as number)}</td>
+              {metric === "apy" && <td>{row.il.toFixed(2)}%</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
