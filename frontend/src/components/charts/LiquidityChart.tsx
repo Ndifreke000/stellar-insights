@@ -64,6 +64,13 @@ export function LiquidityChart({ data }: LiquidityChartProps) {
     }).format(value);
   };
 
+  const chartSummary =
+    chartData.length > 0
+      ? `Liquidity over time chart with ${chartData.length} data points. Latest global depth: ${formatCurrency(
+          chartData[chartData.length - 1].liquidity_usd
+        )} on ${chartData[chartData.length - 1].timestamp}.`
+      : 'Liquidity over time chart with no data available.';
+
   return (
     <div ref={chartRef} className="glass-card rounded-2xl p-6 border border-border/50">
       <div className="flex items-start justify-between mb-2">
@@ -79,7 +86,12 @@ export function LiquidityChart({ data }: LiquidityChartProps) {
         <ChartExportButton chartRef={chartRef} chartName="Liquidity Over Time" />
       </div>
 
-      <div className="h-[350px] w-full">
+      <div
+        className="h-[350px] w-full"
+        role="img"
+        aria-label={chartSummary}
+        tabIndex={0}
+      >
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={chartData}>
             <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
@@ -128,6 +140,24 @@ export function LiquidityChart({ data }: LiquidityChartProps) {
           </LineChart>
         </ResponsiveContainer>
       </div>
+
+      <table className="sr-only">
+        <caption>Liquidity Over Time data</caption>
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">Global Depth (USD)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {chartData.map((point) => (
+            <tr key={point.timestamp}>
+              <td>{point.timestamp}</td>
+              <td>{formatCurrency(point.liquidity_usd)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

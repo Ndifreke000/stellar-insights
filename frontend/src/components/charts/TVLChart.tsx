@@ -42,6 +42,10 @@ export function TVLChart({ data }: TVLChartProps) {
   const minTVL = Math.min(...chartData.map((d) => d.tvl_usd));
   const avgTVL = chartData.reduce((sum, d) => sum + d.tvl_usd, 0) / chartData.length;
 
+  const chartSummary = `Total Value Locked chart. Current ${formatCurrency(
+    chartData[chartData.length - 1]?.tvl_usd || 0
+  )}, average ${formatCurrency(avgTVL)}, volatility ${formatCurrency(maxTVL - minTVL)} across ${chartData.length} data points.`;
+
   return (
     <div ref={chartRef} className="glass-card rounded-2xl p-6 border border-border/50">
       <div className="flex items-start justify-between mb-2">
@@ -85,7 +89,12 @@ export function TVLChart({ data }: TVLChartProps) {
         </div>
       </div>
 
-      <div className="h-[350px] w-full">
+      <div
+        className="h-[350px] w-full"
+        role="img"
+        aria-label={chartSummary}
+        tabIndex={0}
+      >
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={chartData}>
             <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" vertical={false} />
@@ -127,6 +136,25 @@ export function TVLChart({ data }: TVLChartProps) {
           </LineChart>
         </ResponsiveContainer>
       </div>
+
+      {/* Visually hidden data table for screen readers */}
+      <table className="sr-only">
+        <caption>Total Value Locked data</caption>
+        <thead>
+          <tr>
+            <th scope="col">Date</th>
+            <th scope="col">TVL (USD)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {chartData.map((point, index) => (
+            <tr key={`${point.timestamp}-${index}`}>
+              <td>{point.timestamp}</td>
+              <td>{formatCurrency(point.tvl_usd)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
