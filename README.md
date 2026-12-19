@@ -49,6 +49,10 @@ cd contracts
 cargo test --workspace
 ```
 
+## Transaction builder signing safety
+
+The transaction builder (`/transactions/builder`) shows a decoded preview of the built transaction before anything is signed. The preview renders the transaction XDR as human-readable operations and highlights the network, fee, and destination so users can verify exactly what they are about to sign. Signing is blocked until the user explicitly confirms the preview matches the intended transaction.
+
 ## Performance budgets
 
 Frontend JavaScript bundle sizes are enforced per route in CI by `.github/workflows/performance-budget.yml`. The workflow compares built route bundles against the configured budgets and fails when a route exceeds its limit. Pull requests also receive a bundle-size diff report so regressions are visible during review.
