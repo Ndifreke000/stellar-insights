@@ -25,6 +25,8 @@ panic = "deny"
 [workspace.dependencies]
 soroban-sdk = "30.0.0"
 soroban-token-sdk = "27.0.2"
+# Property-based fuzzing for snapshot chain-link invariants (issue #3060).
+proptest = "1.4.0"
 
 # Reproducible release profile for deployable WASM (issue #2880).
 # These flags are what make two independent builds produce an identical
