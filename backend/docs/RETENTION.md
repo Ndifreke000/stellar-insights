@@ -78,6 +78,33 @@ This ensures:
 - Trend analysis remains available
 - Storage is freed while preserving insights
 
+## API Request Log Retention
+
+`api_request_logs` (created by migration `069_create_api_request_logs.sql`) grows unbounded if left unmanaged, which inflates the SQLite file size and backup time. The retention job now covers this table using the same non-blocking batched deletion strategy as other tables.
+
+### Retention policy
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `API_REQUEST_LOG_RETENTION_DAYS` | `30` | Days to keep raw `api_request_logs` rows |
+| `API_REQUEST_LOG_RETENTION_BATCH_SIZE` | `1000` | Rows per deletion batch |
+| `API_REQUEST_LOG_RETENTION_SLEEP_MS` | `100` | Sleep between batches |
+
+### Daily rollups before deletion
+
+Before any raw row is deleted, expired rows are aggregated into daily rollups keyed by day (and route/status where applicable). The rollup step runs first and is idempotent, so a crash between aggregation and deletion never loses counts — the next run recomputes the same rollups and then deletes the raw rows in bounded batches.
+
+This ensures:
+- Daily request counts and latency aggregates persist beyond the raw retention window
+- Storage is reclaimed while preserving usage insights
+- Rollups are kept indefinitely (or until their own retention policy is configured)
+
+### Failure modes
+
+- **Aggregation fails:** deletion is skipped for that run; raw rows remain and are retried on the next interval.
+- **Deletion interrupted mid-batch:** already-deleted batches stay deleted; remaining rows are picked up on the next run.
+- **Lock contention:** reduce `API_REQUEST_LOG_RETENTION_BATCH_SIZE` and increase `API_REQUEST_LOG_RETENTION_SLEEP_MS`.
+
 ## API Key Request Log Retention
 
 Developer portal request logs (see issue #2877) are sampled, redacted per-key request records used for the self-serve usage dashboard. They follow the same non-blocking batched deletion strategy as other tables.
@@ -289,10 +316,3 @@ RETENTION_SLEEP_MS=200
 3. **Compression** - Compress old events instead of deleting
 4. **Partitioning** - Monthly partitioned tables for faster retention
 5. **Remote storage** - Archive old events to S3/GCS before deletion
-
-## Related Issues
-
-- #2669 (Export row limits)
-- #2387 (Rate limiting)
-- #2877 (Developer portal: API key usage analytics and request logs)
-- Original retention issue: Database lock contention during retention jobs
