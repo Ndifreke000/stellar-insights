@@ -13,6 +13,9 @@ use tracing::info;
 /// Default Vault token TTL (24 hours — Vault's typical default).
 const DEFAULT_TOKEN_TTL_SECS: u64 = 86_400;
 
+/// Fraction of a lease's TTL at which proactive renewal is attempted (80 %).
+const RENEWAL_THRESHOLD: f64 = 0.80;
+
 /// Background task that periodically checks and renews active Vault leases
 /// and renews the service's own Vault token before its TTL expires.
 ///
@@ -56,7 +59,34 @@ impl LeaseManager {
             loop {
                 tokio::select! {
                     _ = lease_ticker.tick() => {
-                        info!("Lease renewal check completed");
+                        // Collect leases that have passed the renewal threshold.
+                        let expiring: Vec<(String, u64)> = {
+                            let client = vault_client.read().await;
+                            client
+                                .expiring_leases(RENEWAL_THRESHOLD)
+                                .await
+                        };
+
+                        if expiring.is_empty() {
+                            info!("Lease renewal check: no leases nearing expiry");
+                        } else {
+                            let client = vault_client.read().await;
+                            for (lease_id, remaining_secs) in expiring {
+                                tracing::info!(
+                                    lease_id = %lease_id,
+                                    remaining_secs = remaining_secs,
+                                    "Renewing Vault lease before expiry"
+                                );
+                                match client.renew_lease(&lease_id).await {
+                                    Ok(()) => info!(lease_id = %lease_id, "Vault lease renewed"),
+                                    Err(e) => tracing::error!(
+                                        lease_id = %lease_id,
+                                        error = %e,
+                                        "Vault lease renewal failed — credentials may expire soon"
+                                    ),
+                                }
+                            }
+                        }
                     }
                     _ = token_ticker.tick() => {
                         let client = vault_client.read().await;

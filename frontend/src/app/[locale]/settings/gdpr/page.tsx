@@ -192,10 +192,7 @@ export default function GdprSettingsPage() {
                 d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
               />
             </svg>
-            <span>
-              <strong>Right to Access:</strong> You can request a copy of all
-              personal data we hold about you.
-            </span>
+            <span>Right to access your personal data</span>
           </li>
           <li className="flex items-start">
             <svg
@@ -211,10 +208,7 @@ export default function GdprSettingsPage() {
                 d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
               />
             </svg>
-            <span>
-              <strong>Right to Rectification:</strong> You can ask us to correct
-              inaccurate personal data.
-            </span>
+            <span>Right to rectification of inaccurate data</span>
           </li>
           <li className="flex items-start">
             <svg
@@ -230,10 +224,7 @@ export default function GdprSettingsPage() {
                 d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
               />
             </svg>
-            <span>
-              <strong>Right to Erasure:</strong> You can request deletion of
-              your personal data (&quot;right to be forgotten&quot;).
-            </span>
+            <span>Right to erasure (right to be forgotten)</span>
           </li>
           <li className="flex items-start">
             <svg
@@ -249,10 +240,7 @@ export default function GdprSettingsPage() {
                 d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
               />
             </svg>
-            <span>
-              <strong>Right to Data Portability:</strong> You can receive your
-              data in a machine-readable format.
-            </span>
+            <span>Right to data portability</span>
           </li>
           <li className="flex items-start">
             <svg
@@ -268,94 +256,89 @@ export default function GdprSettingsPage() {
                 d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
               />
             </svg>
-            <span>
-              <strong>Right to Withdraw Consent:</strong> You can withdraw your
-              consent at any time.
-            </span>
+            <span>Right to restrict processing</span>
           </li>
         </ul>
       </div>
     </div>
   );
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
-      </div>
-    );
-  }
+  const renderContent = () => {
+    if (loading) {
+      return (
+        <div className="flex items-center justify-center py-12">
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+        </div>
+      );
+    }
+
+    if (error) {
+      return (
+        <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-6">
+          <p className="text-red-800 dark:text-red-300">{error}</p>
+          <button
+            onClick={loadSummary}
+            className="mt-4 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
+          >
+            Retry
+          </button>
+        </div>
+      );
+    }
+
+    switch (activeTab) {
+      case "overview":
+        return renderOverview();
+      case "consents":
+        return <ConsentManager />;
+      case "export":
+        return <DataExport />;
+      case "deletion":
+        return <DataDeletion />;
+      default:
+        return renderOverview();
+    }
+  };
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
-      <div className="max-w-4xl mx-auto px-4 py-8">
-        {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-gray-900 dark:text-white">
-            Privacy Settings
-          </h1>
-          <p className="text-muted-foreground dark:text-muted-foreground mt-2">
-            Manage your data, privacy preferences, and exercise your GDPR rights
-          </p>
-        </div>
-
-        {/* Error Display */}
-        {error && (
-          <div className="mb-6 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
-            <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
-          </div>
-        )}
-
-        {/* Tab Navigation */}
-        <div className="flex border-b border-gray-200 dark:border-gray-700 mb-6">
-          <button
-            onClick={() => setActiveTab("overview")}
-            className={`px-4 py-2 font-medium text-sm ${
-              activeTab === "overview"
-                ? "border-b-2 border-blue-600 text-blue-600 dark:text-link-primary"
-                : "text-muted-foreground dark:text-muted-foreground hover:text-gray-700 dark:hover:text-gray-200"
-            }`}
-          >
-            Overview
-          </button>
-          <button
-            onClick={() => setActiveTab("consents")}
-            className={`px-4 py-2 font-medium text-sm ${
-              activeTab === "consents"
-                ? "border-b-2 border-blue-600 text-blue-600 dark:text-link-primary"
-                : "text-muted-foreground dark:text-muted-foreground hover:text-gray-700 dark:hover:text-gray-200"
-            }`}
-          >
-            Consents
-          </button>
-          <button
-            onClick={() => setActiveTab("export")}
-            className={`px-4 py-2 font-medium text-sm ${
-              activeTab === "export"
-                ? "border-b-2 border-blue-600 text-blue-600 dark:text-link-primary"
-                : "text-muted-foreground dark:text-muted-foreground hover:text-gray-700 dark:hover:text-gray-200"
-            }`}
-          >
-            Export Data
-          </button>
-          <button
-            onClick={() => setActiveTab("deletion")}
-            className={`px-4 py-2 font-medium text-sm ${
-              activeTab === "deletion"
-                ? "border-b-2 border-red-600 text-red-600 dark:text-red-400"
-                : "text-muted-foreground dark:text-muted-foreground hover:text-gray-700 dark:hover:text-gray-200"
-            }`}
-          >
-            Delete Data
-          </button>
-        </div>
-
-        {/* Tab Content */}
-        {activeTab === "overview" && renderOverview()}
-        {activeTab === "consents" && <ConsentManager />}
-        {activeTab === "export" && <DataExport />}
-        {activeTab === "deletion" && <DataDeletion />}
+    <div className="max-w-6xl mx-auto px-4 py-8">
+      <div className="mb-8">
+        <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">
+          GDPR Settings
+        </h1>
+        <p className="text-muted-foreground dark:text-muted-foreground">
+          Manage your privacy preferences and data rights
+        </p>
       </div>
+
+      {/* Tabs */}
+      <div className="border-b border-gray-200 dark:border-gray-700 mb-6">
+        <nav className="flex space-x-8">
+          {(
+            [
+              { id: "overview", label: "Overview" },
+              { id: "consents", label: "Privacy Preferences" },
+              { id: "export", label: "Export Data" },
+              { id: "deletion", label: "Delete Data" },
+            ] as { id: TabType; label: string }[]
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`py-4 px-1 border-b-2 font-medium text-sm transition-colors ${
+                activeTab === tab.id
+                  ? "border-blue-500 text-blue-600 dark:text-link-primary"
+                  : "border-transparent text-muted-foreground dark:text-muted-foreground hover:text-gray-700 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+      </div>
+
+      {/* Content */}
+      {renderContent()}
     </div>
   );
 }

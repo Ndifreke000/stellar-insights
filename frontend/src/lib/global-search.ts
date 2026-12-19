@@ -15,6 +15,8 @@ export interface EntityResult {
   sublabel?: string;
   /** Path relative to the locale, e.g. `/corridors/USDC-XLM`. */
   href: string;
+  /** Why this result matched the query (e.g. exact, issuer, home domain). */
+  matchReason?: string;
 }
 
 /** Minimum characters before hitting the backend. */
@@ -109,6 +111,8 @@ export interface UnifiedSearchResult {
   href: string;
   matched_field: string;
   score: number;
+  /** Human-readable reason the result matched (exact, issuer, home domain, …). */
+  match_reason?: string;
 }
 
 export interface UnifiedSearchResponse {
@@ -135,6 +139,7 @@ function isSafeAppPath(href: string): boolean {
  * unexpected href are dropped rather than followed.
  */
 export function mapUnifiedResult(r: UnifiedSearchResult): EntityResult | null {
+  const matchReason = r.match_reason ?? r.matched_field;
   if (r.type === "asset") {
     const code = r.title.split(/[\s:]/)[0] || r.id;
     return {
@@ -143,11 +148,19 @@ export function mapUnifiedResult(r: UnifiedSearchResult): EntityResult | null {
       label: r.title,
       sublabel: r.subtitle,
       href: `/corridors?q=${encodeURIComponent(code)}`,
+      matchReason,
     };
   }
   if (r.type !== "anchor" && r.type !== "corridor") return null;
   if (!isSafeAppPath(r.href)) return null;
-  return { kind: r.type, id: r.id, label: r.title, sublabel: r.subtitle, href: r.href };
+  return {
+    kind: r.type,
+    id: r.id,
+    label: r.title,
+    sublabel: r.subtitle,
+    href: r.href,
+    matchReason,
+  };
 }
 
 /** Split mapped hits by kind, keeping the backend's score order. */

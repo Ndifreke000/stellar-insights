@@ -509,4 +509,93 @@ mod tests {
             0.0
         );
     }
+
+    // ── failure-path tests (issue #3046) ─────────────────────────────────────
+
+    #[test]
+    fn non_path_payment_ops_are_ignored() {
+        // A transaction with no path-payment ops must yield no outcomes.
+        let ops: Vec<OperationResult> = vec![];
+        let xdr = tx_result_xdr(ops, false);
+        let outcomes = decode_result_xdr(&xdr).unwrap();
+        assert!(outcomes.is_empty(), "no path-payment ops → no outcomes");
+    }
+
+    #[test]
+    fn mixed_ops_only_path_payments_counted() {
+        // Three ops: success receive, failure send, success send.
+        let xdr = tx_result_xdr(
+            vec![
+                strict_receive(None),
+                strict_send(Some(C::NoIssuer)),
+                strict_send(None),
+            ],
+            true,
+        );
+        let outcomes = decode_result_xdr(&xdr).unwrap();
+        assert_eq!(outcomes.len(), 3);
+        assert_eq!(outcomes[0].failure, None);
+        assert_eq!(outcomes[1].failure, Some(C::NoIssuer));
+        assert_eq!(outcomes[2].failure, None);
+    }
+
+    #[test]
+    fn corridor_breakdown_records_success_and_failure_independently() {
+        let mut b = CorridorFailureBreakdown::new("XLM", "USDC");
+        b.record(PathPaymentOutcome {
+            kind: PathPaymentKind::StrictReceive,
+            failure: None,
+        });
+        b.record(PathPaymentOutcome {
+            kind: PathPaymentKind::StrictSend,
+            failure: Some(C::LineFull),
+        });
+        assert_eq!(b.successful, 1);
+        assert_eq!(b.count(C::LineFull), 1);
+        assert_eq!(b.total_failures(), 1);
+    }
+
+    #[test]
+    fn corridor_count_returns_zero_for_unseen_code() {
+        let b = CorridorFailureBreakdown::new("USDC", "NGN");
+        assert_eq!(b.count(C::Malformed), 0);
+        assert_eq!(b.count(C::TooFewOffers), 0);
+    }
+
+    #[test]
+    fn tally_accumulates_across_multiple_calls() {
+        let mut counts = CorridorFailureBreakdown::new("USDC", "NGN");
+        let xdr1 = tx_result_xdr(vec![strict_receive(Some(C::TooFewOffers))], true);
+        let xdr2 = tx_result_xdr(vec![strict_send(Some(C::TooFewOffers))], true);
+        tally_path_payment_failures(&xdr1, &mut counts).unwrap();
+        tally_path_payment_failures(&xdr2, &mut counts).unwrap();
+        assert_eq!(counts.count(C::TooFewOffers), 2);
+        assert_eq!(counts.total_failures(), 2);
+    }
+
+    #[test]
+    fn all_liquidity_failure_codes_are_flagged() {
+        for code in [C::TooFewOffers, C::OverSendmax, C::UnderDestmin, C::OfferCrossSelf] {
+            assert!(
+                code.is_liquidity_failure(),
+                "{code:?} should be a liquidity failure"
+            );
+        }
+        for code in [C::Malformed, C::Underfunded, C::NoDestination, C::LineFull] {
+            assert!(
+                !code.is_liquidity_failure(),
+                "{code:?} should not be a liquidity failure"
+            );
+        }
+    }
+
+    #[test]
+    fn fee_bump_failure_path_is_decoded() {
+        // fee_bump_result_xdr wraps ops in TxFeeBumpInnerFailed.
+        let xdr = fee_bump_result_xdr(vec![strict_receive(Some(C::OfferCrossSelf))]);
+        let mut counts = CorridorFailureBreakdown::default();
+        let n = tally_path_payment_failures(&xdr, &mut counts).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(counts.count(C::OfferCrossSelf), 1);
+    }
 }
