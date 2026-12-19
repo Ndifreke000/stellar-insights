@@ -32,22 +32,39 @@ Configure `next-pwa` (or a custom Workbox config) with per-route caching strateg
 | Route pattern | Strategy | Rationale |
 |---|---|---|
 | Static assets (`/_next/static/**`) | Cache-first | Immutable hashes |
-| API reads (`/api/v1/**` GET) | Stale-while-revalidate | Show cached data, refresh in background |
+| API reads (`/api/v1/**` GET) | Network-first with cache fallback | Always fresh when online; cached data only when offline |
 | App shell (`/`) | Network-first with cache fallback | Always fresh when online |
 | Images (`/public/**`) | Cache-first with expiry | Low churn |
 
 ```ts
 // public/sw.ts (Workbox injected)
 import { registerRoute } from 'workbox-routing';
-import { StaleWhileRevalidate, CacheFirst, NetworkFirst } from 'workbox-strategies';
+import { NetworkFirst, CacheFirst } from 'workbox-strategies';
 
 registerRoute(
   ({ url }) => url.pathname.startsWith('/api/v1') && request.method === 'GET',
-  new StaleWhileRevalidate({ cacheName: 'api-reads' })
+  new NetworkFirst({ cacheName: 'api-reads' })
 );
 ```
 
-### 2. IndexedDB mutation queue
+### 2. Cache versioning by build id
+
+All runtime caches are namespaced by the build id so a new deploy never serves stale JS bundles:
+
+- The build id is injected at build time (e.g. `NEXT_PUBLIC_BUILD_ID` / commit SHA) and passed to the service worker.
+- Cache names are suffixed with the build id (e.g. `api-reads-<buildId>`, `static-<buildId>`).
+- On `activate`, the service worker deletes any cache whose name does not match the current build id, then calls `clients.claim()`.
+- Because the cache name changes per build, old bundles are evicted automatically and cannot be served after a deploy.
+
+### 3. Prompt to reload on update
+
+When a new service worker is detected (a new build id is available), the app does not silently swap bundles mid-session. Instead:
+
+- `ProgressiveWebApp.tsx` listens for the `updatefound` / `controllerchange` events and surfaces an update prompt.
+- The user is prompted to reload; on confirmation the page reloads to pick up the new build.
+- This avoids stale JS running against a freshly deployed API while still letting the user choose when to refresh.
+
+### 4. IndexedDB mutation queue
 
 Create `frontend/src/lib/offline-queue.ts` with a typed queue backed by IndexedDB (via [`idb`](https://github.com/jakearchibald/idb)):
 
@@ -65,7 +82,7 @@ interface QueuedMutation {
 
 React Query mutations wrap this queue: when `isOnline` is `false`, write to the queue instead of calling `fetch`. When `isOnline` becomes `true`, drain the queue in insertion order.
 
-### 3. Background Sync via Service Worker
+### 5. Background Sync via Service Worker
 
 Register a sync tag in the Service Worker so the browser can retry even if the tab is closed:
 
@@ -86,7 +103,7 @@ self.addEventListener('sync', (event: SyncEvent) => {
 
 `drainQueue()` reads from IndexedDB, replays each mutation against the API, and removes successful entries.
 
-### 4. Conflict resolution policy
+### 6. Conflict resolution policy
 
 Bookmarks and alerts are user-owned, low-contention resources. The chosen policy is **last-write-wins by client timestamp** with server-side idempotency keys:
 
@@ -96,7 +113,7 @@ Bookmarks and alerts are user-owned, low-contention resources. The chosen policy
 
 Document this policy in `docs/OFFLINE_CONFLICT_POLICY.md` (a short reference file) and link it from the PR.
 
-### 5. Offline UI states
+### 7. Offline UI states
 
 Offline states to surface:
 
@@ -110,6 +127,9 @@ Offline states to surface:
 ## Tasks
 
 - [ ] Workbox caching strategies per route
+- [ ] Version caches by build id
+- [ ] Prompt to reload on update
+- [ ] Network-first for API reads
 - [ ] IndexedDB mutation queue with typed schema
 - [ ] Background Sync registration and service worker handler
 - [ ] Conflict resolution policy (last-write-wins + idempotency keys)
@@ -140,6 +160,7 @@ test('bookmark created offline syncs on reconnect', async ({ page, context }) =>
 - Offline alert edit followed by online deletion: queued edit is discarded, not applied.
 - Queue drains in insertion order when multiple mutations are queued.
 - Service Worker `sync` event fires correctly when tab is reopened after background sync.
+- New deploy (new build id) prompts the user to reload and evicts old caches.
 
 ---
 
@@ -147,6 +168,9 @@ test('bookmark created offline syncs on reconnect', async ({ page, context }) =>
 
 - [ ] Mutations made offline are synced to the server on reconnect (or via Background Sync)
 - [ ] Conflict resolution policy is documented
+- [ ] Caches are versioned by build id; no stale bundles after deploy
+- [ ] Users are prompted to reload when an update is available
+- [ ] API reads use a network-first strategy
 - [ ] CI is green (lint, type-check, tests)
 - [ ] No new TODOs without a linked issue
 
@@ -159,6 +183,7 @@ Write a design note in the PR covering:
 - IndexedDB schema version and migration strategy.
 - Which browsers lack the Background Sync API (Safari) and how the drainer falls back to an online event listener.
 - Maximum retry count and backoff for failed mutations.
+- How the build id is injected into the service worker and how old caches are evicted on activate.
 
 The service worker file must be excluded from Next.js's default bundling. Use `next-pwa`'s `dest: 'public'` or a manual Workbox build step.
 
@@ -182,7 +207,7 @@ cd ../sdk/typescript && npm install && npm test
 cd ../python && pip install -e ".[dev]" && pytest
 
 # Contracts
-cd ../../contracts && cargo test --workspace
+cd ../contracts && cargo test --workspace
 ```
 
 Verify the core endpoint:
