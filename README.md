@@ -70,6 +70,14 @@ Cost estimates are derived from live Horizon `fee_stats` rather than fixed fee a
 - **Surge pricing:** fee percentiles (p50/p90/p99) are modeled so estimates rise when network fees spike.
 - **Fallback:** if Horizon is unavailable, the calculator falls back to conservative defaults.
 
+## Search API
+
+Asset search ranks results instead of returning raw substring matches:
+
+- **Ranking:** results are ordered by verification status, trading volume, and exact-match quality, so a verified asset like `USDC` ranks first.
+- **Issuer and domain search:** queries can match an issuer prefix or an asset's home domain in addition to the asset code.
+- **Match reason:** each result includes the reason it matched (e.g. exact code, issuer prefix, home domain) so clients can explain and filter results.
+
 ## API
 
 Try the core preflight endpoint:
@@ -95,3 +103,6 @@ MIT — see [`LICENSE`](LICENSE) for details.
 
 <!-- handsoff-issue-3040 -->
 - #3040: GraphQL: query depth and complexity limits
+
+<!-- handsoff-issue-3054 -->
+- #3054: Search API: rank results and support issuer search
