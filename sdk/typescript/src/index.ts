@@ -131,9 +131,6 @@ export class PayRaider {
 
 export { PayRaiderError } from "./http.js";
 export { SDKError } from "./sdk_error.js";
-export { SDKUnitTests } from "./sdk_unit_tests.js";
-export { ReactNativeCompatibility } from "./react_native_compatibility.js";
-export { NPMPublishingSetup } from "./npm_publishing_setup.js";
 export { AnalyticsAPIModule } from "./analytics_api_module.js";
 export { TypeScriptTypes } from "./typescript_types.js";
 export { RequestCancellation } from "./request_cancellation.js";
@@ -195,9 +192,6 @@ export type TypedEventHandler<C extends RealtimeChannel = RealtimeChannel> = (
 
 export type * from "./types.js";
 export type * from "./api-client.js";
-export type * from "./types/sdk_unit_tests.js";
-export type * from "./types/react_native_compatibility.js";
-export type * from "./types/npm_publishing_setup.js";
 export type * from "./types/analytics_api_module.js";
 export type * from "./types/typescript_types.js";
 export type * from "./types/request_cancellation.js";

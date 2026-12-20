@@ -21,6 +21,15 @@ DEFAULT_BASE_URL = "https://api.payraider.io"
 DEFAULT_RETRY_DELAY = DEFAULT_BASE_DELAY
 DEFAULT_TIMEOUT = 30.0  # seconds
 
+__all__ = [
+    "DEFAULT_BASE_URL",
+    "DEFAULT_RETRY_DELAY",
+    "DEFAULT_TIMEOUT",
+    "HttpClient",
+    "PayRaiderError",
+    "_build_client",
+]
+
 
 class PayRaiderError(Exception):
     """Raised when the API returns an error response."""
@@ -158,3 +167,29 @@ class HttpClient:
 
     async def __aexit__(self, *_: Any) -> None:
         await self.aclose()
+
+
+def _build_client(
+    *,
+    base_url: str,
+    api_key: Optional[str] = None,
+    access_token: Optional[str] = None,
+    max_retries: int = DEFAULT_MAX_RETRIES,
+    retry_delay: float = DEFAULT_RETRY_DELAY,
+    max_retry_delay: float = DEFAULT_MAX_DELAY,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> HttpClient:
+    """Construct an :class:`HttpClient` without opening a real connection pool.
+
+    The returned client has no transport attached; callers are expected to
+    replace ``_client`` (e.g. with an ``httpx.AsyncClient`` backed by a mock
+    transport) before issuing requests.
+    """
+    client = HttpClient.__new__(HttpClient)
+    client._base_url = base_url.rstrip("/")
+    client._max_retries = max_retries
+    client._retry_delay = retry_delay
+    client._max_retry_delay = max_retry_delay
+    client._token = access_token or api_key
+    client._client = None  # type: ignore[assignment]
+    return client

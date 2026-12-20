@@ -43,23 +43,46 @@ function connectionKey(key: ConnectionKey): string {
 
 function backoffDelay(attempt: number): number {
   const exp = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** attempt);
-  // Full jitter to avoid thundering herds on reconnect.
-  return Math.floor(Math.random() * exp);
+  // Full jitter to avoid thundering herds on reconnect, with a small floor so
+  // we never spin in a tight loop.
+  const jittered = Math.floor(Math.random() * exp);
+  return Math.max(1, jittered);
 }
 
-function buildUrl(key: ConnectionKey, sinceSeq: number): string {
-  const wsUrl = key.rpcUrl.replace(/^http/, "ws");
-  if (sinceSeq <= 0) return wsUrl;
-  const sep = wsUrl.includes("?") ? "&" : "?";
-  return `${wsUrl}${sep}since_seq=${sinceSeq}`;
+function buildUrl(key: ConnectionKey): string {
+  return key.rpcUrl.replace(/^http/, "ws");
+}
+
+/**
+ * Resume request sent on reconnect so the server replays buffered messages
+ * from the last sequence we observed. Mirrors the backend protocol in
+ * `backend/src/websocket.rs` (`{"type":"resume","since_seq":N}`).
+ */
+function buildResumeMessage(sinceSeq: number): string {
+  return JSON.stringify({ type: "resume", since_seq: sinceSeq });
+}
+
+function extractSeq(parsed: unknown): number | null {
+  if (!parsed || typeof parsed !== "object") return null;
+  const record = parsed as { seq?: unknown; payload?: unknown };
+  if (typeof record.seq === "number" && Number.isFinite(record.seq)) {
+    return record.seq;
+  }
+  if (record.payload && typeof record.payload === "object") {
+    const nested = (record.payload as { seq?: unknown }).seq;
+    if (typeof nested === "number" && Number.isFinite(nested)) {
+      return nested;
+    }
+  }
+  return null;
 }
 
 function dispatch(conn: ManagedConnection, parsed: unknown): void {
-  if (parsed && typeof parsed === "object" && "seq" in parsed) {
-    const seq = (parsed as { seq: unknown }).seq;
-    if (typeof seq === "number" && seq > conn.lastSeq) {
-      conn.lastSeq = seq;
-    }
+  const seq = extractSeq(parsed);
+  if (seq !== null) {
+    // Ignore duplicates and out-of-order replays; only advance forward.
+    if (seq <= conn.lastSeq) return;
+    conn.lastSeq = seq;
   }
   for (const h of conn.handlers) {
     h(parsed);
@@ -67,11 +90,20 @@ function dispatch(conn: ManagedConnection, parsed: unknown): void {
 }
 
 function connect(k: string, key: ConnectionKey, conn: ManagedConnection): void {
-  const ws = new WebSocket(buildUrl(key, conn.lastSeq));
+  const ws = new WebSocket(buildUrl(key));
   conn.ws = ws;
 
   ws.onopen = () => {
     conn.reconnectAttempts = 0;
+    // On reconnect (or whenever we already have a sequence) ask the server to
+    // replay anything we missed while disconnected.
+    if (conn.lastSeq > 0) {
+      try {
+        ws.send(buildResumeMessage(conn.lastSeq));
+      } catch {
+        // Sending failed; the socket will close and trigger a retry.
+      }
+    }
   };
 
   ws.onmessage = (event) => {
@@ -90,6 +122,11 @@ function connect(k: string, key: ConnectionKey, conn: ManagedConnection): void {
       return;
     }
     scheduleReconnect(k, key, conn);
+  };
+
+  ws.onerror = () => {
+    // Errors are followed by a close event in the WebSocket spec; reconnect
+    // scheduling is handled there to avoid double-scheduling.
   };
 }
 
@@ -137,7 +174,10 @@ export function acquireConnection(
 
 /**
  * Subscribe to a typed channel. The handler receives payloads typed by the
- * channel map, and reconnection resumes from the last seen `seq`.
+ * channel map, and reconnection resumes from the last seen `seq` by sending a
+ * `resume` request to the server, which replays buffered messages in order.
+ * Duplicate or out-of-order messages (seq <= lastSeq) are dropped so reconnects
+ * are gap-free and idempotent.
  */
 export function subscribe<C extends ChannelName>(
   key: ConnectionKey,
