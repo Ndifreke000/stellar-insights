@@ -16,6 +16,11 @@ if ! command -v kubectl &> /dev/null; then
     exit 1
 fi
 
+# Resolve the directory containing the manifests (script may be invoked from anywhere)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+K8S_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$K8S_DIR"
+
 echo -e "${GREEN}✓ kubectl is installed${NC}"
 
 # Check if kustomize is installed
@@ -100,6 +105,54 @@ else
     echo -e "${RED}✗ Security contexts are missing${NC}"
     exit 1
 fi
+
+# Check backend PodDisruptionBudget
+echo "Checking for backend PodDisruptionBudget..."
+BACKEND_PDB=""
+for candidate in backend/pdb.yaml backend/poddisruptionbudget.yaml; do
+    if [ -f "$candidate" ]; then
+        BACKEND_PDB="$candidate"
+        break
+    fi
+done
+if [ -z "$BACKEND_PDB" ]; then
+    echo -e "${RED}✗ Backend PodDisruptionBudget manifest not found${NC}"
+    exit 1
+fi
+if ! grep -q "kind: PodDisruptionBudget" "$BACKEND_PDB"; then
+    echo -e "${RED}✗ $BACKEND_PDB does not define a PodDisruptionBudget${NC}"
+    exit 1
+fi
+if ! grep -q "minAvailable" "$BACKEND_PDB"; then
+    echo -e "${RED}✗ $BACKEND_PDB must set minAvailable to keep a pod running during drains${NC}"
+    exit 1
+fi
+if ! grep -q "selector:" "$BACKEND_PDB"; then
+    echo -e "${RED}✗ $BACKEND_PDB is missing a selector${NC}"
+    exit 1
+fi
+echo -e "${GREEN}✓ Backend PodDisruptionBudget is defined ($BACKEND_PDB)${NC}"
+
+# Check backend pod anti-affinity
+echo "Checking for backend pod anti-affinity..."
+BACKEND_DEPLOYMENT="backend/deployment.yaml"
+if [ ! -f "$BACKEND_DEPLOYMENT" ]; then
+    echo -e "${RED}✗ Backend deployment manifest not found${NC}"
+    exit 1
+fi
+if ! grep -q "podAntiAffinity" "$BACKEND_DEPLOYMENT"; then
+    echo -e "${RED}✗ $BACKEND_DEPLOYMENT is missing podAntiAffinity${NC}"
+    exit 1
+fi
+if ! grep -q "topologyKey" "$BACKEND_DEPLOYMENT"; then
+    echo -e "${RED}✗ $BACKEND_DEPLOYMENT anti-affinity is missing topologyKey${NC}"
+    exit 1
+fi
+if ! grep -q "kubernetes.io/hostname" "$BACKEND_DEPLOYMENT" && ! grep -q "topology.kubernetes.io/zone" "$BACKEND_DEPLOYMENT"; then
+    echo -e "${RED}✗ $BACKEND_DEPLOYMENT anti-affinity must spread across nodes or zones${NC}"
+    exit 1
+fi
+echo -e "${GREEN}✓ Backend pod anti-affinity is defined${NC}"
 
 echo ""
 echo -e "${GREEN}=== All validations passed! ===${NC}"
