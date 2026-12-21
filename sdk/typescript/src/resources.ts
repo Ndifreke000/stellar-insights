@@ -30,7 +30,7 @@ import type {
   Webhook,
   VoteTally,
   GovernanceProposal,
-} from "./types.js";
+} from "./types/index.js";
 
 export class AnchorsResource {
   constructor(private http: HttpClient) {}

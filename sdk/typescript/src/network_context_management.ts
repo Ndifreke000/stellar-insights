@@ -1,10 +1,10 @@
-import type { PayRaiderConfig } from "./types.js";
 import type {
+  PayRaiderConfig,
   NetworkChangeListener,
   NetworkContextManagementParams,
   NetworkContextManagementResult,
   StellarNetwork,
-} from "./types/network_context_management.js";
+} from "./types/index.js";
 import { EnvironmentDetector } from "./sdk-init.js";
 import { SDKError } from "./sdk_error.js";
 

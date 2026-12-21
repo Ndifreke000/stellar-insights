@@ -1,9 +1,9 @@
-import type { PayRaiderConfig } from "./types.js";
 import type {
+  PayRaiderConfig,
   RequestDeduplicationMetrics,
   RequestDeduplicationParams,
   RequestDeduplicationResult,
-} from "./types/request_deduplication.js";
+} from "./types/index.js";
 import { SDKError } from "./sdk_error.js";
 
 export class RequestDeduplication {

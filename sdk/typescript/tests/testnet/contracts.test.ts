@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, skipIf } from "vitest";
 import { PayRaider } from "../../src/index.js";
-import type { VoteTally } from "../../src/types.js";
+import type { VoteTally } from "../../src/types/index.js";
 
 const TESTNET_RPC_URL = process.env.TESTNET_RPC_URL;
 const TESTNET_SECRET_KEY = process.env.TESTNET_SECRET_KEY;

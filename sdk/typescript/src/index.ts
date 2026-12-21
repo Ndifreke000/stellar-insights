@@ -15,7 +15,7 @@ import {
   TransactionsResource,
   WebhooksResource,
 } from "./resources.js";
-import type { PayRaiderConfig } from "./types.js";
+import type { PayRaiderConfig } from "./types/index.js";
 import {
   SDKInitializer,
   initializeForMobile,
@@ -190,36 +190,5 @@ export type TypedEventHandler<C extends RealtimeChannel = RealtimeChannel> = (
   message: RealtimeMessage<C>,
 ) => void;
 
-export type * from "./types.js";
+export type * from "./types/index.js";
 export type * from "./api-client.js";
-export type * from "./types/analytics_api_module.js";
-export type * from "./types/typescript_types.js";
-export type * from "./types/request_cancellation.js";
-export type * from "./types/request_deduplication.js";
-export type * from "./types/network_context_management.js";
-export type * from "./types/authentication_module.js";
-export type * from "./types/retry_with_backoff.js";
-
-// Types generated from docs/openapi.json (npm run generate:types). Prefer these
-// for request/response shapes; the hand-written types above are kept for
-// backwards compatibility.
-export type {
-  paths as ApiPaths,
-  components as ApiComponents,
-  operations as ApiOperations,
-} from "./types/generated.js";
-export type ApiSchemas = import("./types/generated.js").components["schemas"];
-export type * from "./types/anchors_api_module.js";
-
-// Soroban contract types
-export type {
-  ProposalStatus,
-  VoteChoice,
-  GovernanceProposal,
-  VoteTally,
-  ParameterAction,
-  PublicMetadata,
-  ContractInfo,
-  Snapshot,
-  SnapshotMetadata,
-} from "./types.js";

@@ -1,4 +1,4 @@
-import type { PayRaiderConfig, ApiError, PaginatedResponse } from "./types.js";
+import type { PayRaiderConfig, ApiError, PaginatedResponse } from "./types/index.js";
 import { HttpClient, PayRaiderError } from "./http.js";
 import { RETRYABLE_STATUSES } from "./retry_policy.js";
 

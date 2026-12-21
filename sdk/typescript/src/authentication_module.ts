@@ -1,13 +1,14 @@
 import { HttpClient } from "./http.js";
-import type { PayRaiderConfig, AuthTokens } from "./types.js";
 import type {
+  PayRaiderConfig,
+  AuthTokens,
   AuthEventListener,
   AuthEventType,
   AuthenticationModuleParams,
   AuthenticationModuleResult,
   StoredAuthSession,
   TokenStorage,
-} from "./types/authentication_module.js";
+} from "./types/index.js";
 import { SDKError } from "./sdk_error.js";
 
 const REFRESH_BUFFER_MS = 60_000;
