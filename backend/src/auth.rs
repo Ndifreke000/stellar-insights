@@ -45,13 +45,11 @@ use tokio::sync::RwLock;
 use uuid::Uuid;
 
 fn jwt_encoding_key(secret: &str) -> Result<EncodingKey> {
-    EncodingKey::from_secret(secret.as_bytes())
-        .map_err(|e| anyhow!("Invalid JWT secret: {e}"))
+    EncodingKey::from_secret(secret.as_bytes()).map_err(|e| anyhow!("Invalid JWT secret: {e}"))
 }
 
 fn jwt_decoding_key(secret: &str) -> Result<DecodingKey> {
-    DecodingKey::from_secret(secret.as_bytes())
-        .map_err(|e| anyhow!("Invalid JWT secret: {e}"))
+    DecodingKey::from_secret(secret.as_bytes()).map_err(|e| anyhow!("Invalid JWT secret: {e}"))
 }
 
 // Token expiry constants
@@ -355,13 +353,9 @@ impl AuthService {
     pub fn validate_token(&self, token: &str) -> Result<Claims> {
         let validation = Validation::default();
 
-        decode::<Claims>(
-            token,
-            &jwt_decoding_key(&self.jwt_secret)?,
-            &validation,
-        )
-        .map(|data| data.claims)
-        .map_err(|e| anyhow!("Invalid token: {e}"))
+        decode::<Claims>(token, &jwt_decoding_key(&self.jwt_secret)?, &validation)
+            .map(|data| data.claims)
+            .map_err(|e| anyhow!("Invalid token: {e}"))
     }
 
     /// Store refresh token in Redis

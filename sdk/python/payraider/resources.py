@@ -1,7 +1,7 @@
 """Resource classes for each API group."""
 from __future__ import annotations
 
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import quote
 
 from .http import HttpClient
@@ -123,7 +123,7 @@ class PreflightResource:
         )
         return PreflightResponse.model_validate(raw)
 
-    async def check_batch(self, items: List[Dict[str, Any]]) -> PreflightBatchResponse:
+    async def check_batch(self, items: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Check up to 100 payments in one request.
 
         Each item takes the same keys as :meth:`check` (``source_asset``,
@@ -132,7 +132,9 @@ class PreflightResource:
         instead of failing the batch.
         """
         cleaned = [{key: value for key, value in item.items() if value is not None} for item in items]
-        return await self._http.request("POST", "/api/v1/preflight/batch", json={"items": cleaned})
+        raw = await self._http.request("POST", "/api/v1/preflight/batch", json={"items": cleaned})
+        result: Dict[str, Any] = raw
+        return result
 
     async def is_safe_to_pay(
         self,

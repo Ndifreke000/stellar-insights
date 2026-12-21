@@ -89,10 +89,8 @@ impl LiquidityPoolAnalyzer {
 
             // Value reserves using price feed, falling back to implied pool price when one side is unpriced.
             let (price_a_usd, price_b_usd) = if let Some(ref feed) = self.price_feed {
-                let asset_a_key = Self::asset_price_key(
-                    &primary_reserve_code,
-                    primary_reserve_issuer.as_deref(),
-                );
+                let asset_a_key =
+                    Self::asset_price_key(&primary_reserve_code, primary_reserve_issuer.as_deref());
                 let asset_b_key = Self::asset_price_key(
                     &secondary_reserve_code,
                     secondary_reserve_issuer.as_deref(),

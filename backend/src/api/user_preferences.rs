@@ -55,14 +55,15 @@ pub struct UserPreferencesResponse {
 /// Validate a preferences document, returning a message for the first problem.
 pub fn validate(prefs: &UserPreferences) -> Result<(), String> {
     if prefs.dashboard_layout.len() > MAX_WIDGETS {
-        return Err(format!("dashboard_layout may hold at most {MAX_WIDGETS} widgets"));
+        return Err(format!(
+            "dashboard_layout may hold at most {MAX_WIDGETS} widgets"
+        ));
     }
     let mut seen = std::collections::HashSet::new();
     for w in &prefs.dashboard_layout {
         let id_ok = !w.id.is_empty()
             && w.id.len() <= MAX_WIDGET_ID_LEN
-            && w
-                .id
+            && w.id
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
         if !id_ok {
@@ -71,7 +72,9 @@ pub fn validate(prefs: &UserPreferences) -> Result<(), String> {
             ));
         }
         if !(0..=MAX_WIDGET_ORDER).contains(&w.order) {
-            return Err(format!("widget order must be between 0 and {MAX_WIDGET_ORDER}"));
+            return Err(format!(
+                "widget order must be between 0 and {MAX_WIDGET_ORDER}"
+            ));
         }
         if !seen.insert(w.id.as_str()) {
             return Err(format!("duplicate widget id '{}'", w.id));
@@ -98,12 +101,11 @@ pub fn validate(prefs: &UserPreferences) -> Result<(), String> {
 }
 
 pub async fn load(pool: &SqlitePool, user_id: &str) -> anyhow::Result<UserPreferencesResponse> {
-    let row: Option<(String, String)> = sqlx::query_as(
-        "SELECT preferences, updated_at FROM user_preferences WHERE user_id = ?",
-    )
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await?;
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT preferences, updated_at FROM user_preferences WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?;
     Ok(match row {
         None => UserPreferencesResponse {
             preferences: UserPreferences::default(),

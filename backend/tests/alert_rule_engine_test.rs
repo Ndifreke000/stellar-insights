@@ -92,14 +92,20 @@ async fn rule_fires_once_and_reaches_inbox_webhook_and_websocket() {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!((rule_id.as_str(), user_id.as_str(), value), ("r1", "u1", 60.0));
+    assert_eq!(
+        (rule_id.as_str(), user_id.as_str(), value),
+        ("r1", "u1", 60.0)
+    );
 
     let events: Vec<(String, String)> =
         sqlx::query_as("SELECT webhook_id, event_type FROM webhook_events")
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(events, vec![("w1".to_string(), "alert.triggered".to_string())]);
+    assert_eq!(
+        events,
+        vec![("w1".to_string(), "alert.triggered".to_string())]
+    );
 
     let msg = rx.try_recv().expect("anomaly broadcast");
     let json = serde_json::to_value(&msg).unwrap();

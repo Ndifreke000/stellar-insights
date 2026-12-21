@@ -179,7 +179,9 @@ impl<'de> Deserialize<'de> for Amount {
         }
         match Wire::deserialize(deserializer)? {
             Wire::Decimal(s) => Self::parse(&s).ok_or_else(|| {
-                serde::de::Error::custom(format!("invalid amount {s:?}: expected a decimal with at most 7 fractional digits"))
+                serde::de::Error::custom(format!(
+                    "invalid amount {s:?}: expected a decimal with at most 7 fractional digits"
+                ))
             }),
             Wire::Stroops(n) => Ok(Self(i128::from(n))),
         }
@@ -225,9 +227,9 @@ impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for Amount {
                 let text = <String as sqlx::Decode<'r, sqlx::Sqlite>>::decode(value)?;
                 Self::parse(&text).ok_or_else(|| format!("invalid amount {text:?}").into())
             }
-            _ => Ok(Self(i128::from(<i64 as sqlx::Decode<'r, sqlx::Sqlite>>::decode(
-                value,
-            )?))),
+            _ => Ok(Self(i128::from(
+                <i64 as sqlx::Decode<'r, sqlx::Sqlite>>::decode(value)?,
+            ))),
         }
     }
 }
@@ -905,7 +907,10 @@ mod amount_tests {
             .await
             .unwrap();
         assert_eq!((i, r, s), (a, a, a));
-        let raw: i64 = sqlx::query_scalar("SELECT i FROM t").fetch_one(&pool).await.unwrap();
+        let raw: i64 = sqlx::query_scalar("SELECT i FROM t")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(raw, 421_234_567);
     }
 }

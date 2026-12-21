@@ -173,8 +173,7 @@ pub fn evaluate_snapshots(
     if let Some(prev) = prev_in_window {
         // Success rate drop
         if prev.success_rate > 0.0 {
-            let drop_pct =
-                ((prev.success_rate - current.success_rate) / prev.success_rate) * 100.0;
+            let drop_pct = ((prev.success_rate - current.success_rate) / prev.success_rate) * 100.0;
             if drop_pct > config.success_rate_drop_pct {
                 triggered_alerts.push(TriggeredAlert {
                     alert_type: "success_rate_drop".to_string(),

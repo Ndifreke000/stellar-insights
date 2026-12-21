@@ -6,18 +6,32 @@ use stellar_insights_backend::api::corridor_insights::{
 fn small_sample_has_wide_interval() {
     // 3 payments, all successful: point estimate 1.0 but interval must be wide.
     let interval = compute_wilson_interval(3, 3, 0.95);
-    assert!(interval.lower < 0.5, "lower bound should be low for n=3, got {}", interval.lower);
+    assert!(
+        interval.lower < 0.5,
+        "lower bound should be low for n=3, got {}",
+        interval.lower
+    );
     assert!(interval.upper <= 1.0);
-    assert!(interval.upper - interval.lower > 0.4, "interval should be wide for n=3");
+    assert!(
+        interval.upper - interval.lower > 0.4,
+        "interval should be wide for n=3"
+    );
 }
 
 #[test]
 fn large_sample_has_narrow_interval() {
     // 3000 payments, all successful: interval should be tight near 1.0.
     let interval = compute_wilson_interval(3000, 3000, 0.95);
-    assert!(interval.lower > 0.99, "lower bound should be high for n=3000, got {}", interval.lower);
+    assert!(
+        interval.lower > 0.99,
+        "lower bound should be high for n=3000, got {}",
+        interval.lower
+    );
     assert!(interval.upper <= 1.0);
-    assert!(interval.upper - interval.lower < 0.02, "interval should be narrow for n=3000");
+    assert!(
+        interval.upper - interval.lower < 0.02,
+        "interval should be narrow for n=3000"
+    );
 }
 
 #[test]
@@ -40,7 +54,10 @@ fn success_rate_includes_sample_size_and_interval() {
 fn large_sample_is_not_low_confidence() {
     let rate = CorridorSuccessRate::new(3000, 3000);
     assert_eq!(rate.sample_size, 3000);
-    assert!(!rate.low_confidence, "n=3000 should not be flagged low confidence");
+    assert!(
+        !rate.low_confidence,
+        "n=3000 should not be flagged low confidence"
+    );
 }
 
 #[test]

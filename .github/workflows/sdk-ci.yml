@@ -117,6 +117,3 @@ jobs:
 
       - name: Test
         run: npm test
-</｜｜DSML｜｜ parameter>
-</｜｜DSML｜｜ invoke>
-</｜｜DSML｜｜ calls>

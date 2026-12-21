@@ -97,7 +97,15 @@ fn summarize(mut values: Vec<f64>) -> (f64, f64, f64, f64, f64, f64, i64) {
     );
     let avg = values.iter().sum::<f64>() / values.len() as f64;
     let outliers = values.iter().filter(|v| **v > p99 * 1.5).count() as i64;
-    (p50, p95, p99, avg, values[0], values[values.len() - 1], outliers)
+    (
+        p50,
+        p95,
+        p99,
+        avg,
+        values[0],
+        values[values.len() - 1],
+        outliers,
+    )
 }
 
 /// Build the response from raw samples: per-corridor percentiles (top 20 by
@@ -109,7 +117,10 @@ fn build_distribution(samples: Vec<SampleRow>) -> SettlementDistributionResponse
     let mut by_bucket: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     let mut all = Vec::with_capacity(samples.len());
     for s in samples {
-        by_corridor.entry(s.corridor_key).or_default().push(s.value_ms);
+        by_corridor
+            .entry(s.corridor_key)
+            .or_default()
+            .push(s.value_ms);
         by_bucket.entry(s.bucket).or_default().push(s.value_ms);
         all.push(s.value_ms);
     }
@@ -140,12 +151,24 @@ fn build_distribution(samples: Vec<SampleRow>) -> SettlementDistributionResponse
         .map(|(bucket, values)| {
             let sample_count = values.len() as i64;
             let (p50, p95, p99, ..) = summarize(values);
-            SettlementTrendPoint { bucket, p50_ms: p50, p95_ms: p95, p99_ms: p99, sample_count }
+            SettlementTrendPoint {
+                bucket,
+                p50_ms: p50,
+                p95_ms: p95,
+                p99_ms: p99,
+                sample_count,
+            }
         })
         .collect();
 
     let (network_p50_ms, network_p95_ms, network_p99_ms, ..) = summarize(all);
-    SettlementDistributionResponse { corridors, trend, network_p50_ms, network_p95_ms, network_p99_ms }
+    SettlementDistributionResponse {
+        corridors,
+        trend,
+        network_p50_ms,
+        network_p95_ms,
+        network_p99_ms,
+    }
 }
 
 // ── Handler ─────────────────────────────────────────────────────────────────
@@ -317,13 +340,18 @@ mod tests {
     }
 
     fn row(corridor: &str, bucket: &str, value_ms: f64) -> SampleRow {
-        SampleRow { corridor_key: corridor.into(), bucket: bucket.into(), value_ms }
+        SampleRow {
+            corridor_key: corridor.into(),
+            bucket: bucket.into(),
+            value_ms,
+        }
     }
 
     #[test]
     fn build_distribution_computes_per_corridor_trend_and_network() {
-        let mut samples: Vec<SampleRow> =
-            (1..=10).map(|i| row("A->B", "2026-01-01T00:00:00", f64::from(i))).collect();
+        let mut samples: Vec<SampleRow> = (1..=10)
+            .map(|i| row("A->B", "2026-01-01T00:00:00", f64::from(i)))
+            .collect();
         samples.push(row("C->D", "2026-01-01T01:00:00", 50.0));
 
         let r = build_distribution(samples);

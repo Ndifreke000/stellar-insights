@@ -105,7 +105,10 @@ async fn hot_queries_use_indexes() {
                 }
             }
             Err(err) => {
-                failures.push(format!("Hot query '{}' failed to EXPLAIN: {err}", query.name));
+                failures.push(format!(
+                    "Hot query '{}' failed to EXPLAIN: {err}",
+                    query.name
+                ));
             }
         }
     }

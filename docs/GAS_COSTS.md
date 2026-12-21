@@ -91,43 +91,43 @@ present, the check is skipped until the first push to `main` writes one.
 <!-- GAS_BASELINE_START -->
 | Entrypoint | CPU instructions | Memory bytes | Entries read | Entries written | Bytes read | Bytes written | Max regression |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `payraider::accept_admin` | 464237 | 166291 | 6 | 4 | 0 | 1180 | 5% |
-| `payraider::add_submitter` | 269613 | 109139 | 4 | 2 | 0 | 1076 | 5% |
-| `payraider::bump_ttl` | 197112 | 97286 | 4 | 0 | 0 | 0 | 5% |
-| `payraider::cancel_admin_transfer` | 271316 | 109271 | 4 | 2 | 0 | 1036 | 5% |
-| `payraider::cancel_upgrade` | 291260 | 116566 | 4 | 2 | 0 | 1076 | 5% |
-| `payraider::execute_upgrade` | 308475 | 131104 | 6 | 1 | 0 | 0 | 5% |
-| `payraider::get_admin` | 100178 | 58844 | 1 | 0 | 0 | 0 | 5% |
-| `payraider::get_contract_info` | 127628 | 60964 | 1 | 0 | 0 | 0 | 5% |
-| `payraider::get_governance` | 100952 | 58950 | 1 | 0 | 0 | 0 | 5% |
-| `payraider::get_latest_epoch` | 102060 | 58951 | 1 | 0 | 0 | 0 | 5% |
-| `payraider::get_metadata` | 73848 | 56199 | 1 | 0 | 0 | 0 | 5% |
-| `payraider::get_pending_admin` | 100748 | 58952 | 1 | 0 | 0 | 0 | 5% |
-| `payraider::get_pending_upgrade` | 100748 | 58954 | 1 | 0 | 0 | 0 | 5% |
-| `payraider::get_role_holders` | 103406 | 58951 | 1 | 0 | 0 | 0 | 5% |
-| `payraider::get_snapshot` | 119272 | 75885 | 2 | 0 | 0 | 0 | 5% |
-| `payraider::get_storage_version` | 102060 | 58954 | 1 | 0 | 0 | 0 | 5% |
-| `payraider::get_submitters` | 100952 | 58950 | 1 | 0 | 0 | 0 | 5% |
-| `payraider::get_upgrade_delay` | 100014 | 58952 | 1 | 0 | 0 | 0 | 5% |
-| `payraider::get_version` | 99968 | 58844 | 1 | 0 | 0 | 0 | 5% |
-| `payraider::grant_role` | 367196 | 143188 | 5 | 3 | 0 | 1220 | 5% |
-| `payraider::has_role` | 94540 | 66078 | 2 | 0 | 0 | 0 | 5% |
-| `payraider::initialize` | 109341 | 42816 | 3 | 2 | 0 | 572 | 5% |
-| `payraider::is_paused` | 97762 | 58844 | 1 | 0 | 0 | 0 | 5% |
-| `payraider::latest_snapshot` | 139204 | 78189 | 2 | 0 | 0 | 0 | 5% |
-| `payraider::migrate` | 312566 | 119709 | 5 | 2 | 0 | 1036 | 5% |
-| `payraider::pause` | 303609 | 120525 | 5 | 2 | 0 | 1036 | 5% |
-| `payraider::propose_admin` | 265579 | 110881 | 4 | 2 | 0 | 1108 | 5% |
-| `payraider::remove_submitter` | 267413 | 109547 | 4 | 2 | 0 | 1036 | 5% |
-| `payraider::revoke_role` | 320152 | 122250 | 5 | 3 | 0 | 1036 | 5% |
-| `payraider::rotate_submitter` | 416275 | 158062 | 7 | 3 | 0 | 1148 | 5% |
-| `payraider::schedule_upgrade` | 330124 | 134480 | 5 | 2 | 0 | 1300 | 5% |
-| `payraider::set_admin_by_governance` | 430012 | 157989 | 6 | 4 | 0 | 1180 | 5% |
-| `payraider::set_governance` | 257115 | 107473 | 4 | 2 | 0 | 1036 | 5% |
-| `payraider::set_paused_by_governance` | 272753 | 115153 | 4 | 2 | 0 | 1036 | 5% |
-| `payraider::set_upgrade_delay` | 269792 | 110325 | 4 | 2 | 0 | 1076 | 5% |
-| `payraider::submit_snapshot` | 429885 | 155005 | 5 | 3 | 0 | 1412 | 5% |
-| `payraider::unpause` | 306690 | 120797 | 5 | 2 | 0 | 1036 | 5% |
+| `payraider::accept_admin` | 465191 | 166903 | 6 | 4 | 0 | 1180 | 5% |
+| `payraider::add_submitter` | 269447 | 109411 | 4 | 2 | 0 | 1076 | 5% |
+| `payraider::bump_ttl` | 198078 | 97354 | 4 | 0 | 0 | 0 | 5% |
+| `payraider::cancel_admin_transfer` | 271513 | 109543 | 4 | 2 | 0 | 1036 | 5% |
+| `payraider::cancel_upgrade` | 292140 | 116838 | 4 | 2 | 0 | 1076 | 5% |
+| `payraider::execute_upgrade` | 310464 | 131444 | 6 | 1 | 0 | 0 | 5% |
+| `payraider::get_admin` | 99796 | 58912 | 1 | 0 | 0 | 0 | 5% |
+| `payraider::get_contract_info` | 127246 | 61032 | 1 | 0 | 0 | 0 | 5% |
+| `payraider::get_governance` | 100570 | 59018 | 1 | 0 | 0 | 0 | 5% |
+| `payraider::get_latest_epoch` | 101678 | 59019 | 1 | 0 | 0 | 0 | 5% |
+| `payraider::get_metadata` | 73466 | 56267 | 1 | 0 | 0 | 0 | 5% |
+| `payraider::get_pending_admin` | 100366 | 59020 | 1 | 0 | 0 | 0 | 5% |
+| `payraider::get_pending_upgrade` | 100366 | 59022 | 1 | 0 | 0 | 0 | 5% |
+| `payraider::get_role_holders` | 103024 | 59019 | 1 | 0 | 0 | 0 | 5% |
+| `payraider::get_snapshot` | 118890 | 75953 | 2 | 0 | 0 | 0 | 5% |
+| `payraider::get_storage_version` | 101678 | 59022 | 1 | 0 | 0 | 0 | 5% |
+| `payraider::get_submitters` | 100570 | 59018 | 1 | 0 | 0 | 0 | 5% |
+| `payraider::get_upgrade_delay` | 99632 | 59020 | 1 | 0 | 0 | 0 | 5% |
+| `payraider::get_version` | 99586 | 58912 | 1 | 0 | 0 | 0 | 5% |
+| `payraider::grant_role` | 366058 | 143664 | 5 | 3 | 0 | 1220 | 5% |
+| `payraider::has_role` | 94158 | 66146 | 2 | 0 | 0 | 0 | 5% |
+| `payraider::initialize` | 129249 | 50795 | 5 | 3 | 0 | 644 | 5% |
+| `payraider::is_paused` | 97380 | 58912 | 1 | 0 | 0 | 0 | 5% |
+| `payraider::latest_snapshot` | 140870 | 78257 | 2 | 0 | 0 | 0 | 5% |
+| `payraider::migrate` | 313660 | 120049 | 5 | 2 | 0 | 1036 | 5% |
+| `payraider::pause` | 306690 | 120797 | 5 | 2 | 0 | 1036 | 5% |
+| `payraider::propose_admin` | 266459 | 111153 | 4 | 2 | 0 | 1108 | 5% |
+| `payraider::remove_submitter` | 265914 | 109819 | 4 | 2 | 0 | 1036 | 5% |
+| `payraider::revoke_role` | 320944 | 122590 | 5 | 3 | 0 | 1036 | 5% |
+| `payraider::rotate_submitter` | 417616 | 158606 | 7 | 3 | 0 | 1148 | 5% |
+| `payraider::schedule_upgrade` | 330605 | 134752 | 5 | 2 | 0 | 1300 | 5% |
+| `payraider::set_admin_by_governance` | 431381 | 158533 | 6 | 4 | 0 | 1180 | 5% |
+| `payraider::set_governance` | 256949 | 107745 | 4 | 2 | 0 | 1036 | 5% |
+| `payraider::set_paused_by_governance` | 274766 | 115493 | 4 | 2 | 0 | 1036 | 5% |
+| `payraider::set_upgrade_delay` | 269626 | 110597 | 4 | 2 | 0 | 1076 | 5% |
+| `payraider::submit_snapshot` | 432075 | 155481 | 5 | 3 | 0 | 1412 | 5% |
+| `payraider::unpause` | 307810 | 121069 | 5 | 2 | 0 | 1036 | 5% |
 <!-- GAS_BASELINE_END -->
 
 ## Regression policy
@@ -159,4 +159,21 @@ tightened.
 
 ### Storage access patterns
 
-- Prefer `instance` storage for small, frequently-
+- Prefer `instance` storage for small, frequently-read values (admin, config). It is loaded once per invocation.
+- Use `persistent` storage keyed by a specific ID (e.g. `DataKey::Proposal(id)`) rather than loading an entire map.
+- Avoid unbounded `Map` or `Vec` reads — cost scales linearly with size.
+
+### Reducing write cost
+
+- Batch multiple writes in a single invocation where possible.
+- Only write fields that changed; avoid re-serializing unchanged data.
+
+### Event emission
+
+- Events are cheap but not free. Avoid emitting large payloads in hot paths.
+- Use `symbol_short!` for event topics — it avoids a heap allocation.
+
+### TTL extensions
+
+- `extend_ttl` calls add a small fixed cost. Group them at the end of a function.
+- Use a high `threshold` value so TTL extensions are rare in practice.

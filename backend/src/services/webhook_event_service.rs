@@ -218,6 +218,9 @@ mod tests {
         let service = WebhookEventService::new(pool);
         let payload = json!({ "corridor_key": "USDC->XLM", "metrics": { "success_rate": 92 } });
         assert!(service.apply_filters(&payload, &json!({ "metrics.success_rate": { "lt": 95 } })));
-        assert!(!service.apply_filters(&payload, &json!({ "corridor_key": { "in": ["EURC->XLM"] } })));
+        assert!(!service.apply_filters(
+            &payload,
+            &json!({ "corridor_key": { "in": ["EURC->XLM"] } })
+        ));
     }
 }

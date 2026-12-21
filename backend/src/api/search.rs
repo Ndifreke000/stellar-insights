@@ -379,7 +379,10 @@ async fn search_corridors(
         .filter_map(|(id, source, destination, volume)| {
             let (strength, field) = best_match(
                 needle,
-                &[("source_asset", &source), ("destination_asset", &destination)],
+                &[
+                    ("source_asset", &source),
+                    ("destination_asset", &destination),
+                ],
             )?;
             let popularity = (volume / max_volume).clamp(0.0, 1.0);
             Some(SearchResult {
@@ -479,7 +482,10 @@ mod tests {
     fn match_reason_describes_field_and_strength() {
         assert_eq!(match_reason("code", 3), "exact match on code");
         assert_eq!(match_reason("issuer", 2), "prefix match on issuer");
-        assert_eq!(match_reason("home_domain", 1), "substring match on home_domain");
+        assert_eq!(
+            match_reason("home_domain", 1),
+            "substring match on home_domain"
+        );
     }
 
     #[test]

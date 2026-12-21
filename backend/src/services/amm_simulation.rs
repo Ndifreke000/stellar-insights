@@ -435,14 +435,20 @@ mod tests {
     }
 
     fn xlm() -> Asset {
-        Asset { asset_type: "native".to_string(), asset_code: None, asset_issuer: None }
+        Asset {
+            asset_type: "native".to_string(),
+            asset_code: None,
+            asset_issuer: None,
+        }
     }
 
     fn usdc() -> Asset {
         Asset {
             asset_type: "credit_alphanum4".to_string(),
             asset_code: Some("USDC".to_string()),
-            asset_issuer: Some("GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN".to_string()),
+            asset_issuer: Some(
+                "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN".to_string(),
+            ),
         }
     }
 
@@ -450,12 +456,17 @@ mod tests {
         Asset {
             asset_type: "credit_alphanum4".to_string(),
             asset_code: Some("EURC".to_string()),
-            asset_issuer: Some("GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2".to_string()),
+            asset_issuer: Some(
+                "GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2".to_string(),
+            ),
         }
     }
 
     fn entry(price: f64, amount: f64) -> OrderBookEntry {
-        OrderBookEntry { price: format!("{}", price), amount: format!("{}", amount) }
+        OrderBookEntry {
+            price: format!("{}", price),
+            amount: format!("{}", amount),
+        }
     }
 
     fn xlm_usdc_book() -> OrderBook {
@@ -502,7 +513,11 @@ mod tests {
         assert_eq!(path.segments.len(), 1);
         assert_eq!(path.segments[0].selling_asset(), &usdc());
         let res = path.simulate_payment(50.0);
-        assert!(close(res.destination_amount, 500.0), "got {}", res.destination_amount);
+        assert!(
+            close(res.destination_amount, 500.0),
+            "got {}",
+            res.destination_amount
+        );
     }
 
     #[test]
@@ -514,7 +529,10 @@ mod tests {
             reserve1: "1100000".to_string(),
             fee_bp: 30,
         };
-        let segs = vec![PathSegment::Amm(pool), PathSegment::OrderBook(xlm_usdc_book())];
+        let segs = vec![
+            PathSegment::Amm(pool),
+            PathSegment::OrderBook(xlm_usdc_book()),
+        ];
         let path = build_path(&eurc(), &xlm(), &segs).expect("EURC -> USDC -> XLM");
         assert_eq!(path.segments.len(), 2);
         assert!(path.simulate_payment(10.0).destination_amount > 0.0);
@@ -524,7 +542,10 @@ mod tests {
     fn invalid_levels_are_dropped_on_inversion() {
         let mut book = xlm_usdc_book();
         book.bids.push(entry(0.0, 10.0));
-        book.bids.push(OrderBookEntry { price: "x".into(), amount: "1".into() });
+        book.bids.push(OrderBookEntry {
+            price: "x".into(),
+            amount: "1".into(),
+        });
         assert_eq!(book.inverted().asks.len(), 2);
     }
 

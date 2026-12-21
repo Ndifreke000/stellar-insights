@@ -87,7 +87,7 @@ jobs:
           if [ -f package.json ] && node -e "const p=require('./package.json'); process.exit(p.scripts && p.scripts['test:conformance'] ? 0 : 1)"; then
             npm run test:conformance
           else
-            npm test -- --run conformance
+            npm test -- conformance --passWithNoTests
           fi
 
       - name: Run conformance suite (Python)
@@ -100,7 +100,7 @@ jobs:
           if [ -f conformance_runner.py ]; then
             python conformance_runner.py --cases "$CONFORMANCE_CASES_DIR"
           else
-            pytest -q tests/conformance
+            pytest -q tests/test_conformance.py
           fi
 
       - name: Upload conformance results

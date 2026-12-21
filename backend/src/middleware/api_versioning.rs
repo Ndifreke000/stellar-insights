@@ -556,7 +556,11 @@ pub async fn api_versioning_middleware(
         .map(|id| id.0.clone());
     // Header bytes are client-controlled: non-visible-ASCII values are rejected
     // with a 400 rather than unwrapped or silently treated as "no header".
-    let accept = match request.headers().get(header::ACCEPT).map(HeaderValue::to_str) {
+    let accept = match request
+        .headers()
+        .get(header::ACCEPT)
+        .map(HeaderValue::to_str)
+    {
         None => None,
         Some(Ok(v)) => Some(v.to_string()),
         Some(Err(_)) => {
@@ -990,7 +994,8 @@ mod tests {
         );
         assert!(extract_accept_version_number("application/vnd.payraider.v+json").is_err());
         assert!(
-            extract_accept_version_number("application/vnd.payraider.v99999999999999999999").is_err()
+            extract_accept_version_number("application/vnd.payraider.v99999999999999999999")
+                .is_err()
         );
     }
 
@@ -1051,7 +1056,9 @@ mod tests {
             }
             let mut value = b"application/vnd.payraider.v".to_vec();
             value.extend_from_slice(&bytes);
-            let Ok(hv) = HeaderValue::from_bytes(&value) else { continue };
+            let Ok(hv) = HeaderValue::from_bytes(&value) else {
+                continue;
+            };
             let (status, _) = status_and_code(hv).await;
             assert!(
                 status == StatusCode::OK || status == StatusCode::BAD_REQUEST,

@@ -231,7 +231,10 @@ pub fn detect_corridor(rows: &[HourlyRow], config: DetectionConfig) -> Vec<Anoma
 pub fn detect_all(rows: Vec<HourlyRow>, config: DetectionConfig) -> Vec<Anomaly> {
     let mut by_corridor: BTreeMap<String, Vec<HourlyRow>> = BTreeMap::new();
     for row in rows {
-        by_corridor.entry(row.corridor_key.clone()).or_default().push(row);
+        by_corridor
+            .entry(row.corridor_key.clone())
+            .or_default()
+            .push(row);
     }
     let mut out: Vec<Anomaly> = by_corridor
         .values_mut()
@@ -272,7 +275,12 @@ mod tests {
             .map(|h| {
                 // Small deterministic wobble so the MAD is non-zero.
                 let wobble = ((h * 7) % 5) as f64;
-                let mut r = row(t0 + Duration::hours(h), 100, 2 + (h % 2), 1_000.0 + wobble * 20.0);
+                let mut r = row(
+                    t0 + Duration::hours(h),
+                    100,
+                    2 + (h % 2),
+                    1_000.0 + wobble * 20.0,
+                );
                 r.avg_settlement_latency_ms = Some(800.0 + wobble * 10.0);
                 r
             })

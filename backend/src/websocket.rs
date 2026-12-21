@@ -233,9 +233,7 @@ impl ReplayBuffer {
         let client = self.inner.redis.clone()?;
         self.inner
             .manager
-            .get_or_try_init(|| async {
-                ConnectionManager::new(client).await
-            })
+            .get_or_try_init(|| async { ConnectionManager::new(client).await })
             .await
             .map_err(|e| {
                 warn!(
@@ -268,11 +266,7 @@ impl ReplayBuffer {
     }
 
     /// Append via Redis stream; `None` signals the caller should fall back.
-    async fn push_redis(
-        &self,
-        conn: &mut ConnectionManager,
-        message: &WsMessage,
-    ) -> Option<u64> {
+    async fn push_redis(&self, conn: &mut ConnectionManager, message: &WsMessage) -> Option<u64> {
         let seq: i64 = redis::cmd("INCR")
             .arg(&self.inner.seq_key)
             .query_async(conn)
@@ -318,10 +312,7 @@ impl ReplayBuffer {
     }
 
     /// Read the retained entries (ascending order) from the Redis stream.
-    async fn since_redis(
-        &self,
-        conn: &mut ConnectionManager,
-    ) -> Option<Vec<ReplayEntry>> {
+    async fn since_redis(&self, conn: &mut ConnectionManager) -> Option<Vec<ReplayEntry>> {
         // Newest-first slice capped at the buffer capacity, then reversed.
         let raw: Vec<(String, Vec<(String, String)>)> = redis::cmd("XREVRANGE")
             .arg(&self.inner.stream_key)
@@ -977,11 +968,7 @@ impl WsState {
             .replay_buffers
             .entry(channel.to_string())
             .or_insert_with(|| {
-                ReplayBuffer::new(
-                    channel,
-                    ws_replay_buffer_size(),
-                    self.redis_client.clone(),
-                )
+                ReplayBuffer::new(channel, ws_replay_buffer_size(), self.redis_client.clone())
             });
         entry.value().clone()
     }
@@ -1449,9 +1436,8 @@ async fn handle_socket(
                                         for ch in &channels {
                                             let after = seqs.get(ch).copied().unwrap_or(0);
                                             if after > 0 {
-                                                let missed = state_clone
-                                                    .replay_since(ch, after)
-                                                    .await;
+                                                let missed =
+                                                    state_clone.replay_since(ch, after).await;
                                                 for entry in missed {
                                                     let replay = WsMessage::Replayed {
                                                         channel: ch.clone(),

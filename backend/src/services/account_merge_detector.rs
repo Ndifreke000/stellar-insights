@@ -407,11 +407,17 @@ mod tests {
         let ledger2_ops = vec![merge_op("op-20", "GACCOUNT_B", Some("GACCOUNT_C"))];
 
         assert_eq!(
-            detector.process_operations(200, &ledger1_ops).await.unwrap(),
+            detector
+                .process_operations(200, &ledger1_ops)
+                .await
+                .unwrap(),
             1
         );
         assert_eq!(
-            detector.process_operations(201, &ledger2_ops).await.unwrap(),
+            detector
+                .process_operations(201, &ledger2_ops)
+                .await
+                .unwrap(),
             1
         );
 

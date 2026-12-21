@@ -164,7 +164,9 @@ mod tests {
             ..Default::default()
         };
         let err = validate_v2_corridor_query(&with_offset).unwrap_err();
-        assert!(matches!(err, ApiError::BadRequest { ref code, .. } if code == "OFFSET_NOT_SUPPORTED"));
+        assert!(
+            matches!(err, ApiError::BadRequest { ref code, .. } if code == "OFFSET_NOT_SUPPORTED")
+        );
 
         let with_cursor = ListCorridorsQuery {
             cursor: Some("abc".to_string()),

@@ -220,7 +220,11 @@ impl StellarRpcClient {
                 .await
                 .inspect_err(|e| metrics::record_rpc_error(e.error_type_label(), "stellar"))?
         };
-        Ok(aggregate_anchor_metrics(anchor_id, stellar_account, &payments))
+        Ok(aggregate_anchor_metrics(
+            anchor_id,
+            stellar_account,
+            &payments,
+        ))
     }
 
     async fn fetch_anchor_payments_internal(
@@ -263,8 +267,7 @@ pub fn aggregate_anchor_metrics(
     stellar_account: &str,
     payments: &[Payment],
 ) -> crate::api::anchors::AnchorMetrics {
-    let issued_by_anchor =
-        |p: &Payment| p.get_asset_issuer().as_deref() == Some(stellar_account);
+    let issued_by_anchor = |p: &Payment| p.get_asset_issuer().as_deref() == Some(stellar_account);
     let own_assets_only = payments.iter().any(issued_by_anchor);
 
     let mut total = 0u64;
@@ -334,9 +337,15 @@ mod anchor_metrics_tests {
 
     #[test]
     fn falls_back_to_all_account_payments_without_anchor_assets() {
-        let payments = vec![payment(None, "2", Some(true)), payment(None, "3", Some(false))];
+        let payments = vec![
+            payment(None, "2", Some(true)),
+            payment(None, "3", Some(false)),
+        ];
         let m = aggregate_anchor_metrics(Uuid::new_v4(), ANCHOR, &payments);
-        assert_eq!((m.total_payments, m.successful_payments, m.failed_payments), (2, 1, 1));
+        assert_eq!(
+            (m.total_payments, m.successful_payments, m.failed_payments),
+            (2, 1, 1)
+        );
         assert!((m.total_volume - 2.0).abs() < 1e-9);
     }
 

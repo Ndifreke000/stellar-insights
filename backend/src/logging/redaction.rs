@@ -151,7 +151,10 @@ pub fn redact_seed(seed: &str) -> String {
 pub fn redact_bearer(value: &str) -> String {
     let trimmed = value.trim();
     // "Bearer <token>" — preserve the scheme label.
-    if let Some(rest) = trimmed.strip_prefix("Bearer ").or_else(|| trimmed.strip_prefix("bearer ")) {
+    if let Some(rest) = trimmed
+        .strip_prefix("Bearer ")
+        .or_else(|| trimmed.strip_prefix("bearer "))
+    {
         let _ = rest;
         return "Bearer [REDACTED]".to_string();
     }
@@ -190,7 +193,10 @@ pub fn scrub(input: &str) -> String {
             // Stellar addresses are 56 chars, all uppercase alphanumeric.
             if tail.len() >= 56 {
                 let candidate = &tail[..56];
-                if candidate.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) {
+                if candidate
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+                {
                     result.push_str(&s[last..i]);
                     result.push_str(&redact_account(candidate));
                     last = i + 56;
@@ -212,7 +218,10 @@ pub fn scrub(input: &str) -> String {
             let tail = &s[i..];
             if tail.len() >= 56 {
                 let candidate = &tail[..56];
-                if candidate.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) {
+                if candidate
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+                {
                     result.push_str(&s[last..i]);
                     result.push_str("[REDACTED-SEED]");
                     last = i + 56;
@@ -251,6 +260,8 @@ pub fn scrub(input: &str) -> String {
     }
 
     out.into_owned()
+}
+
 /// Redact a complete log line of pattern-based PII before it is written.
 ///
 /// This is the emission-time safety net: regardless of which code path

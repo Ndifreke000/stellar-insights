@@ -229,10 +229,7 @@ async fn split_payments_accumulate_until_the_invoice_is_paid() {
     .unwrap();
     assert_eq!(paid.status, "paid");
     assert_eq!(paid.paid_amount, "50");
-    assert_eq!(
-        subscription.expect("fully paid").limit_per_minute,
-        1000
-    );
+    assert_eq!(subscription.expect("fully paid").limit_per_minute, 1000);
     assert_eq!(active_limit(&pool, &key_id).await.unwrap(), Some(1000));
 }
 

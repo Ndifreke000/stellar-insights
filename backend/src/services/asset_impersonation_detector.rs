@@ -202,7 +202,10 @@ impl AllowlistEntry {
             && self.code.len() <= 12
             && self.code.chars().all(|c| c.is_ascii_alphanumeric());
         if !code_ok {
-            return Err(format!("invalid asset code {:?}: must be 1-12 alphanumeric characters", self.code));
+            return Err(format!(
+                "invalid asset code {:?}: must be 1-12 alphanumeric characters",
+                self.code
+            ));
         }
         if stellar_strkey::ed25519::PublicKey::from_string(&self.issuer).is_err() {
             return Err(format!(
@@ -329,7 +332,10 @@ impl CanonicalIssuerAllowlist {
                 .load_from_str(&json)
                 .map_err(|e| format!("{config_path}: {e}")),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                tracing::warn!(path = config_path, "asset allowlist file not found; skipping");
+                tracing::warn!(
+                    path = config_path,
+                    "asset allowlist file not found; skipping"
+                );
                 Ok(0)
             }
             Err(e) => Err(format!("failed to read {config_path}: {e}")),
@@ -365,7 +371,10 @@ impl CanonicalIssuerAllowlist {
                 .map(|_| ())
                 .map_err(|e| format!("{config_path}: {e}")),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                tracing::warn!(path = config_path, "asset allowlist file not found; skipping");
+                tracing::warn!(
+                    path = config_path,
+                    "asset allowlist file not found; skipping"
+                );
                 Ok(())
             }
             Err(e) => Err(format!("failed to read {config_path}: {e}")),
@@ -445,7 +454,11 @@ impl HomeDomainSource for HorizonHomeDomainSource {
         if !resp.status().is_success() {
             return None;
         }
-        resp.json::<Account>().await.ok()?.home_domain.filter(|d| !d.is_empty())
+        resp.json::<Account>()
+            .await
+            .ok()?
+            .home_domain
+            .filter(|d| !d.is_empty())
     }
 }
 
@@ -469,7 +482,12 @@ pub fn canonicalize_domain(domain: &str) -> String {
         .or_else(|| d.strip_prefix("http://"))
         .unwrap_or(&d)
         .to_string();
-    let d = d.split('/').next().unwrap_or("").trim_end_matches('.').to_string();
+    let d = d
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('.')
+        .to_string();
     d.strip_prefix("www.").unwrap_or(&d).to_string()
 }
 
@@ -557,7 +575,11 @@ impl AssetImpersonationDetector {
     pub async fn canonical_home_domain(&self, issuer: &str) -> Option<String> {
         if let Ok(cache) = self.home_domain_cache.read() {
             if let Some(entry) = cache.get(issuer) {
-                let ttl = if entry.domain.is_some() { HOME_DOMAIN_TTL } else { HOME_DOMAIN_MISS_TTL };
+                let ttl = if entry.domain.is_some() {
+                    HOME_DOMAIN_TTL
+                } else {
+                    HOME_DOMAIN_MISS_TTL
+                };
                 if entry.pinned || entry.fetched_at.elapsed() < ttl {
                     return entry.domain.clone();
                 }
@@ -572,7 +594,11 @@ impl AssetImpersonationDetector {
         if let Ok(mut cache) = self.home_domain_cache.write() {
             cache.insert(
                 issuer.to_string(),
-                CachedHomeDomain { domain: domain.clone(), fetched_at: Instant::now(), pinned: false },
+                CachedHomeDomain {
+                    domain: domain.clone(),
+                    fetched_at: Instant::now(),
+                    pinned: false,
+                },
             );
         }
         domain
@@ -599,7 +625,10 @@ impl AssetImpersonationDetector {
         if candidate.is_empty() || canonical_domains.is_empty() {
             return None;
         }
-        if canonical_domains.iter().any(|c| is_same_or_subdomain(&candidate, c)) {
+        if canonical_domains
+            .iter()
+            .any(|c| is_same_or_subdomain(&candidate, c))
+        {
             return None;
         }
 
@@ -788,7 +817,10 @@ impl AssetImpersonationDetector {
         // Compare the asset's home domain with the canonical issuers'
         // home domains (#2991). Canonical issuers themselves are skipped.
         if let Some(domain) = home_domain {
-            if !self.canonical_issuers.is_canonical_issuer(asset_code, asset_issuer) {
+            if !self
+                .canonical_issuers
+                .is_canonical_issuer(asset_code, asset_issuer)
+            {
                 let mut canonical_domains = Vec::new();
                 for issuer in self.canonical_issuers.get_canonical_issuers(asset_code) {
                     if let Some(d) = self.canonical_home_domain(&issuer).await {

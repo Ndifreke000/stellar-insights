@@ -139,6 +139,10 @@ impl ShutdownConfig {
             .map_or(Duration::from_secs(5), Duration::from_secs);
 
         let metrics_flush_timeout = std::env::var("SHUTDOWN_METRICS_TIMEOUT")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .map_or(Duration::from_secs(5), Duration::from_secs);
+
         let websocket_close_timeout = std::env::var("SHUTDOWN_WS_CLOSE_TIMEOUT")
             .ok()
             .and_then(|s| s.parse().ok())
@@ -241,6 +245,8 @@ impl ShutdownCoordinator {
     #[must_use]
     pub const fn metrics_flush_timeout(&self) -> Duration {
         self.config.metrics_flush_timeout
+    }
+
     /// Get the configured deadline for a specific shutdown phase.
     #[must_use]
     pub const fn phase_timeout(&self, phase: ShutdownPhase) -> Duration {

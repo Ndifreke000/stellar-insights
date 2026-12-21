@@ -472,8 +472,7 @@ fn record_pays_invoice(
     if !transaction.successful {
         return None;
     }
-    if transaction.memo_type != "text"
-        || transaction.memo.as_deref() != Some(invoice.memo.as_str())
+    if transaction.memo_type != "text" || transaction.memo.as_deref() != Some(invoice.memo.as_str())
     {
         return None;
     }
@@ -645,9 +644,8 @@ pub async fn confirm_invoice(
             "The payment was made after the invoice expired; request a new invoice".to_string(),
         ));
     }
-    let paid_now =
-        check_payment(&invoice, &transaction, &operations.embedded.records)
-            .map_err(BillingError::Invalid)?;
+    let paid_now = check_payment(&invoice, &transaction, &operations.embedded.records)
+        .map_err(BillingError::Invalid)?;
 
     // The payer may have split the payment across transactions and only
     // submitted one hash; scan the destination account for every transaction
@@ -1055,15 +1053,15 @@ mod tests {
                 .mount(&server)
                 .await;
 
-            let (found, cursor) = scan_memo_payments(
-                &reqwest::Client::new(),
-                &config(server.uri()),
-                &invoice,
-            )
-            .await
-            .unwrap();
+            let (found, cursor) =
+                scan_memo_payments(&reqwest::Client::new(), &config(server.uri()), &invoice)
+                    .await
+                    .unwrap();
 
-            assert_eq!(found, vec![("f".repeat(64), Decimal::from_str("10").unwrap())]);
+            assert_eq!(
+                found,
+                vec![("f".repeat(64), Decimal::from_str("10").unwrap())]
+            );
             assert_eq!(cursor.as_deref(), Some("p4"));
         }
 
@@ -1106,13 +1104,10 @@ mod tests {
                 .mount(&server)
                 .await;
 
-            let (found, cursor) = scan_memo_payments(
-                &reqwest::Client::new(),
-                &config(server.uri()),
-                &invoice(),
-            )
-            .await
-            .unwrap();
+            let (found, cursor) =
+                scan_memo_payments(&reqwest::Client::new(), &config(server.uri()), &invoice())
+                    .await
+                    .unwrap();
 
             assert!(found.is_empty());
             assert_eq!(cursor.as_deref(), Some("tok"));

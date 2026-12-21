@@ -6,7 +6,7 @@
 use crate::error::{ApiError, ApiResult};
 use crate::pagination::PaginatedResponse;
 use crate::services::event_indexer::{
-    EventCursor, EventIndexer, EventOrderBy, EventQuery, VerificationSummary, resolve_page_limit,
+    resolve_page_limit, EventCursor, EventIndexer, EventOrderBy, EventQuery, VerificationSummary,
 };
 use axum::{
     extract::{OriginalUri, Path, Query, State},

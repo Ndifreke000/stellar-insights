@@ -125,10 +125,24 @@ async fn trends_compare_current_and_previous_periods() {
             continue;
         }
         let (total, volume) = if h < 24 { (10, 200.0) } else { (5, 100.0) };
-        insert_hour(&pool, KEY, hour_ago(h), total, 1, volume, Some(1_000), 5_000.0).await;
+        insert_hour(
+            &pool,
+            KEY,
+            hour_ago(h),
+            total,
+            1,
+            volume,
+            Some(1_000),
+            5_000.0,
+        )
+        .await;
     }
 
-    let (status, body) = get(&app, &format!("/api/corridors/{KEY_PATH}/trends?window=24h")).await;
+    let (status, body) = get(
+        &app,
+        &format!("/api/corridors/{KEY_PATH}/trends?window=24h"),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["corridor_key"], KEY);
     assert_eq!(body["window"], "24h");
@@ -136,7 +150,13 @@ async fn trends_compare_current_and_previous_periods() {
     let series = body["series"].as_array().unwrap();
     assert_eq!(series.len(), 24);
     // Gap-filled bucket.
-    assert_eq!(series.iter().filter(|p| p["total_transactions"] == 0).count(), 1);
+    assert_eq!(
+        series
+            .iter()
+            .filter(|p| p["total_transactions"] == 0)
+            .count(),
+        1
+    );
     assert_eq!(body["current"]["total_transactions"], 230);
     assert_eq!(body["previous"]["total_transactions"], 120);
     assert_eq!(body["current"]["success_rate"], 90.0);
@@ -151,15 +171,22 @@ async fn trends_daily_buckets_and_validation() {
     let (app, pool) = app().await;
     seed_steady(&pool, KEY, 24 * 3).await;
 
-    let (status, body) = get(&app, &format!("/api/corridors/{KEY_PATH}/trends?window=30d")).await;
+    let (status, body) = get(
+        &app,
+        &format!("/api/corridors/{KEY_PATH}/trends?window=30d"),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["bucket"], "day");
     assert!(body["series"].as_array().unwrap().len() >= 30);
 
     let (status, _) = get(&app, &format!("/api/corridors/{KEY_PATH}/trends?window=1y")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (status, _) =
-        get(&app, &format!("/api/corridors/{KEY_PATH}/trends?window=90d&bucket=hour")).await;
+    let (status, _) = get(
+        &app,
+        &format!("/api/corridors/{KEY_PATH}/trends?window=90d&bucket=hour"),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = get(&app, "/api/corridors/not-a-key/trends").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -256,7 +283,11 @@ async fn health_score_explains_degradation() {
 
     let (status, _) = get(&app, "/api/corridors/GBP:GX-%3EXLM:native/health-score").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = get(&app, &format!("/api/corridors/{KEY_PATH}/health-score?window=90d")).await;
+    let (status, _) = get(
+        &app,
+        &format!("/api/corridors/{KEY_PATH}/health-score?window=90d"),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
@@ -268,14 +299,19 @@ async fn report_downloads_as_json_and_csv() {
     let resp = app
         .clone()
         .oneshot(
-            Request::get(format!("/api/export/corridors/{KEY_PATH}/report?window=24h&format=csv"))
-                .body(Body::empty())
-                .unwrap(),
+            Request::get(format!(
+                "/api/export/corridors/{KEY_PATH}/report?window=24h&format=csv"
+            ))
+            .body(Body::empty())
+            .unwrap(),
         )
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    assert!(resp.headers()["content-type"].to_str().unwrap().starts_with("text/csv"));
+    assert!(resp.headers()["content-type"]
+        .to_str()
+        .unwrap()
+        .starts_with("text/csv"));
     assert_eq!(
         resp.headers()["content-disposition"],
         "attachment; filename=\"corridor-USDC-XLM-24h.csv\""
@@ -291,17 +327,27 @@ async fn report_downloads_as_json_and_csv() {
     assert_eq!(json["trends"]["window"], "7d");
     assert!(json["health"]["score"].is_number());
 
-    let (status, json) =
-        get(&app, &format!("/api/export/corridors/{KEY_PATH}/report?window=90d")).await;
+    let (status, json) = get(
+        &app,
+        &format!("/api/export/corridors/{KEY_PATH}/report?window=90d"),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert!(json["health"].is_null());
 
     assert_eq!(
-        get(&app, &format!("/api/export/corridors/{KEY_PATH}/report?format=xml")).await.0,
+        get(
+            &app,
+            &format!("/api/export/corridors/{KEY_PATH}/report?format=xml")
+        )
+        .await
+        .0,
         StatusCode::BAD_REQUEST
     );
     assert_eq!(
-        get(&app, "/api/export/corridors/EURC:GB-%3EXLM:native/report").await.0,
+        get(&app, "/api/export/corridors/EURC:GB-%3EXLM:native/report")
+            .await
+            .0,
         StatusCode::NOT_FOUND
     );
 }

@@ -24,11 +24,11 @@ pub use definitions::*;
 mod definitions {
     use lazy_static::lazy_static;
     use prometheus::{
-        Histogram, HistogramOpts, HistogramVec, IntCounter, IntCounterVec, IntGauge,
-        IntGaugeVec, Opts, Registry,
+        Histogram, HistogramOpts, HistogramVec, IntCounter, IntCounterVec, IntGauge, IntGaugeVec,
+        Opts, Registry,
     };
 
-lazy_static! {
+    lazy_static! {
     pub static ref REGISTRY: Registry = Registry::new();
     pub static ref HTTP_REQUESTS_TOTAL: IntCounter = IntCounter::new(
         "http_requests_total",

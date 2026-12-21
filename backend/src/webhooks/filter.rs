@@ -127,17 +127,24 @@ pub fn validate(filters: &Value) -> Result<(), String> {
         _ => return Err("filters must be a JSON object".to_string()),
     };
     if conditions.len() > MAX_CONDITIONS {
-        return Err(format!("filters may contain at most {MAX_CONDITIONS} conditions"));
+        return Err(format!(
+            "filters may contain at most {MAX_CONDITIONS} conditions"
+        ));
     }
     for (path, cond) in conditions {
         if path.is_empty() || path.split('.').any(str::is_empty) {
             return Err(format!("invalid filter path '{path}'"));
         }
         if path.split('.').count() > MAX_PATH_DEPTH {
-            return Err(format!("filter path '{path}' is deeper than {MAX_PATH_DEPTH} levels"));
+            return Err(format!(
+                "filter path '{path}' is deeper than {MAX_PATH_DEPTH} levels"
+            ));
         }
         let Value::Object(ops) = cond else { continue };
-        let known = ops.keys().filter(|k| OPERATORS.contains(&k.as_str())).count();
+        let known = ops
+            .keys()
+            .filter(|k| OPERATORS.contains(&k.as_str()))
+            .count();
         if known == 0 {
             // Literal object compared for equality (backward compatible).
             continue;
@@ -194,21 +201,48 @@ mod tests {
 
     #[test]
     fn numeric_thresholds_and_dotted_paths() {
-        assert!(matches(&payload(), &json!({ "metrics.success_rate": { "lt": 95 } })));
-        assert!(!matches(&payload(), &json!({ "metrics.success_rate": { "gte": 95 } })));
-        assert!(matches(&payload(), &json!({ "metrics.volume_usd": { "gt": 10000, "lte": 12000 } })));
+        assert!(matches(
+            &payload(),
+            &json!({ "metrics.success_rate": { "lt": 95 } })
+        ));
+        assert!(!matches(
+            &payload(),
+            &json!({ "metrics.success_rate": { "gte": 95 } })
+        ));
+        assert!(matches(
+            &payload(),
+            &json!({ "metrics.volume_usd": { "gt": 10000, "lte": 12000 } })
+        ));
         assert!(!matches(&payload(), &json!({ "severity": { "gt": 1 } })));
     }
 
     #[test]
     fn in_ne_and_contains() {
-        assert!(matches(&payload(), &json!({ "corridor_key": { "in": ["EURC->XLM", "USDC->XLM"] } })));
-        assert!(!matches(&payload(), &json!({ "corridor_key": { "in": ["EURC->XLM"] } })));
-        assert!(matches(&payload(), &json!({ "severity": { "ne": "critical" } })));
+        assert!(matches(
+            &payload(),
+            &json!({ "corridor_key": { "in": ["EURC->XLM", "USDC->XLM"] } })
+        ));
+        assert!(!matches(
+            &payload(),
+            &json!({ "corridor_key": { "in": ["EURC->XLM"] } })
+        ));
+        assert!(matches(
+            &payload(),
+            &json!({ "severity": { "ne": "critical" } })
+        ));
         assert!(matches(&payload(), &json!({ "missing": { "ne": "x" } })));
-        assert!(matches(&payload(), &json!({ "corridor_key": { "contains": "USDC" } })));
-        assert!(matches(&payload(), &json!({ "tags": { "contains": "sep24" } })));
-        assert!(!matches(&payload(), &json!({ "tags": { "contains": "sep31" } })));
+        assert!(matches(
+            &payload(),
+            &json!({ "corridor_key": { "contains": "USDC" } })
+        ));
+        assert!(matches(
+            &payload(),
+            &json!({ "tags": { "contains": "sep24" } })
+        ));
+        assert!(!matches(
+            &payload(),
+            &json!({ "tags": { "contains": "sep31" } })
+        ));
     }
 
     #[test]
@@ -220,7 +254,10 @@ mod tests {
     #[test]
     fn literal_object_is_equality() {
         let p = json!({ "asset": { "code": "USDC", "issuer": "G1" } });
-        assert!(matches(&p, &json!({ "asset": { "code": "USDC", "issuer": "G1" } })));
+        assert!(matches(
+            &p,
+            &json!({ "asset": { "code": "USDC", "issuer": "G1" } })
+        ));
         assert!(validate(&json!({ "asset": { "code": "USDC" } })).is_ok());
     }
 
@@ -233,6 +270,9 @@ mod tests {
         assert!(validate(&json!({ "a..b": 1 })).is_err());
         assert!(validate(&json!([1, 2])).is_err());
         assert!(validate(&Value::Null).is_ok());
-        assert!(validate(&json!({ "metrics.success_rate": { "lt": 95 }, "severity": "critical" })).is_ok());
+        assert!(
+            validate(&json!({ "metrics.success_rate": { "lt": 95 }, "severity": "critical" }))
+                .is_ok()
+        );
     }
 }
