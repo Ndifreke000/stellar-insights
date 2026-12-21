@@ -4,8 +4,7 @@ import {
   SDKError,
   TypeScriptTypes,
 } from "../src/index.js";
-import type { AnalyticsAPIModuleParams } from "../src/types/analytics_api_module.js";
-import type { TypeScriptTypesParams } from "../src/types/typescript_types.js";
+import type { AnalyticsAPIModuleParams, TypeScriptTypesParams } from "../src/types/index.js";
 
 describe("SDK extensions", () => {
   beforeEach(() => {
