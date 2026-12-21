@@ -1,6 +1,6 @@
 # React SDK: Suspense-ready hooks with SSR hydration
 
-> Design doc for issue **#2844**. Status: **proposed**, not yet implemented.
+> Design doc for issue **#2844** (implemented under **#3088**). Status: **implemented**.
 
 ## Problem
 
@@ -10,12 +10,14 @@
 
 | File | Behaviour |
 | --- | --- |
-| [`sdk/react/src/PayRaiderProvider.tsx`](../sdk/react/src/PayRaiderProvider.tsx) | Client-only context that holds one `PayRaider` client. Has no `"use client"` directive and no notion of initial or prefetched data. |
-| [`sdk/react/src/hooks/useCorridor.ts`](../sdk/react/src/hooks/useCorridor.ts), [`useCorridors.ts`](../sdk/react/src/hooks/useCorridors.ts) | `useState` + `useEffect`. Each mounted component fetches on its own (no dedupe, no cache), and nothing renders on the server because effects don't run there. `isLoading` starts as `true`. |
-| [`sdk/react/src/hooks/usePreflight.ts`](../sdk/react/src/hooks/usePreflight.ts) | Already has a per-client cache (`WeakMap<PayRaider, Map<key, entry>>`), request dedupe, stale-while-revalidate and `useSyncExternalStore`. Its server snapshot is the same as its client snapshot, so it also renders empty on the server. |
-| [`sdk/typescript/src/websocket-manager.ts`](../sdk/typescript/src/websocket-manager.ts) | Ref-counted WebSocket connections keyed by `rpcUrl + network`. The React package does not use it. |
+| [`sdk/react/src/PayRaiderProvider.tsx`](../sdk/react/src/PayRaiderProvider.tsx) | Client context (`"use client"`) that holds one `PayRaider` client and one `QueryCache`. Accepts an optional `initialState` (from `dehydrate`) so the first client render already has server-fetched data. |
+| [`sdk/react/src/hooks/useCorridor.ts`](../sdk/react/src/hooks/useCorridor.ts), [`useCorridors.ts`](../sdk/react/src/hooks/useCorridors.ts) | Built on the shared `QueryCache` via `useSyncExternalStore`, with request dedupe and a server snapshot that reads hydrated data. `isLoading` is `false` when hydrated data is present. |
+| [`sdk/react/src/hooks/usePreflight.ts`](../sdk/react/src/hooks/usePreflight.ts) | Uses the same generic cache. `clearPreflightCache` and `preflightKey` remain exported for backward compatibility. |
+| [`sdk/react/src/hooks/useSuspense*.ts`](../sdk/react/src/hooks/) | `useSuspenseCorridor`, `useSuspenseCorridors`, `useSuspensePreflight`: throw the in-flight promise while there is no data, return `data: T` (never `null`), and throw errors to the nearest error boundary. |
+| [`sdk/react/src/server.ts`](../sdk/react/src/server.ts) | RSC-safe entry point (`@payraider/react/server`): `createServerCache`, `prefetchCorridor`, `prefetchCorridors`, `prefetchPreflight`, `prefetchQuery`, `dehydrate`. No React client APIs. |
+| [`sdk/typescript/src/websocket-manager.ts`](../sdk/typescript/src/websocket-manager.ts) | Ref-counted WebSocket connections keyed by `rpcUrl + network`, used by `useCorridorSubscription` / `useRealtime`. |
 
-`usePreflight` is the right base to build on. The work is mostly about **making that cache generic and serialisable**, then putting the other hooks on top of it.
+The cache is generic and serialisable, and every hook is built on top of it.
 
 ## Design
 
@@ -72,12 +74,36 @@ Rules:
 
 ### 3. Hydration and Suspense
 
-- `PayRaiderProvider.tsx` and the hooks get a `"use client"` banner (tsup `banner` option or a directive at the top of each file).
-- New `<PayRaiderHydrate state>` component that calls `cache.hydrate(state)` **during render** (not in an effect), so the first client render already has the data and **no client refetch happens** while the data is fresh.
+- `PayRaiderProvider.tsx` and the hooks carry a `"use client"` banner (tsup `banner` option plus a directive at the top of each file).
+- `<PayRaiderHydrate state>` calls `cache.hydrate(state)` **during render** (not in an effect), so the first client render already has the data and **no client refetch happens** while the data is fresh. `PayRaiderProvider` also accepts `initialState` for the same purpose.
 - Hooks pass a real `getServerSnapshot` to `useSyncExternalStore` that reads the hydrated cache, so server and client markup match.
 - Suspense variants: `useSuspenseCorridor`, `useSuspenseCorridors`, `useSuspensePreflight`. While there is no data they throw the in-flight promise from `cache.fetch` and they return `data: T` (never `null`). Errors are thrown to the nearest error boundary.
-- The existing non-suspense hooks keep their return shape (`data | null`, `isLoading`, `refetch`). `useCorridor` and `useCorridors` switch to the shared cache internally, which also gives them request dedupe.
+- The existing non-suspense hooks keep their return shape (`data | null`, `isLoading`, `refetch`). `useCorridor` and `useCorridors` use the shared cache internally, which also gives them request dedupe.
 - An alternative considered was a single `{ suspense: true }` option. It was rejected because the return type would have to change depending on a runtime flag.
+
+#### Suspense mode usage
+
+```tsx
+// Client Component
+"use client";
+import { Suspense } from "react";
+import { useSuspenseCorridor } from "@payraider/react";
+
+function CorridorPanel({ source, destination }: { source: string; destination: string }) {
+  const { data } = useSuspenseCorridor(source, destination); // data is never null
+  return <span>{data.rate}</span>;
+}
+
+export function Panel(props: { source: string; destination: string }) {
+  return (
+    <Suspense fallback={<span>Loading…</span>}>
+      <CorridorPanel {...props} />
+    </Suspense>
+  );
+}
+```
+
+When the page was rendered on the server with `prefetchCorridor` + `dehydrate`, the suspense hook resolves synchronously from the hydrated cache on the client and the fallback is never shown.
 
 ### 4. Realtime via the shared client
 
@@ -87,23 +113,23 @@ Rules:
 
 ## Docs
 
-- Add a "Server rendering & Suspense" section to [`sdk/react/README.md`](../sdk/react/README.md) with the Next.js App Router example above, a Pages Router (`getServerSideProps` + `dehydrate`) variant, and the per-request-cache warning.
-- Add an `examples/nextjs` folder under `sdk/react/` (or a snippet in the README if a full example app is too heavy for CI).
+- A "Server rendering & Suspense" section in [`sdk/react/README.md`](../sdk/react/README.md) covers the Next.js App Router example above, a Pages Router (`getServerSideProps` + `dehydrate`) variant, the suspense hooks, and the per-request-cache warning.
+- A minimal Next.js App Router fixture lives under `sdk/react/test/fixtures/next-app` and is exercised by the SSR tests below.
 
 ## Tasks
 
-- [ ] Extract `QueryCache` from `usePreflight.ts`; port `usePreflight` to it with no behaviour change (existing tests must pass unchanged)
-- [ ] Port `useCorridor` / `useCorridors` to the cache
-- [ ] `@payraider/react/server` entry: `createServerCache`, `prefetch*`, `dehydrate`
-- [ ] `<PayRaiderHydrate>` + `getServerSnapshot` + `"use client"` banner
-- [ ] `useSuspense*` hooks
-- [ ] Realtime hook on top of `websocket-manager.ts`
-- [ ] README + Next.js example
-- [ ] Tests (below)
+- [x] Extract `QueryCache` from `usePreflight.ts`; port `usePreflight` to it with no behaviour change (existing tests pass unchanged)
+- [x] Port `useCorridor` / `useCorridors` to the cache
+- [x] `@payraider/react/server` entry: `createServerCache`, `prefetch*`, `dehydrate`
+- [x] `<PayRaiderHydrate>` + `getServerSnapshot` + `"use client"` banner
+- [x] `useSuspense*` hooks
+- [x] Realtime hook on top of `websocket-manager.ts`
+- [x] README + Next.js example
+- [x] Tests (below)
 
 ## Test plan
 
-Vitest with `react-dom/server` (already a dev dependency through `react-dom`):
+Vitest with `react-dom/server` (already a dev dependency through `react-dom`), plus a Next.js App Router fixture app:
 
 1. **SSR with prefetched data, no client refetch.** This is the acceptance test. Prefetch with a mocked client, then `renderToString` inside `<PayRaiderHydrate>` and assert that the markup contains the corridor data. Next, `hydrateRoot` on the same markup with a fresh mocked client and assert that `client.corridors.get` was called **0 times** and that there are no hydration-mismatch warnings.
 2. Stale hydrated data (older than `staleTime`) renders immediately, then revalidates exactly once.
@@ -111,10 +137,12 @@ Vitest with `react-dom/server` (already a dev dependency through `react-dom`):
 4. Two components with the same key cause one request.
 5. Two simultaneous server caches don't share data (request isolation).
 6. A realtime event updates every subscriber without an HTTP call, and unmounting releases the socket.
+7. **Next.js fixture app.** `sdk/react/test/fixtures/next-app` renders a corridor page as a Server Component (prefetch + `dehydrate` + `<PayRaiderHydrate>`) with a Suspense boundary around a client component using `useSuspenseCorridor`. The test asserts the server HTML contains the corridor data, that hydrating the same markup produces **no hydration warnings** (console `error`/`warn` spy is empty), and that the fallback is not rendered on the client.
 
 ## Acceptance criteria
 
 - SSR and Suspense supported, as tested above
+- No hydration warnings in the Next.js fixture app
 - No breaking change to existing hook return types
 - CI green (`npm run lint`, `npm test` in `sdk/react`)
 - No new TODOs without a linked issue

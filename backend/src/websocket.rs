@@ -1074,6 +1074,23 @@ pub enum WsMessage {
         /// Last sequence number the client received on each channel.
         /// On reconnect, pass the highest `seq` seen per channel so the server
         /// can replay any messages missed during the disconnect (#2791).
+        ///
+        /// Resume contract (must match `sdk/typescript/src/websocket-manager.ts`):
+        /// - The client sends `{"type":"subscribe","channels":[...],"last_seq":{...}}`
+        ///   on every (re)connect, with `last_seq[channel]` set to the highest
+        ///   `seq` it has already processed for that channel (0/omitted = no replay).
+        /// - The server replays every buffered entry with `seq > last_seq[channel]`
+        ///   as a `replayed` message, in ascending `seq` order, *before* sending
+        ///   `subscription_confirm`.
+        /// - Sequence numbers are 1-based, strictly increasing per channel, and
+        ///   allocated when a message is recorded for replay (see
+        ///   `WsState::record_for_replay`). Live deliveries are wrapped in
+        ///   `sequenced` with the same `seq`, so a client can advance its cursor
+        ///   from either `sequenced` or `replayed` frames.
+        /// - Replay is bounded by the replay buffer window (`WS_REPLAY_BUFFER_SIZE`,
+        ///   default 200). If the client's cursor has fallen out of the window the
+        ///   server replays what it still retains; the client must treat the first
+        ///   replayed `seq` as authoritative and resync if it detects a gap.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         last_seq: Option<std::collections::HashMap<String, u64>>,
     },
@@ -1423,6 +1440,11 @@ async fn handle_socket(
                                     // The buffer is Redis-backed when configured,
                                     // so a client that reconnected to a different
                                     // replica still catches up.
+                                    // Resume contract: replay entries with
+                                    // `seq > last_seq[channel]` in ascending
+                                    // order, before `subscription_confirm`.
+                                    // `last_seq` values of 0 (or absent) mean
+                                    // "no cursor yet" and skip replay.
                                     if let Some(ref seqs) = last_seq {
                                         for ch in &channels {
                                             let after = seqs.get(ch).copied().unwrap_or(0);
@@ -1808,6 +1830,97 @@ mod tests {
         }
         assert_eq!(state.connection_count(), 5);
         assert!(state.try_acquire_connection_permit(ip).is_none());
+    }
+
+    #[tokio::test]
+    async fn test_replay_since_returns_only_missed_messages_in_order() {
+        let state = WsState::new();
+        let channel = "corridor:resume-test";
+
+        let seq1 = state
+            .record_for_replay(
+                channel,
+                WsMessage::Error {
+                    message: "one".to_string(),
+                },
+            )
+            .await;
+        let seq2 = state
+            .record_for_replay(
+                channel,
+                WsMessage::Error {
+                    message: "two".to_string(),
+                },
+            )
+            .await;
+        let seq3 = state
+            .record_for_replay(
+                channel,
+                WsMessage::Error {
+                    message: "three".to_string(),
+                },
+            )
+            .await;
+
+        assert_eq!((seq1, seq2, seq3), (1, 2, 3));
+
+        // A client that saw seq 1 receives exactly seq 2 and 3, in order.
+        let missed = state.replay_since(channel, seq1).await;
+        let seqs: Vec<u64> = missed.iter().map(|e| e.seq).collect();
+        assert_eq!(seqs, vec![seq2, seq3]);
+
+        // Up-to-date client gets nothing.
+        assert!(state.replay_since(channel, seq3).await.is_empty());
+
+        // Cursor beyond the head also yields nothing.
+        assert!(state.replay_since(channel, seq3 + 10).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_replay_buffer_respects_capacity_window() {
+        let state = WsState::new();
+        let channel = "corridor:window-test";
+        let capacity = ws_replay_buffer_size();
+
+        for i in 0..(capacity + 5) {
+            state
+                .record_for_replay(
+                    channel,
+                    WsMessage::Error {
+                        message: format!("msg-{i}"),
+                    },
+                )
+                .await;
+        }
+
+        // Cursor at 0 only sees what the buffer still retains.
+        let retained = state.replay_since(channel, 0).await;
+        assert_eq!(retained.len(), capacity);
+        assert_eq!(retained.first().map(|e| e.seq), Some(6));
+        assert_eq!(retained.last().map(|e| e.seq), Some((capacity + 5) as u64));
+    }
+
+    #[test]
+    fn test_subscribe_last_seq_wire_format() {
+        // The TypeScript manager sends `last_seq` as a map of channel -> seq.
+        let json = r#"{"type":"subscribe","channels":["corridor:a"],"last_seq":{"corridor:a":7}}"#;
+        let msg: WsMessage = serde_json::from_str(json).unwrap();
+        match msg {
+            WsMessage::Subscribe { channels, last_seq } => {
+                assert_eq!(channels, vec!["corridor:a".to_string()]);
+                let seqs = last_seq.expect("last_seq should deserialize");
+                assert_eq!(seqs.get("corridor:a"), Some(&7));
+            }
+            other => panic!("unexpected message: {other:?}"),
+        }
+
+        // Omitting `last_seq` remains valid (fresh connection).
+        let json = r#"{"type":"subscribe","channels":["corridor:a"]}"#;
+        let msg: WsMessage = serde_json::from_str(json).unwrap();
+        match msg {
+            WsMessage::Subscribe { last_seq, .. } => assert!(last_seq.is_none()),
+            other => panic!("unexpected message: {other:?}"),
+        }
     }
 
     #[test]

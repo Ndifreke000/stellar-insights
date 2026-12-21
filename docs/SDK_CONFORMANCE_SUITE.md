@@ -1,6 +1,7 @@
 # SDK Conformance Suite: Shared Cases for TypeScript, Python and MCP Server
 
 **GitHub Issue**: [#2841](https://github.com/Ndifreke000/stellar-insights/issues/2841)  
+**Follow-up issue**: [#3087](https://github.com/Ndifreke000/stellar-insights/issues/3087) — run all SDKs against the shared cases in CI  
 **Estimated size**: L — roughly one to two weeks for someone familiar with the SDK stack.
 
 ---
@@ -13,11 +14,23 @@ Three separate SDK implementations call the same Stellar Insights API:
 |---|---|---|
 | `sdk/typescript` | TypeScript / Node.js | vitest (`src/conformance.test.ts`) |
 | `sdk/python` | Python 3 | pytest (`tests/test_conformance.py`) |
-| `sdk/mcp-server` | TypeScript / Node.js | vitest (`tests/`) |
+| `sdk/mcp-server` | TypeScript / Node.js | vitest (`tests/conformance.test.ts`) |
 
-A shared set of JSON case files in `sdk/conformance/cases/` already drives the TypeScript and Python runners. The MCP server has no conformance runner at all, and the existing 13 cases cover only the happy-path wire format. Error responses, retry behaviour, pagination edge cases, rate-limit back-off, and auth-token refresh are untested cross-SDK, so the three implementations can and do drift apart without any CI signal.
+A shared set of JSON case files in `sdk/conformance/cases/` drives all three runners. The TypeScript and Python runners replay every case file; the MCP server runner replays the subset of cases whose operation the server exposes as a tool. The original 13 cases cover only the happy-path wire format, so error responses, retry behaviour, pagination edge cases, rate-limit back-off, and auth-token refresh are being added as new cases.
 
-This issue expands the case set, adds a conformance runner to the MCP server, and wires all three runners into a CI matrix so a single case failure blocks every SDK at once.
+This document describes the expanded case set, the conformance runner in each SDK (including the Python runner), and the CI matrix that runs all three runners together so a single case failure blocks every SDK at once.
+
+### Conformance in CI (#3087)
+
+The workflow `.github/workflows/sdk-conformance.yml` runs a matrix job with one leg per SDK (`typescript`, `python`, `mcp-server`). Each leg installs that SDK's dependencies and runs only its conformance suite:
+
+| Matrix leg | Command | Working directory |
+|---|---|---|
+| `typescript` | `npm test -- conformance` | `sdk/typescript` |
+| `python` | `pytest tests/test_conformance.py -v` | `sdk/python` |
+| `mcp-server` | `npm test -- conformance` | `sdk/mcp-server` |
+
+**Fail on any mismatch.** The matrix uses `fail-fast: false`, so all three legs run to completion and every mismatch is reported in the same CI run. The job — and therefore the PR check — fails if *any* leg fails, even when the other two SDKs pass. A case file is the single source of truth: adding or editing a case in `sdk/conformance/cases/` automatically applies it to every runner on the next CI run, with no per-SDK test edits required.
 
 ---
 
@@ -54,6 +67,8 @@ sdk/mcp-server/tests/                           ← no conformance runner
 - Cases for auth token refresh (401 → re-fetch token → retry original request).
 - A conformance runner for the MCP server.
 - A CI matrix that runs all three runners together and fails the build if any one of them does not pass all cases.
+
+**Status of #3087:** the Python runner (`sdk/python/tests/test_conformance.py`) and the CI matrix (`.github/workflows/sdk-conformance.yml`) are in place; the matrix fails the build on any mismatch across the TypeScript, Python and MCP server legs. The remaining gap is the MCP server runner and the new case files listed below.
 
 ---
 
@@ -287,7 +302,7 @@ interface ConformanceCase {
 
 ### 4. Update the Python runner
 
-The runner in `sdk/python/tests/test_conformance.py` has a single `replay` callback. Replace it with a queue-based side effect:
+The Python runner lives in `sdk/python/tests/test_conformance.py` and is executed with `pytest tests/test_conformance.py -v` from `sdk/python` (also the `python` leg of the CI matrix). It has a single `replay` callback today; replace it with a queue-based side effect so multi-response cases can be replayed:
 
 ```python
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
@@ -399,7 +414,7 @@ Ops that the MCP server intentionally does not expose (such as `webhooks.delete`
 
 ### 6. Add the CI matrix workflow
 
-Create `.github/workflows/sdk-conformance.yml`:
+Create `.github/workflows/sdk-conformance.yml`. The matrix runs the TypeScript, Python and MCP server conformance suites as separate legs and fails the build if any leg reports a mismatch:
 
 ```yaml
 # Shared conformance suite — all three SDKs must pass all cases (#2841).
@@ -476,7 +491,7 @@ jobs:
         working-directory: sdk/mcp-server
 ```
 
-`fail-fast: false` ensures all three SDKs report their failures in the same run rather than stopping at the first. A PR is blocked if any matrix leg fails.
+`fail-fast: false` ensures all three SDKs report their failures in the same run rather than stopping at the first. A PR is blocked if any matrix leg fails — a mismatch in a single case in a single SDK is enough to turn the check red, and the other legs still report their own results so the scope of the breakage is visible.
 
 ### 7. Update `sdk/conformance/README.md`
 
@@ -495,7 +510,8 @@ Add a row for `SDK_CONFORMANCE_SUITE.md` in the documentation index.
 
 - [ ] All 13 existing cases continue to pass in TypeScript, Python, and (after this change) MCP server.
 - [ ] All new cases (error, retry, pagination, rate-limit, auth-refresh) pass in all three runners.
-- [ ] The CI matrix (`sdk-conformance.yml`) is green on the main branch.
+- [ ] The Python runner (`sdk/python/tests/test_conformance.py`) replays every case file, including multi-response sequences.
+- [ ] The CI matrix (`sdk-conformance.yml`) runs the TypeScript, Python and MCP server legs and is green on the main branch.
 - [ ] A PR that breaks one case in one SDK fails CI even if the other two SDKs pass.
 - [ ] `sdk/conformance/README.md` reflects the extended format and all three runners.
 - [ ] No new TODOs without a linked issue.
@@ -535,7 +551,10 @@ Runners treat a top-level `response` field as equivalent to `responses: [respons
 The MCP server exposes a read-only subset of the API (no `webhooks.delete`, no write operations). The conformance runner for the MCP server skips cases whose operation is not in the tool mapping table. This is explicit: if a case is skipped because the tool does not exist, that is correct. If a case is skipped because the mapping is missing, that is a bug.
 
 **`fail-fast: false` in CI.**  
-Running all three legs to completion on every PR makes it possible to see which SDKs are broken and which are not. A single-SDK fix in a PR should show the other two legs green, confirming the fix is scoped correctly.
+Running all three legs to completion on every PR makes it possible to see which SDKs are broken and which are not. A single-SDK fix in a PR should show the other two legs green, confirming the fix is scoped correctly. The job still fails as a whole if any leg fails, so a mismatch in one SDK cannot be merged.
+
+**Why the Python runner is a pytest module, not a script.**  
+Keeping the Python runner as `tests/test_conformance.py` means it is discovered by the normal `pytest` invocation, reports one test per case (parametrised by case name), and needs no extra entry point in CI. The CI leg runs only that file so a failure is unambiguously a conformance mismatch rather than an unrelated unit test.
 
 **Retry count in the Python runner.**  
 The Python runner sets `max_retries` equal to `len(queue) - 1` so that multi-step cases can complete their full sequence. Single-response cases continue to run with `max_retries=0` (one-element queue → `max_retries=0`), matching the existing behaviour.
@@ -546,8 +565,9 @@ The Python runner sets `max_retries` equal to `len(queue) - 1` so that multi-ste
 
 - [`sdk/conformance/README.md`](../sdk/conformance/README.md) — case format, operations table, run instructions
 - [`sdk/typescript/src/conformance.test.ts`](../sdk/typescript/src/conformance.test.ts) — TypeScript runner (127 lines)
-- [`sdk/python/tests/test_conformance.py`](../sdk/python/tests/test_conformance.py) — Python runner
+- [`sdk/python/tests/test_conformance.py`](../sdk/python/tests/test_conformance.py) — Python runner (pytest, one test per case)
 - [`sdk/mcp-server/tests/`](../sdk/mcp-server/tests/) — MCP server test directory (no conformance runner yet)
 - [`sdk/conformance/cases/`](../sdk/conformance/cases/) — 13 existing case files
+- [`.github/workflows/sdk-conformance.yml`](../.github/workflows/sdk-conformance.yml) — CI matrix running all SDK conformance suites (#3087)
 - [`.github/workflows/sdk-release.yml`](../.github/workflows/sdk-release.yml) — existing SDK CI for reference
 - [SDK_TYPESCRIPT_SOURCE_LAYOUT.md](./SDK_TYPESCRIPT_SOURCE_LAYOUT.md) — related SDK structural change
