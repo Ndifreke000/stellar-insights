@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PayRaider, PayRaiderError } from "./index.js";
-import type { PreflightRequest } from "./types.js";
+import type { PreflightRequest } from "./types/index.js";
 
 const CASES_DIR = fileURLToPath(new URL("../../conformance/cases", import.meta.url));
 const BASE_URL = "https://conformance.test";

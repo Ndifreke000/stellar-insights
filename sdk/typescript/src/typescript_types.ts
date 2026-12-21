@@ -1,5 +1,8 @@
-import type { PayRaiderConfig } from "./types.js";
-import type { TypeScriptTypesParams, TypeScriptTypesResult } from "./types/typescript_types.js";
+import type {
+  PayRaiderConfig,
+  TypeScriptTypesParams,
+  TypeScriptTypesResult,
+} from "./types/index.js";
 import { SDKError } from "./sdk_error.js";
 
 export class TypeScriptTypes {

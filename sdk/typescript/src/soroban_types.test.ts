@@ -9,7 +9,7 @@ import type {
   VoteChoice,
   ParameterAction,
   PublicMetadata,
-} from "./types.js";
+} from "./types/index.js";
 
 describe("Soroban contract types", () => {
   it("GovernanceProposal has correct structure", () => {

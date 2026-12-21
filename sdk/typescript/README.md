@@ -101,6 +101,13 @@ You can verify what will be published with:
 npm pack --dry-run
 ```
 
+## Types
+
+- `src/types/generated.ts` is generated from `docs/openapi.json`. Do not edit it; run `npm run generate:types`.
+- `src/types/index.ts` holds every other public type and re-exports the generated ones. Add new types here, not in a new file.
+
+`src/public_api.test.ts` checks the list of public exports. If you change it on purpose, run `npx vitest run src/public_api.test.ts -u`.
+
 ## Development
 
 ```bash
