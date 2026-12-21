@@ -1,14 +1,15 @@
 import React from 'react';
+import type { NavigatorScreenParams } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useAuthStore } from '@store/authStore';
 import { SplashScreen } from '@components/SplashScreen';
-import { AuthNavigator } from './AuthNavigator';
-import { MainNavigator } from './MainNavigator';
+import { AuthNavigator, type AuthStackParamList } from './AuthNavigator';
+import { MainNavigator, type MainTabParamList } from './MainNavigator';
 import { ErrorScreen } from '../screens/ErrorScreen';
 
 export type RootStackParamList = {
-  Auth: undefined;
-  Main: undefined;
+  Auth: NavigatorScreenParams<AuthStackParamList> | undefined;
+  Main: NavigatorScreenParams<MainTabParamList> | undefined;
   Error: { message: string };
 };
 
