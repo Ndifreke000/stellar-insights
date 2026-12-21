@@ -218,6 +218,28 @@ Some endpoints have stricter limits due to computational cost:
 | `/api/analytics` | 40/min | 100/min |
 | `/api/rpc` | 200/min | 500/min |
 
+### Export Cost Budget
+
+`GET /api/v1/export/corridors` and `GET /api/v1/export/anchors` are charged against
+a daily cost budget per client, on top of the request limits above. Every request
+is charged, including `HEAD`, so do not probe the URL before downloading. A refused
+request is not charged.
+
+Pass `format=csv`, `format=json` or `format=excel` (`xlsx` also works). Responses
+that reach the budget check include:
+
+| Header | Meaning |
+|--------|---------|
+| `X-Cost-Estimate` | Units this export costs |
+| `X-Remaining-Budget` | Units left after this request |
+| `X-Total-Budget` | Full daily budget for your tier |
+| `X-Tier` | Your tier |
+| `X-Budget-Refresh-At` | Unix time when the budget refreshes |
+
+If the budget is too low, the API returns `429` with code `INSUFFICIENT_BUDGET` and
+a `Retry-After` header. The web export dialog shows the cost, the budget left and
+this error.
+
 ### Response Headers
 
 Every API response includes rate limit information in headers:

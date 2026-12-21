@@ -169,12 +169,17 @@ pub async fn export_corridors(
     // Get the cost rate limiter from AppState
     let cost_limiter = app_state.cost_rate_limiter.clone();
 
-    // Check if client has sufficient budget
-    if !cost_limiter
-        .has_sufficient_budget(&client_key, tier, cost_estimate)
+    // Debit the cost up front; refuse the export if the budget can't cover it.
+    let debited = cost_limiter
+        .debit(&client_key, tier, cost_estimate)
         .await
-    {
-        let retry_after = 24 * 3600; // 24 hours until budget refresh
+        .map_err(|e| ApiError::internal("COST_ERROR", format!("Failed to debit cost: {e}")))?;
+    let cost_headers = cost_limiter
+        .get_cost_headers(&client_key, tier, cost_estimate)
+        .await;
+
+    if !debited {
+        let retry_after = (cost_headers.budget_refresh_at - Utc::now().timestamp()).max(1);
 
         let mut headers = HeaderMap::new();
         headers.insert(
@@ -187,10 +192,6 @@ pub async fn export_corridors(
                 .unwrap_or_else(|_| HeaderValue::from_static("86400")),
         );
 
-        let cost_headers = CostHeaders::from_state(
-            &crate::models::cost::ClientCostState::new(0.0, tier),
-            cost_estimate,
-        );
         headers = add_cost_headers(headers, &cost_headers);
 
         let body = serde_json::json!({
@@ -210,14 +211,6 @@ pub async fn export_corridors(
             axum::Json(body),
         )
             .into_response());
-    }
-
-    // Debit the cost from client's budget
-    if let Err(e) = cost_limiter.debit(&client_key, tier, cost_estimate).await {
-        return Err(ApiError::internal(
-            "COST_ERROR",
-            format!("Failed to debit cost: {}", e),
-        ));
     }
 
     let corridors = app_state
@@ -246,10 +239,6 @@ pub async fn export_corridors(
     filtered_corridors.truncate(MAX_EXPORT_ROWS);
 
     let mut headers = HeaderMap::new();
-    let cost_headers = CostHeaders::from_state(
-        &crate::models::cost::ClientCostState::new(0.0, tier),
-        cost_estimate,
-    );
     headers = add_cost_headers(headers, &cost_headers);
 
     match params.format.to_lowercase().as_str() {
@@ -467,12 +456,17 @@ pub async fn export_anchors(
     // Get the cost rate limiter from AppState
     let cost_limiter = app_state.cost_rate_limiter.clone();
 
-    // Check if client has sufficient budget
-    if !cost_limiter
-        .has_sufficient_budget(&client_key, tier, cost_estimate)
+    // Debit the cost up front; refuse the export if the budget can't cover it.
+    let debited = cost_limiter
+        .debit(&client_key, tier, cost_estimate)
         .await
-    {
-        let retry_after = 24 * 3600;
+        .map_err(|e| ApiError::internal("COST_ERROR", format!("Failed to debit cost: {e}")))?;
+    let cost_headers = cost_limiter
+        .get_cost_headers(&client_key, tier, cost_estimate)
+        .await;
+
+    if !debited {
+        let retry_after = (cost_headers.budget_refresh_at - Utc::now().timestamp()).max(1);
 
         let mut headers = HeaderMap::new();
         headers.insert(
@@ -485,10 +479,6 @@ pub async fn export_anchors(
                 .unwrap_or_else(|_| HeaderValue::from_static("86400")),
         );
 
-        let cost_headers = CostHeaders::from_state(
-            &crate::models::cost::ClientCostState::new(0.0, tier),
-            cost_estimate,
-        );
         headers = add_cost_headers(headers, &cost_headers);
 
         let body = serde_json::json!({
@@ -510,14 +500,6 @@ pub async fn export_anchors(
             .into_response());
     }
 
-    // Debit the cost from client's budget
-    if let Err(e) = cost_limiter.debit(&client_key, tier, cost_estimate).await {
-        return Err(ApiError::internal(
-            "COST_ERROR",
-            format!("Failed to debit cost: {}", e),
-        ));
-    }
-
     let anchors = app_state.db.list_anchors(1000, 0).await.map_err(|e| {
         ApiError::internal(
             "DATABASE_ERROR",
@@ -526,10 +508,6 @@ pub async fn export_anchors(
     })?;
 
     let mut headers = HeaderMap::new();
-    let cost_headers = CostHeaders::from_state(
-        &crate::models::cost::ClientCostState::new(0.0, tier),
-        cost_estimate,
-    );
     headers = add_cost_headers(headers, &cost_headers);
 
     match params.format.to_lowercase().as_str() {
