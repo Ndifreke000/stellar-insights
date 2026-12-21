@@ -74,7 +74,7 @@ jobs:
           echo "${{ steps.wasm.outputs.hash }}  ${{ env.CONTRACT_NAME }}.wasm" > wasm-artifacts/SHA256SUMS
 
       - name: Attest WASM build provenance
-        uses: actions/attest-build-provenance@v1
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: wasm-artifacts/${{ env.CONTRACT_NAME }}.wasm
 
