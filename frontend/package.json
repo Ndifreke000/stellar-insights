@@ -21,8 +21,8 @@
     "test:i18n": "vitest run src/__tests__/i18n.test.ts",
     "i18n:coverage": "vitest run src/__tests__/i18n.test.ts --reporter=verbose",
     "audit:lighthouse": "next build && npx --yes @lhci/cli@0.15.x autorun",
-    "generate:api-types": "openapi-typescript ../docs/openapi.json -o src/lib/api/types.ts",
-    "check:api-types": "openapi-typescript ../docs/openapi.json -o src/lib/api/types.ts && git diff --exit-code -- src/lib/api/types.ts"
+    "generate:api-types": "openapi-typescript ../docs/openapi.json -o src/lib/api/openapi.gen.ts",
+    "check:api-types": "openapi-typescript ../docs/openapi.json -o src/lib/api/openapi.gen.ts && git diff --exit-code -- src/lib/api/openapi.gen.ts"
   },
   "dependencies": {
     "@ducanh2912/next-pwa": "10.2.9",

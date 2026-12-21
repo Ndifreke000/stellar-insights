@@ -95,6 +95,8 @@ export function useProgressiveWebApp(): UseProgressiveWebAppReturn {
     if (typeof window === 'undefined') return;
 
     // Check standalone mode
+    // Reads browser-only state after hydration; must run in an effect.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsStandalone(isInstalled());
 
     // Listen for beforeinstallprompt event

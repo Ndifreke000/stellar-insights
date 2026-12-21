@@ -37,8 +37,8 @@ jobs:
       - name: Check generated API types are up to date
         run: |
           npm run generate:api-types
-          if ! git diff --exit-code -- src/lib/api/types.ts; then
-            echo "::error::frontend/src/lib/api/types.ts is out of date. Run 'npm run generate:api-types' in frontend/ and commit the result."
+          if ! git diff --exit-code -- src/lib/api/openapi.gen.ts; then
+            echo "::error::frontend/src/lib/api/openapi.gen.ts is out of date. Run 'npm run generate:api-types' in frontend/ and commit the result."
             exit 1
           fi
 

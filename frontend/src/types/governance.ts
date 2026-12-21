@@ -23,6 +23,10 @@ export interface Proposal {
   votesAgainst: number;
   votesAbstain: number;
   totalVoters: number;
+  /** Minimum total votes required for the proposal to pass (0 = none). */
+  quorum?: number;
+  /** Hash of the on-chain execution transaction, once executed. */
+  executionTxHash?: string | null;
 }
 
 /** Paginated proposal list, as returned by `GET /api/governance/proposals`. */

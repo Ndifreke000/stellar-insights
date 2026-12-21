@@ -1,4 +1,4 @@
-import { getCsrfToken } from './csrf';
+import { getCsrfToken } from './csrf-client';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080';
 

@@ -11,7 +11,7 @@ import { useOfflineStatus } from "@/hooks/useOfflineStatus";
 import { WifiOff, Wifi, ShieldCheck } from "lucide-react";
 import {
   getPreferences,
-  updatePreferences,
+  putPreferences as updatePreferences,
   type UserPreferences,
 } from "@/lib/preferences-api";
 
@@ -133,7 +133,7 @@ export default function SettingsPage() {
               <span>Email notifications</span>
               <input
                 type="checkbox"
-                checked={preferences.emailNotifications}
+                checked={preferences.emailNotifications ?? false}
                 onChange={(e) =>
                   handleToggle("emailNotifications", e.target.checked)
                 }
@@ -144,7 +144,7 @@ export default function SettingsPage() {
               <span>Push notifications</span>
               <input
                 type="checkbox"
-                checked={preferences.pushNotifications}
+                checked={preferences.pushNotifications ?? false}
                 onChange={(e) =>
                   handleToggle("pushNotifications", e.target.checked)
                 }
@@ -155,7 +155,7 @@ export default function SettingsPage() {
               <span>Price alerts</span>
               <input
                 type="checkbox"
-                checked={preferences.priceAlerts}
+                checked={preferences.priceAlerts ?? false}
                 onChange={(e) => handleToggle("priceAlerts", e.target.checked)}
                 className="h-4 w-4"
               />

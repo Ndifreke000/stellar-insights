@@ -41,7 +41,7 @@ async function decodeXdrPreview(
     const data = await res.json();
     return {
       operations: Array.isArray(data.operations) ? data.operations : [],
-      network: data.network ?? config.network ?? "unknown",
+      network: data.network ?? "unknown",
       fee: data.fee ?? "unknown",
       destination: data.destination ?? "unknown",
     };

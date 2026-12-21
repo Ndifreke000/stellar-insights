@@ -20,6 +20,9 @@ export interface UserPreferences {
   default_window?: "24h" | "7d" | "30d" | "90d";
   favorite_corridors: string[];
   updated_at?: string | null;
+  emailNotifications?: boolean;
+  pushNotifications?: boolean;
+  priceAlerts?: boolean;
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;

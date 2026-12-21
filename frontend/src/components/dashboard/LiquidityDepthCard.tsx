@@ -35,7 +35,7 @@ export function LiquidityDepthCard({ data }: LiquidityDepthCardProps) {
             />
             <YAxis />
             <Tooltip
-              labelFormatter={(s) => new Date(s).toLocaleString()}
+              labelFormatter={(s) => new Date(String(s)).toLocaleString()}
             />
             <Legend />
             <Line

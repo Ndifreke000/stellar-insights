@@ -16,7 +16,7 @@ async function fetchKpiPeriods(baseUrl: string): Promise<KpiPeriods | null> {
     if (!res.ok) return null;
     return (await res.json()) as KpiPeriods;
   } catch (error) {
-    logger.warn("Dashboard KPI periods unavailable:", error);
+    logger.warn("Dashboard KPI periods unavailable:", { error: String(error) });
     return null;
   }
 }

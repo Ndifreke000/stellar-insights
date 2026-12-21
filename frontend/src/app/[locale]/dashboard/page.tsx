@@ -313,9 +313,9 @@ export default function DashboardPage() {
       case "settlement-speed":
         return <SettlementSpeedChart data={data.settlement} />;
       case "live-payments":
-        return <LivePaymentsWidget payments={recentPayments} />;
+        return <LivePaymentsWidget payments={recentPayments} connected={corridorsConnected} />;
       case "anomalies":
-        return <AnomaliesWidget corridors={data.corridors} />;
+        return <AnomaliesWidget />;
       case "bookmarks":
         return <BookmarksDashboardWidget />;
       default:
@@ -334,12 +334,13 @@ export default function DashboardPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <WebSocketStatus
-            corridorsConnected={corridorsConnected}
-            corridorsConnecting={corridorsConnecting}
-            corridorAttempts={corridorAttempts}
-            anchorsConnected={anchorsConnected}
-            onReconnectCorridors={reconnectCorridors}
-            onReconnectAnchors={reconnectAnchors}
+            isConnected={corridorsConnected && anchorsConnected}
+            isConnecting={corridorsConnecting}
+            connectionAttempts={corridorAttempts}
+            onReconnect={() => {
+              reconnectCorridors();
+              reconnectAnchors();
+            }}
           />
           <DataRefreshIndicator
             lastUpdated={lastUpdated}
@@ -356,7 +357,7 @@ export default function DashboardPage() {
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <WidgetErrorBoundary widgetId="kpi-success-rate">
           <MetricCard
-            title={t("successRate")}
+            label={t("successRate")}
             value={`${data.kpi.successRate.value}%`}
             trend={data.kpi.successRate.trend}
             trendDirection={data.kpi.successRate.trendDirection}
@@ -364,7 +365,7 @@ export default function DashboardPage() {
         </WidgetErrorBoundary>
         <WidgetErrorBoundary widgetId="kpi-active-corridors">
           <MetricCard
-            title={t("activeCorridors")}
+            label={t("activeCorridors")}
             value={data.kpi.activeCorridors.value}
             trend={data.kpi.activeCorridors.trend}
             trendDirection={data.kpi.activeCorridors.trendDirection}
@@ -372,7 +373,7 @@ export default function DashboardPage() {
         </WidgetErrorBoundary>
         <WidgetErrorBoundary widgetId="kpi-liquidity-depth">
           <MetricCard
-            title={t("liquidityDepth")}
+            label={t("liquidityDepth")}
             value={formatVolume(data.kpi.liquidityDepth.value)}
             trend={data.kpi.liquidityDepth.trend}
             trendDirection={data.kpi.liquidityDepth.trendDirection}
@@ -380,7 +381,7 @@ export default function DashboardPage() {
         </WidgetErrorBoundary>
         <WidgetErrorBoundary widgetId="kpi-settlement-speed">
           <MetricCard
-            title={t("settlementSpeed")}
+            label={t("settlementSpeed")}
             value={`${data.kpi.settlementSpeed.value}s`}
             trend={data.kpi.settlementSpeed.trend}
             trendDirection={data.kpi.settlementSpeed.trendDirection}
@@ -390,12 +391,14 @@ export default function DashboardPage() {
 
       <WidgetProvider definitions={WIDGET_DEFS} storageKey={LAYOUT_STORAGE_KEY}>
         <WidgetGrid
+          definitions={WIDGET_DEFS}
           renderWidget={(id) => (
             <WidgetErrorBoundary widgetId={id}>{renderWidget(id)}</WidgetErrorBoundary>
           )}
         />
         <WidgetCustomizer
-          open={customizerOpen}
+          definitions={WIDGET_DEFS}
+          isOpen={customizerOpen}
           onClose={() => setCustomizerOpen(false)}
         />
       </WidgetProvider>

@@ -9,7 +9,7 @@ backend and the frontend, API types are **generated from the OpenAPI schema**
 instead of being written by hand.
 
 - Source of truth: [`docs/openapi.json`](./openapi.json)
-- Generated output: `frontend/src/lib/api/types.ts`
+- Generated output: `frontend/src/lib/api/openapi.gen.ts`
 - Generator: [`openapi-typescript`](https://github.com/openapi-ts/openapi-typescript)
 
 ## Generating types
@@ -21,17 +21,17 @@ npm run generate:api-types
 ```
 
 This runs `openapi-typescript` against `../docs/openapi.json` and writes the
-result to `src/lib/api/types.ts`. The generated file is committed to the
+result to `src/lib/api/openapi.gen.ts`. The generated file is committed to the
 repository so that type-checking works without running the generator first.
 
-Do **not** edit `frontend/src/lib/api/types.ts` by hand. Any manual change will
+Do **not** edit `frontend/src/lib/api/openapi.gen.ts` by hand. Any manual change will
 be overwritten the next time types are regenerated and will fail the drift
 check in CI.
 
 ## Drift check in CI
 
 The frontend CI workflow regenerates the types and fails if the committed
-`frontend/src/lib/api/types.ts` differs from what the generator produces from
+`frontend/src/lib/api/openapi.gen.ts` differs from what the generator produces from
 `docs/openapi.json`. This guarantees that:
 
 - A backend field change that is reflected in `docs/openapi.json` forces a
@@ -40,18 +40,18 @@ The frontend CI workflow regenerates the types and fails if the committed
   mismatches at compile time instead of at runtime.
 
 To fix a drift failure locally, run `npm run generate:api-types` and commit the
-updated `frontend/src/lib/api/types.ts`.
+updated `frontend/src/lib/api/openapi.gen.ts`.
 
 ## Consuming the generated types
 
-Existing frontend code imports types from `@/lib/api/types`. The generated
-module preserves the exported type surface used by the app (via compatible
-aliases where the OpenAPI schema names differ), so consumers do not need to
-change their imports.
+Hand-written app types live in `@/lib/api/types` (unchanged imports).
+The raw OpenAPI-derived `paths` / `components` types live in
+`@/lib/api/openapi.gen.ts`; import schema types from there
+(`components["schemas"]["..."]`) when wiring new endpoints.
 
 ## Test plan
 
 - Changing a field in the backend schema (and regenerating `docs/openapi.json`)
   causes `npm run type-check` to fail until the frontend is updated.
-- CI fails when `frontend/src/lib/api/types.ts` is out of sync with
+- CI fails when `frontend/src/lib/api/openapi.gen.ts` is out of sync with
   `docs/openapi.json`.

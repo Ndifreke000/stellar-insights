@@ -247,7 +247,7 @@ function TransactionsPageContent() {
           </div>
         ) : (
           <VirtualizedTransactionTable
-            transactions={transactions}
+            rows={transactions}
             sortOrder={sortOrder}
             onSortOrderChange={handleSortOrderChange}
             onLoadMore={handleLoadMore}

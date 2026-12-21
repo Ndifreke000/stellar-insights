@@ -58,11 +58,12 @@ export function ProposalCard({ proposal }: ProposalCardProps) {
   const forPct = totalVotes > 0 ? (proposal.votesFor / totalVotes) * 100 : 0;
   const againstPct =
     totalVotes > 0 ? (proposal.votesAgainst / totalVotes) * 100 : 0;
+  const quorum = proposal.quorum ?? 0;
   const quorumPct =
-    proposal.quorum > 0
-      ? Math.min(100, (totalVotes / proposal.quorum) * 100)
+    quorum > 0
+      ? Math.min(100, (totalVotes / quorum) * 100)
       : 0;
-  const quorumReached = proposal.quorum > 0 && totalVotes >= proposal.quorum;
+  const quorumReached = quorum > 0 && totalVotes >= quorum;
   const txHash = proposal.executionTxHash;
 
   return (
@@ -108,7 +109,7 @@ export function ProposalCard({ proposal }: ProposalCardProps) {
         )}
 
         {/* Quorum progress */}
-        {proposal.quorum > 0 && (
+        {quorum > 0 && (
           <div className="mb-4">
             <div className="h-1.5 w-full rounded-full overflow-hidden bg-white/5">
               <div
