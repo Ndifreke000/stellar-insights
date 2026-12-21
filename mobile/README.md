@@ -256,6 +256,12 @@ Configure Firebase for push notifications:
 - **Token Refresh**: The `onTokenRefresh` listener automatically re-registers new tokens with the backend when Firebase rotates them.
 - **Deregistration on Logout**: When the user signs out (`clearAuthTokens`), the device token is deregistered via `DELETE /api/v1/notifications/devices/:device_token` to prevent alerts from reaching former sessions.
 
+## Accessibility
+
+[`docs/mobile-accessibility.md`](../docs/mobile-accessibility.md) has the rules for labels, text size
+and contrast, the audit results, and the steps for a screen reader check.
+`src/__tests__/accessibilityAudit.test.tsx` checks the rules in CI.
+
 ## Security
 
 ### Threat model

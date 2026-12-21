@@ -14,12 +14,16 @@ import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import { useCorridorsList } from '@hooks/useCorridorsList';
+import { useLargeText } from '@hooks/useLargeText';
 import { CorridorDataSource, CorridorMetrics } from '@app-types/corridor';
 import { CorridorsStackParamList } from '@navigation/MainNavigator';
 
 export interface CorridorsListProps {
   onCorridorPress?: (corridorId: string) => void;
 }
+
+const SAMPLE_DATA_NOTE =
+  'Corridor metrics shown are for preview only and may not reflect live performance.';
 
 type CorridorsListNavigationProp = NativeStackNavigationProp<
   CorridorsStackParamList,
@@ -78,6 +82,7 @@ interface CorridorCardProps {
 }
 
 const CorridorCard: React.FC<CorridorCardProps> = ({ corridor, onPress }) => {
+  const largeText = useLargeText();
   const healthStyles = getHealthStyles(corridor.health_score);
 
   return (
@@ -85,10 +90,10 @@ const CorridorCard: React.FC<CorridorCardProps> = ({ corridor, onPress }) => {
       style={({ pressed }) => [styles.card, pressed && onPress && styles.cardPressed]}
       onPress={onPress ? () => onPress(corridor.id) : undefined}
       accessibilityRole={onPress ? 'button' : 'text'}
-      accessibilityLabel={`${corridor.source_asset} to ${corridor.destination_asset}, ${healthStyles.label}, success rate ${corridor.success_rate.toFixed(1)} percent, health score ${corridor.health_score.toFixed(0)}`}
+      accessibilityLabel={`${corridor.source_asset} to ${corridor.destination_asset}, ${healthStyles.label}, success rate ${corridor.success_rate.toFixed(1)} percent, health score ${corridor.health_score.toFixed(0)}, liquidity ${formatMillions(corridor.liquidity_depth_usd)}, ${corridor.successful_payments.toLocaleString()} of ${corridor.total_attempts.toLocaleString()} payments successful, average latency ${corridor.average_latency_ms.toFixed(0)} milliseconds`}
     >
-      <View style={styles.cardHeader}>
-        <View style={styles.cardTitleBlock}>
+      <View style={[styles.cardHeader, largeText && styles.stacked]}>
+        <View style={!largeText && styles.cardTitleBlock}>
           <Text style={styles.cardTitle}>
             {corridor.source_asset} → {corridor.destination_asset}
           </Text>
@@ -101,16 +106,16 @@ const CorridorCard: React.FC<CorridorCardProps> = ({ corridor, onPress }) => {
         </View>
       </View>
 
-      <View style={styles.metricsRow}>
-        <View style={styles.metricBlock}>
+      <View style={[styles.metricsRow, largeText && styles.stacked]}>
+        <View style={!largeText && styles.metricBlock}>
           <Text style={styles.metricLabel}>Success Rate</Text>
           <Text style={styles.metricValue}>{corridor.success_rate.toFixed(1)}%</Text>
         </View>
-        <View style={styles.metricBlock}>
+        <View style={!largeText && styles.metricBlock}>
           <Text style={styles.metricLabel}>Health</Text>
           <Text style={styles.metricValue}>{corridor.health_score.toFixed(0)}</Text>
         </View>
-        <View style={styles.metricBlock}>
+        <View style={!largeText && styles.metricBlock}>
           <Text style={styles.metricLabel}>Liquidity</Text>
           <Text style={styles.metricValue}>
             {formatMillions(corridor.liquidity_depth_usd)}
@@ -170,13 +175,14 @@ export const CorridorsList: React.FC<CorridorsListProps> = ({ onCorridorPress })
     return (
       <SafeAreaView style={styles.container} edges={['bottom']}>
         <View style={styles.content}>
-          <View
-            style={styles.errorBanner}
-            accessible
-            accessibilityRole="alert"
-            accessibilityLabel={error}
-          >
-            <Text style={styles.errorText}>{error}</Text>
+          <View style={styles.errorBanner}>
+            <Text
+              style={styles.errorText}
+              accessibilityRole="alert"
+              accessibilityLiveRegion="assertive"
+            >
+              {error}
+            </Text>
             <Pressable
               onPress={() => {
                 void refetch();
@@ -232,14 +238,14 @@ export const CorridorsList: React.FC<CorridorsListProps> = ({ onCorridorPress })
                 style={feedbackBanner.container}
                 accessible
                 accessibilityRole="text"
-                accessibilityLabel={warning}
+                accessibilityLiveRegion="polite"
+                accessibilityLabel={
+                  dataSource === 'mock' ? `${warning} ${SAMPLE_DATA_NOTE}` : warning
+                }
               >
                 <Text style={feedbackBanner.text}>{warning}</Text>
                 {dataSource === 'mock' ? (
-                  <Text style={feedbackBanner.text}>
-                    Corridor metrics shown are for preview only and may not reflect
-                    live performance.
-                  </Text>
+                  <Text style={feedbackBanner.text}>{SAMPLE_DATA_NOTE}</Text>
                 ) : null}
               </View>
             ) : null}
@@ -300,7 +306,7 @@ const styles = StyleSheet.create({
   subtitle: {
     marginTop: 4,
     fontSize: 14,
-    color: '#6B7280',
+    color: '#4B5563',
   },
   feedbackBanner: {
     backgroundColor: '#FEF3C7',
@@ -371,6 +377,10 @@ const styles = StyleSheet.create({
     color: '#6B7280',
     fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace' }),
   },
+  stacked: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+  },
   statusBadge: {
     borderRadius: 999,
     paddingHorizontal: 10,
@@ -430,7 +440,7 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 16,
-    color: '#999',
+    color: '#4B5563',
   },
   errorBanner: {
     backgroundColor: '#FEE2E2',
