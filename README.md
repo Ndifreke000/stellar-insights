@@ -73,6 +73,21 @@ cd ../../contracts && cargo test --workspace
 
 The full suite continues to run nightly via `.github/workflows/e2e-nightly.yml`.
 
+## Continuous integration
+
+Pull requests are gated by the following workflows:
+
+- **Backend CI** (`.github/workflows/backend-ci.yml`): runs `cargo fmt --check`, `cargo clippy -- -D warnings`, and `cargo test` in `backend/` on every PR. Cargo dependencies are cached between runs, and the job is configured as a required status check so a failing backend test or lint blocks merge.
+- **SDK CI** (`.github/workflows/sdk-ci.yml`): runs the TypeScript and Python SDK test suites on PRs. SDK releases (`.github/workflows/sdk-release.yml`) are gated on this workflow, so a failing SDK test blocks a release.
+- **Mobile CI** (`.github/workflows/mobile-ci.yml`): runs lint, type-check, and Jest tests for `mobile/` on PRs.
+
+## Kubernetes resilience
+
+The backend deployment (`k8s/backend/deployment.yaml`) is protected against node drains and single-node failures:
+
+- **PodDisruptionBudget:** `k8s/backend/pdb.yaml` keeps at least one backend pod running during voluntary disruptions such as node drains or cluster upgrades.
+- **Anti-affinity:** backend pods use pod anti-affinity so replicas are spread across nodes and zones rather than co-located on a single host.
+
 ## Contributing
 
 See the issue tracker for open tasks. Run `cargo test` in `backend/` before submitting a PR.

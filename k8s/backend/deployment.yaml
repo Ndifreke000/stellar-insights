@@ -369,6 +369,12 @@ spec:
           claimName: payraider-backend-data
       
       # Pod scheduling
+      # Preferred (not required) anti-affinity: the SQLite single-writer
+      # constraint pins replicas to 1 today (see the comment on `replicas`
+      # above), so a required rule would make the pod unschedulable in
+      # single-node clusters. Preferred rules keep the pod schedulable while
+      # still spreading replicas across nodes and zones once the replica
+      # count is raised.
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
@@ -381,6 +387,15 @@ spec:
                   values:
                   - backend
               topologyKey: kubernetes.io/hostname
+          - weight: 50
+            podAffinityTerm:
+              labelSelector:
+                matchExpressions:
+                - key: component
+                  operator: In
+                  values:
+                  - backend
+              topologyKey: topology.kubernetes.io/zone
       
       # Tolerations for node taints
       tolerations:
