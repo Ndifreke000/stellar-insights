@@ -44,7 +44,7 @@
     "@babel/preset-env": "^7.29.20",
     "@babel/runtime": "^7.29.15",
     "@react-native/babel-preset": "^0.88.1",
-    "@react-native/eslint-config": "^0.87.1",
+    "@react-native/eslint-config": "^0.89.1",
     "@react-native/jest-preset": "^0.88.0",
     "@react-native/metro-config": "^0.88.1",
     "@react-native/typescript-config": "^0.88.1",
