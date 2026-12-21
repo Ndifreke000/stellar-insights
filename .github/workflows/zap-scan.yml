@@ -17,7 +17,7 @@ jobs:
       HAS_MAIL: ${{ secrets.MAIL_HOST != '' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Skip when no staging URL is configured
         if: env.HAS_STAGING_URL != 'true'
