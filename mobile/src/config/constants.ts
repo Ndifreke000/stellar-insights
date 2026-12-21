@@ -20,6 +20,14 @@ export const STELLAR_CONFIG = {
   HORIZON_URL: Config.STELLAR_HORIZON_URL || 'https://horizon-testnet.stellar.org',
 } as const;
 
+const sep10HomeDomain = Config.SEP10_HOME_DOMAIN || 'payraider.com';
+
+/** Must match `SEP10_HOME_DOMAIN` and `SEP10_WEB_AUTH_DOMAIN` on the backend. */
+export const SEP10_CONFIG = {
+  HOME_DOMAIN: sep10HomeDomain,
+  WEB_AUTH_DOMAIN: Config.SEP10_WEB_AUTH_DOMAIN || sep10HomeDomain,
+} as const;
+
 export const STORAGE_KEYS = {
   AUTH_TOKEN: '@auth_token',
   REFRESH_TOKEN: '@refresh_token',
@@ -27,6 +35,7 @@ export const STORAGE_KEYS = {
   NETWORK_PREFERENCE: '@network_preference',
   THEME_PREFERENCE: '@theme_preference',
   BIOMETRIC_ENABLED: '@biometric_enabled',
+  SEP10_ACCOUNT: '@sep10_account',
 } as const;
 
 export const CACHE_KEYS = {

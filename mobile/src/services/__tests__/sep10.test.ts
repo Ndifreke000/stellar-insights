@@ -1,12 +1,26 @@
 import {
+  Account,
+  Asset,
+  Keypair,
+  Memo,
+  Operation,
+  TransactionBuilder,
+  WebAuth,
+} from '@stellar/stellar-sdk';
+
+import {
   getServerInfo,
   requestChallenge,
+  signChallenge,
+  signIn,
   verifyChallenge,
   logout,
   Sep10Error,
 } from '../sep10';
 import { apiClient } from '../api';
 import { storeAuthTokens, clearAuthTokens } from '../auth';
+import { withSigningKey } from '../secureKeyStore';
+import { useAppStore } from '@store/appStore';
 
 // ---------------------------------------------------------------------------
 // Mocks
@@ -24,6 +38,9 @@ jest.mock('../auth', () => ({
   clearAuthTokens: jest.fn(),
 }));
 
+jest.mock('../secureKeyStore', () => ({ withSigningKey: jest.fn() }));
+
+const mockWithSigningKey = withSigningKey as jest.Mock;
 const mockGet = apiClient.get as jest.Mock;
 const mockPost = apiClient.post as jest.Mock;
 const mockStore = storeAuthTokens as jest.Mock;
@@ -183,6 +200,176 @@ describe('verifyChallenge', () => {
     const err = await verifyChallenge('expired==').catch(e => e);
     expect(err).toBeInstanceOf(Sep10Error);
     expect(err.status).toBe(401);
+  });
+});
+
+describe('signing a challenge', () => {
+  const TESTNET = 'Test SDF Network ; September 2015';
+  const MAINNET = 'Public Global Stellar Network ; September 2015';
+  const HOME = 'payraider.com';
+  const NOW = 1_800_000_010;
+
+  // Test-only keys made from fixed bytes.
+  const server = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(7) as Buffer);
+  const client = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(9) as Buffer);
+  const other = Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(3) as Buffer);
+
+  // Made by `build_challenge` in backend/src/auth/sep10_simple.rs with the keys
+  // above. Valid from 1800000000 for 300 seconds.
+  const FIXTURE =
+    'AAAAAgAAAADqSmxj4pxSCr71UHsTLsX5lUd2rr6+e5JCHuppFEbSLAAAAMgAAAAAAAAAAAAAAAEAAAAAa0nSAAAAAABrSdMsAAAAAAAAAAIAAAABAAAAAP0XJDhaoMdbZPt4zWAvodmR/ev3axPFjtcC6sg16fYYAAAACgAAABJwYXlyYWlkZXIuY29tIGF1dGgAAAAAAAEAAABAQlFVRkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRgAAAAEAAAAA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iwAAAAKAAAAD3dlYl9hdXRoX2RvbWFpbgAAAAABAAAADXBheXJhaWRlci5jb20AAAAAAAAAAAAAARRG0iwAAABABgK1Xzk4w05OxyolbHnWoxLuCYLKvkSNvpVj6K355jOI6K1htGrVDmV3Wn95uSuyMdK6KZ+OcEZwvRnS8TmHAA==';
+
+  const challenge = (transaction = FIXTURE, network_passphrase = TESTNET) => ({
+    transaction,
+    network_passphrase,
+  });
+  const sign = (c = challenge(), account = client.publicKey()) =>
+    signChallenge(c, account, server.publicKey());
+
+  /** A challenge-shaped transaction signed by the server, with one part changed. */
+  const serverSigned = (sequence: string, operation: ReturnType<typeof Operation.payment>) => {
+    const tx = new TransactionBuilder(new Account(server.publicKey(), sequence), {
+      fee: '100',
+      networkPassphrase: TESTNET,
+      timebounds: { minTime: NOW - 10, maxTime: NOW + 290 },
+      memo: Memo.none(),
+    })
+      .addOperation(operation)
+      .build();
+    tx.sign(server);
+    return tx.toXDR();
+  };
+
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue(NOW * 1000);
+    useAppStore.setState({ network: 'testnet' });
+    mockWithSigningKey.mockImplementation(async use => use(client));
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('signs the backend challenge so that both signatures verify', async () => {
+    const signed = await sign();
+
+    expect(
+      WebAuth.verifyChallengeTxSigners(
+        signed,
+        server.publicKey(),
+        TESTNET,
+        [client.publicKey()],
+        HOME,
+        HOME,
+      ),
+    ).toEqual([client.publicKey()]);
+  });
+
+  // Each of these must fail before the user is asked for biometrics.
+  it.each<[string, () => Promise<string>, RegExp]>([
+    ['the server reports another network', () => sign(challenge(FIXTURE, MAINNET)), /different Stellar network/],
+    [
+      'the app is on another network than the one signed for',
+      () => {
+        useAppStore.setState({ network: 'mainnet' });
+        return sign(challenge(FIXTURE, MAINNET));
+      },
+      /not signed by server/,
+    ],
+    ['it was signed by another server', () => signChallenge(challenge(), client.publicKey(), other.publicKey()), /source account/],
+    ['it was issued to another account', () => sign(challenge(), other.publicKey()), /different account/],
+    [
+      'it has expired',
+      () => {
+        jest.spyOn(Date, 'now').mockReturnValue((NOW + 3600) * 1000);
+        return sign();
+      },
+      /expired/,
+    ],
+    [
+      'it is for another home domain',
+      () =>
+        sign(
+          challenge(
+            WebAuth.buildChallengeTx(server, client.publicKey(), 'evil.example', 300, TESTNET, HOME),
+          ),
+        ),
+      /home domain/,
+    ],
+    [
+      'it is a payment in disguise',
+      () =>
+        sign(
+          challenge(
+            serverSigned(
+              '-1',
+              Operation.payment({
+                source: client.publicKey(),
+                destination: other.publicKey(),
+                asset: Asset.native(),
+                amount: '100',
+              }),
+            ),
+          ),
+        ),
+      /manageData/,
+    ],
+    [
+      'it could be submitted to the network',
+      () =>
+        sign(
+          challenge(
+            serverSigned(
+              '41',
+              Operation.manageData({
+                source: client.publicKey(),
+                name: `${HOME} auth`,
+                value: 'x'.repeat(64),
+              }),
+            ),
+          ),
+        ),
+      /sequence number should be zero/,
+    ],
+    ['it is not a transaction', () => sign(challenge('not-xdr')), /unable to deserialize/],
+  ])('refuses without prompting when %s', async (_name, run, message) => {
+    const error = await run().catch(e => e);
+
+    expect(error).toBeInstanceOf(Sep10Error);
+    expect(error.message).toMatch(message);
+    expect(mockWithSigningKey).not.toHaveBeenCalled();
+  });
+
+  it('refuses to sign with a key for another account', async () => {
+    mockWithSigningKey.mockImplementation(async use => use(other));
+    await expect(sign()).rejects.toThrow(/different account/);
+  });
+
+  it('signs in: requests, signs, verifies and stores the session', async () => {
+    mockGet.mockResolvedValue({ ...SERVER_INFO, signing_key: server.publicKey() });
+    mockPost.mockResolvedValueOnce(challenge()).mockResolvedValueOnce(VERIFICATION_RESPONSE);
+
+    await expect(signIn(client.publicKey())).resolves.toEqual(VERIFICATION_RESPONSE);
+
+    expect(mockPost).toHaveBeenNthCalledWith(1, '/api/sep10/auth', {
+      account: client.publicKey(),
+      home_domain: HOME,
+    });
+    expect(mockPost).toHaveBeenNthCalledWith(2, '/api/sep10/verify', {
+      transaction: await sign(),
+    });
+    expect(mockStore).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing to /verify when the user cancels the prompt', async () => {
+    mockGet.mockResolvedValue({ ...SERVER_INFO, signing_key: server.publicKey() });
+    mockPost.mockResolvedValueOnce(challenge());
+    mockWithSigningKey.mockRejectedValue(new Error('User canceled'));
+
+    await expect(signIn(client.publicKey())).rejects.toThrow('User canceled');
+
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockStore).not.toHaveBeenCalled();
   });
 });
 

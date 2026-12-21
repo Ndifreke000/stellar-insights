@@ -67,7 +67,7 @@ If you encounter issues, see the Troubleshooting section below. If you fix an is
 | `npm run type-check` | ✅ Passing | 0 TypeScript errors |
 | `npm test` | ✅ Passing | All unit tests green |
 | `npm run lint` | ⚠️ Crashes | `eslint-plugin-prettier@4` / Prettier v3 API mismatch — tracked separately |
-| SEP-10 authentication ([SEP-10](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0010.md)) | ✅ Implemented | Challenge/response flow in `services/sep10.ts` |
+| SEP-10 authentication ([SEP-10](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0010.md)) | ✅ Implemented | Checks, signs and verifies the XDR challenge in `services/sep10.ts`. The key is stored in `services/secureKeyStore.ts` |
 | Token persistence | ✅ Secure | Uses `react-native-keychain` (hardware-backed Keystore/Keychain) — **no** AsyncStorage for secrets |
 | Biometric auth | ✅ Implemented | `services/biometricService.ts` |
 | Network switching (testnet ↔ mainnet) | ✅ Working | Settings → Current Network |
@@ -128,6 +128,10 @@ cp .env.example .env
 # Edit .env with your configuration
 ```
 
+For Stellar (SEP-10) sign-in, set `SEP10_HOME_DOMAIN` to the same value as on the
+backend. If the backend sets `SEP10_WEB_AUTH_DOMAIN`, set that too. The app refuses
+to sign a challenge for any other domain or network.
+
 4. Run the app:
 
 ```bash
@@ -159,6 +163,7 @@ mobile/
 │   │   ├── database.ts       # Placeholder local DB (SQLite migration pending)
 │   │   ├── initialization.ts # App boot sequence
 │   │   ├── biometricService.ts # Biometric availability + prompt
+│   │   ├── secureKeyStore.ts # Stellar signing key, protected by biometrics
 │   │   └── sep10.ts          # SEP-10 challenge/response authentication
 │   ├── store/            # State management (Zustand)
 │   ├── hooks/            # Custom React hooks

@@ -13,25 +13,19 @@
  * ## Usage
  *
  * ```ts
- * // 1. Get server info (optional — useful to display network to the user)
- * const info = await sep10.getServerInfo();
+ * // Once: save the user's Stellar key behind biometrics
+ * const account = await storeSigningSeed('S...');
  *
- * // 2. Request a challenge for the user's Stellar account
- * const challenge = await sep10.requestChallenge({
- *   account: 'G...',
- *   home_domain: 'payraider.com',
- * });
+ * // Full sign-in: request, check, sign and verify a challenge
+ * await sep10.signIn(account);
  *
- * // 3. Sign challenge.transaction with the account's private key (app-specific)
- * const signedTransaction = myWallet.sign(challenge.transaction);
- *
- * // 4. Verify the signed challenge — the backend returns a session token
- * const session = await sep10.verifyChallenge(signedTransaction);
- * // session.token is now stored via storeAuthTokens and the auth store is updated
- *
- * // 5. On logout
+ * // On logout
  * await sep10.logout();
  * ```
+ *
+ * `signIn` runs `getServerInfo`, `requestChallenge`, `signChallenge` and
+ * `verifyChallenge`. The challenge is fully checked before the user sees a
+ * biometric prompt, so a bad server cannot get a payment signed.
  *
  * ## Integration with the auth store
  * `verifyChallenge` converts the SEP-10 session token into an `AuthTokens`
@@ -39,8 +33,14 @@
  * `auth.ts` persistence layer.
  */
 
+import { TransactionBuilder, WebAuth } from '@stellar/stellar-sdk';
+
+import { SEP10_CONFIG } from '@config/constants';
+import { NETWORKS } from '@config/network';
+import { useAppStore } from '@store/appStore';
 import { apiClient } from './api';
 import { storeAuthTokens, clearAuthTokens } from './auth';
+import { withSigningKey } from './secureKeyStore';
 import type { AuthTokens } from '@app-types/index';
 import { logger } from '@utils/logger';
 
@@ -62,7 +62,7 @@ export interface Sep10ChallengeRequest {
 
 /** Response from `POST /api/sep10/auth`. */
 export interface Sep10ChallengeResponse {
-  /** Base64-encoded challenge transaction (XDR or simplified JSON-in-base64). */
+  /** Challenge transaction as a base64 XDR envelope, signed by the server. */
   transaction: string;
   /** Stellar network passphrase used by the server. */
   network_passphrase: string;
@@ -148,14 +148,104 @@ export async function requestChallenge(
 }
 
 /**
+ * Check that a challenge is safe to sign.
+ *
+ * The transaction must be for the network selected in the app, signed by the
+ * server, inside its time bounds, have sequence number 0 (so it can never be
+ * submitted), contain only `manageData` operations, and be issued to `account`
+ * for our home domain.
+ *
+ * @throws {@link Sep10Error} when any check fails.
+ */
+export function validateChallenge(
+  challenge: Sep10ChallengeResponse,
+  account: string,
+  serverSigningKey: string,
+): void {
+  const expected = currentNetworkPassphrase();
+  if (challenge.network_passphrase !== expected) {
+    throw new Sep10Error(
+      'The server is on a different Stellar network than the one selected in the app.',
+    );
+  }
+
+  let clientAccount: string;
+  try {
+    // Uses our own passphrase, never the server's: a signature made for another
+    // network does not verify here.
+    ({ clientAccountID: clientAccount } = WebAuth.readChallengeTx(
+      challenge.transaction,
+      serverSigningKey,
+      expected,
+      SEP10_CONFIG.HOME_DOMAIN,
+      SEP10_CONFIG.WEB_AUTH_DOMAIN,
+    ));
+  } catch (error) {
+    throw normaliseSep10Error(error, 'The sign-in challenge is not valid');
+  }
+
+  if (clientAccount !== account) {
+    throw new Sep10Error('The sign-in challenge was issued to a different account.');
+  }
+}
+
+/**
+ * Check a challenge, unlock the stored key with biometrics and sign.
+ *
+ * @returns The signed challenge as base64 XDR, ready for {@link verifyChallenge}.
+ * @throws {@link Sep10Error} when the challenge is unsafe, the user cancels, or
+ * the stored key belongs to another account.
+ */
+export async function signChallenge(
+  challenge: Sep10ChallengeResponse,
+  account: string,
+  serverSigningKey: string,
+): Promise<string> {
+  validateChallenge(challenge, account, serverSigningKey);
+
+  try {
+    return await withSigningKey(key => {
+      if (key.publicKey() !== account) {
+        throw new Sep10Error('The saved Stellar key belongs to a different account.');
+      }
+      const transaction = TransactionBuilder.fromXDR(
+        challenge.transaction,
+        currentNetworkPassphrase(),
+      );
+      transaction.sign(key);
+      return transaction.toXDR();
+    });
+  } catch (error) {
+    throw normaliseSep10Error(error, 'Could not sign the challenge');
+  }
+}
+
+/**
+ * Sign in with the Stellar key saved on this device.
+ *
+ * @param account - Public key returned by `storeSigningSeed`.
+ * @throws {@link Sep10Error} when any step fails. Nothing is stored in that case.
+ */
+export async function signIn(account: string): Promise<Sep10VerificationResponse> {
+  const info = await getServerInfo();
+  const challenge = await requestChallenge({
+    account,
+    home_domain: SEP10_CONFIG.HOME_DOMAIN,
+  });
+  const signed = await signChallenge(challenge, account, info.signing_key);
+  return verifyChallenge(signed);
+}
+
+/**
  * Submit a signed challenge transaction to the server and obtain a session token.
  *
  * On success:
  *  - Converts the session token into an `AuthTokens` object.
  *  - Persists the tokens via `storeAuthTokens` (react-native-keychain).
- *  - Updates the auth store (`isAuthenticated: true`, tokens set).
+ *  - Sets the tokens in the auth store. The caller sets the user, which is what
+ *    marks the app as signed in.
  *
- * @param signedTransaction - Base64-encoded signed challenge (XDR or JSON-in-base64).
+ * @param signedTransaction - Base64 XDR of the challenge with the client's signature added.
  * @returns The raw {@link Sep10VerificationResponse} (token + expires_in).
  * @throws {@link Sep10Error} on signature verification failure, expiry, or network error.
  */
@@ -219,6 +309,11 @@ export async function logout(): Promise<void> {
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
+
+/** Passphrase of the network selected in the app. */
+function currentNetworkPassphrase(): string {
+  return NETWORKS[useAppStore.getState().network].networkPassphrase;
+}
 
 /**
  * Normalise any thrown value into a {@link Sep10Error}.

@@ -5,6 +5,8 @@ import { apiClient } from '@services/api';
 import { getToken, saveToken } from '@services/auth';
 import { useBiometricAuthentication } from '@hooks/useBiometricAuthentication';
 import type { BiometricType } from '@services/biometricService';
+import { getSigningAccount, storeSigningSeed } from '@services/secureKeyStore';
+import { signIn as signInWithSep10 } from '@services/sep10';
 import { useAuthStore } from '@store/authStore';
 import { AuthTokens, User } from '@app-types/index';
 
@@ -52,6 +54,15 @@ export interface UseLoginScreenReturn {
   /** Whether the biometric availability probe is still running. */
   biometricLoading: boolean;
   handleBiometricLogin: () => Promise<void>;
+  /** Public key of the Stellar account saved on this device, if any. */
+  stellarAccount: string | null;
+  /** Secret key typed by the user. Cleared as soon as it is submitted. */
+  stellarSecret: string;
+  setStellarSecret: (value: string) => void;
+  /** Sign in with the saved Stellar key. */
+  handleStellarLogin: () => Promise<void>;
+  /** Save the typed Stellar key on this device, then sign in with it. */
+  handleStellarKeySubmit: () => Promise<void>;
 }
 
 /**
@@ -167,6 +178,16 @@ export function useLoginScreen(
     setShowPassword(prev => !prev);
   }, []);
 
+  const [stellarAccount, setStellarAccount] = useState<string | null>(
+    getSigningAccount,
+  );
+  const [stellarSecret, setStellarSecretState] = useState('');
+
+  const setStellarSecret = useCallback((value: string) => {
+    setStellarSecretState(value);
+    setFormError(null);
+  }, []);
+
   const [hasStoredToken, setHasStoredToken] = useState(false);
   const biometrics = useBiometricAuthentication();
 
@@ -222,6 +243,48 @@ export function useLoginScreen(
     useAuthStore.setState({ isAuthenticated: true });
     onLoginSuccess?.();
   }, [biometrics, biometricLabel, onLoginSuccess]);
+
+  const runStellarLogin = useCallback(
+    async (getAccount: () => Promise<string>) => {
+      setFormError(null);
+      setLoading(true);
+      try {
+        const account = await getAccount();
+        await signInWithSep10(account);
+        useAuthStore.getState().setUser({
+          id: account,
+          publicKey: account,
+          createdAt: new Date().toISOString(),
+        });
+        onLoginSuccess?.();
+      } catch (error) {
+        setFormError(
+          error instanceof Error && error.message
+            ? error.message
+            : 'Something went wrong. Please try again.',
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [onLoginSuccess],
+  );
+
+  const handleStellarLogin = useCallback(async () => {
+    if (stellarAccount) {
+      await runStellarLogin(async () => stellarAccount);
+    }
+  }, [runStellarLogin, stellarAccount]);
+
+  const handleStellarKeySubmit = useCallback(async () => {
+    // Do not keep the secret in state longer than needed.
+    setStellarSecretState('');
+    await runStellarLogin(async () => {
+      const account = await storeSigningSeed(stellarSecret);
+      setStellarAccount(account);
+      return account;
+    });
+  }, [runStellarLogin, stellarSecret]);
 
   const handleSubmit = useCallback(async () => {
     const errors: LoginFieldErrors = {
@@ -281,5 +344,10 @@ export function useLoginScreen(
     biometricLabel,
     biometricLoading: biometrics.isLoading,
     handleBiometricLogin,
+    stellarAccount,
+    stellarSecret,
+    setStellarSecret,
+    handleStellarLogin,
+    handleStellarKeySubmit,
   };
 }
