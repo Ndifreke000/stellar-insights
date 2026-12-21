@@ -29395,30 +29395,50 @@ function connectionKey(key) {
 }
 function backoffDelay(attempt) {
   const exp = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** attempt);
-  return Math.floor(Math.random() * exp);
+  const jittered = Math.floor(Math.random() * exp);
+  return Math.max(1, jittered);
 }
-function buildUrl(key, sinceSeq) {
-  const wsUrl = key.rpcUrl.replace(/^http/, "ws");
-  if (sinceSeq <= 0) return wsUrl;
-  const sep = wsUrl.includes("?") ? "&" : "?";
-  return `${wsUrl}${sep}since_seq=${sinceSeq}`;
+function buildUrl(key) {
+  return key.rpcUrl.replace(/^http/, "ws");
+}
+function buildResumeMessage(sinceSeq) {
+  return JSON.stringify({ type: "resume", since_seq: sinceSeq });
+}
+function extractSeq(parsed) {
+  if (!parsed || typeof parsed !== "object") return null;
+  const record2 = parsed;
+  if (typeof record2.seq === "number" && Number.isFinite(record2.seq)) {
+    return record2.seq;
+  }
+  if (record2.payload && typeof record2.payload === "object") {
+    const nested = record2.payload.seq;
+    if (typeof nested === "number" && Number.isFinite(nested)) {
+      return nested;
+    }
+  }
+  return null;
 }
 function dispatch(conn, parsed) {
-  if (parsed && typeof parsed === "object" && "seq" in parsed) {
-    const seq = parsed.seq;
-    if (typeof seq === "number" && seq > conn.lastSeq) {
-      conn.lastSeq = seq;
-    }
+  const seq = extractSeq(parsed);
+  if (seq !== null) {
+    if (seq <= conn.lastSeq) return;
+    conn.lastSeq = seq;
   }
   for (const h of conn.handlers) {
     h(parsed);
   }
 }
 function connect(k, key, conn) {
-  const ws = new WebSocket(buildUrl(key, conn.lastSeq));
+  const ws = new WebSocket(buildUrl(key));
   conn.ws = ws;
   ws.onopen = () => {
     conn.reconnectAttempts = 0;
+    if (conn.lastSeq > 0) {
+      try {
+        ws.send(buildResumeMessage(conn.lastSeq));
+      } catch {
+      }
+    }
   };
   ws.onmessage = (event) => {
     let parsed;
@@ -29435,6 +29455,8 @@ function connect(k, key, conn) {
       return;
     }
     scheduleReconnect(k, key, conn);
+  };
+  ws.onerror = () => {
   };
 }
 function scheduleReconnect(k, key, conn) {
