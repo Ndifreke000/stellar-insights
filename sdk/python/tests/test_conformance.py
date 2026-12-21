@@ -88,4 +88,6 @@ async def test_conformance(case: Dict[str, Any]):
         assert got == expected["error"], f"{name}: error"
     else:
         assert error is None, f"{name}: unexpected error {error!r}"
+        if hasattr(result, "model_dump"):
+            result = result.model_dump(mode="json", exclude_unset=True)
         assert result == expected["result"], f"{name}: result"
