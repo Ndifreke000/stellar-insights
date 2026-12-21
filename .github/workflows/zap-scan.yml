@@ -71,7 +71,7 @@ jobs:
 
       - name: Optional email notification for ZAP
         if: env.HAS_MAIL == 'true' && steps.parse.outputs.alerts != '' && steps.parse.outputs.alerts != '0'
-        uses: dawidd6/action-send-mail@v3
+        uses: dawidd6/action-send-mail@v24
         with:
           server_address: ${{ secrets.MAIL_HOST }}
           server_port: ${{ secrets.MAIL_PORT }}
