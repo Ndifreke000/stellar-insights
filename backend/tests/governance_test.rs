@@ -28,9 +28,7 @@ use payraider_backend::auth::sep10_simple::Sep10Service;
 use payraider_backend::auth::Sep10User;
 use payraider_backend::cache::{CacheConfig, CacheManager};
 use payraider_backend::database::Database;
-use payraider_backend::services::governance::{
-    GovernanceService, ProposalResponse,
-};
+use payraider_backend::services::governance::{GovernanceService, ProposalResponse};
 use serde_json::Value;
 use sqlx::sqlite::SqlitePoolOptions;
 use sqlx::SqlitePool;
@@ -160,7 +158,9 @@ fn make_request(title: &str) -> CreateProposalRequest {
         title: title.to_string(),
         description: Some("test proposal".to_string()),
         proposal_type: Some("parameter_change".to_string()),
-        target_contract: Some("CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM".to_string()),
+        target_contract: Some(
+            "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM".to_string(),
+        ),
         new_wasm_hash: None,
     }
 }
@@ -191,7 +191,9 @@ async fn create_active_proposal(
     creator: &str,
     title: &str,
 ) -> Result<ProposalResponse> {
-    let proposal = service.create_proposal(creator, make_request(title)).await?;
+    let proposal = service
+        .create_proposal(creator, make_request(title))
+        .await?;
     service
         .activate_proposal(&proposal.id, 3600)
         .await
@@ -217,12 +219,10 @@ async fn test_create_activate_vote_tally_lifecycle() -> Result<()> {
     assert_eq!(created.votes_for, 0);
 
     // Votes are rejected while the proposal is still a draft.
-    assert!(
-        service
-            .cast_vote(&created.id, ADDR_B, vote_request("for"))
-            .await
-            .is_err()
-    );
+    assert!(service
+        .cast_vote(&created.id, ADDR_B, vote_request("for"))
+        .await
+        .is_err());
 
     let active = service.activate_proposal(&created.id, 3600).await?;
     assert_eq!(active.status, "active");
@@ -251,9 +251,7 @@ async fn test_create_activate_vote_tally_lifecycle() -> Result<()> {
     assert!(votes.iter().any(|v| v.voter_address == ADDR_A));
 
     assert!(service.has_voted(&created.id, ADDR_A).await?);
-    assert!(!service
-        .has_voted(&created.id, "GUNKNOWN")
-        .await?);
+    assert!(!service.has_voted(&created.id, "GUNKNOWN").await?);
 
     let listed = service.list_proposals(Some("active"), 10, 0).await?;
     assert_eq!(listed.total, 1);
@@ -336,7 +334,10 @@ async fn test_execute_and_expire_close_voting() -> Result<()> {
         .is_err());
 
     // Unknown proposal id errors rather than silently succeeding.
-    assert!(service.update_status("missing-id", "executed").await.is_err());
+    assert!(service
+        .update_status("missing-id", "executed")
+        .await
+        .is_err());
     assert!(service.get_proposal("missing-id").await.is_err());
 
     Ok(())
@@ -394,7 +395,10 @@ async fn test_chain_tally_uses_latest_vote_per_voter() -> Result<()> {
     let (for_votes, against_votes, abstain_votes) = service
         .compute_tallies_from_chain_events(&proposal.id)
         .await?;
-    assert_eq!(for_votes, 3, "'yes' aliases to for; X's latest vote is against");
+    assert_eq!(
+        for_votes, 3,
+        "'yes' aliases to for; X's latest vote is against"
+    );
     assert_eq!(against_votes, 5);
     assert_eq!(abstain_votes, 0);
 
@@ -553,11 +557,8 @@ async fn test_api_read_handlers_and_error_mapping() -> Result<()> {
         .await?;
 
     // GET proposal: 200 with cache-age header.
-    let response = governance::get_proposal(
-        State(service.clone()),
-        Path(created.id.clone()),
-    )
-    .await?;
+    let response =
+        governance::get_proposal(State(service.clone()), Path(created.id.clone())).await?;
     assert_eq!(response.status(), StatusCode::OK);
     assert!(response
         .headers()
@@ -618,11 +619,8 @@ async fn test_api_read_handlers_and_error_mapping() -> Result<()> {
     assert_eq!(body.as_array().expect("comments array").len(), 1);
 
     // Reconcile + discrepancy endpoints.
-    let response = governance::reconcile_proposal(
-        State(service.clone()),
-        Path(created.id.clone()),
-    )
-    .await?;
+    let response =
+        governance::reconcile_proposal(State(service.clone()), Path(created.id.clone())).await?;
     assert_eq!(response.status(), StatusCode::OK);
     let body = response_json(response).await;
     assert_eq!(body["is_reconciled"], true);
@@ -663,11 +661,7 @@ async fn request(app: &Router, method: &str, uri: &str, body: &str) -> StatusCod
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .expect("request");
-    app.clone()
-        .oneshot(req)
-        .await
-        .expect("oneshot")
-        .status()
+    app.clone().oneshot(req).await.expect("oneshot").status()
 }
 
 #[tokio::test]
@@ -686,9 +680,21 @@ async fn test_mutating_endpoints_reject_unauthenticated_calls() -> Result<()> {
     // bearer tokens are rejected before the handler runs.
     for (method, uri, body) in [
         ("POST", "/proposals", r#"{"title":"x"}"#),
-        ("PUT", &format!("/proposals/{pid}/activate"), r#"{"voting_duration_secs":60}"#),
-        ("POST", &format!("/proposals/{pid}/vote"), r#"{"choice":"for"}"#),
-        ("POST", &format!("/proposals/{pid}/comments"), r#"{"content":"hi"}"#),
+        (
+            "PUT",
+            &format!("/proposals/{pid}/activate"),
+            r#"{"voting_duration_secs":60}"#,
+        ),
+        (
+            "POST",
+            &format!("/proposals/{pid}/vote"),
+            r#"{"choice":"for"}"#,
+        ),
+        (
+            "POST",
+            &format!("/proposals/{pid}/comments"),
+            r#"{"content":"hi"}"#,
+        ),
         ("POST", &format!("/proposals/{pid}/refresh"), "{}"),
     ] {
         assert_eq!(
@@ -722,8 +728,13 @@ async fn test_mutating_endpoints_reject_unauthenticated_calls() -> Result<()> {
         StatusCode::OK
     );
     assert_eq!(
-        request(&app, "GET", &format!("/proposals/{pid}/has-voted/{ADDR_B}"), "")
-            .await,
+        request(
+            &app,
+            "GET",
+            &format!("/proposals/{pid}/has-voted/{ADDR_B}"),
+            ""
+        )
+        .await,
         StatusCode::OK
     );
     assert_eq!(

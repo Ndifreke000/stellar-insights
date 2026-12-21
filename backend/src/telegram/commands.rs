@@ -261,11 +261,7 @@ impl CommandHandler {
     }
 
     /// /subscribe <G-address>  — issue a challenge for account ownership.
-    async fn handle_subscribe_with_account(
-        &self,
-        chat_id: i64,
-        stellar_account: &str,
-    ) -> String {
+    async fn handle_subscribe_with_account(&self, chat_id: i64, stellar_account: &str) -> String {
         let account = stellar_account.trim();
         if account.is_empty() {
             return formatter::escape_markdown(
@@ -274,7 +270,9 @@ impl CommandHandler {
         }
         // Basic Stellar G-address sanity check (56 chars, starts with G).
         if account.len() != 56 || !account.starts_with('G') {
-            return formatter::escape_markdown("Invalid Stellar address. It must be 56 characters and start with G.");
+            return formatter::escape_markdown(
+                "Invalid Stellar address. It must be 56 characters and start with G.",
+            );
         }
 
         match self.subscriptions.issue_challenge(chat_id, account).await {

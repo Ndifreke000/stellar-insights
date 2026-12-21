@@ -177,7 +177,10 @@ impl Sep10Service {
         let memo = request
             .memo
             .as_deref()
-            .map(|m| m.parse::<u64>().map_err(|_| anyhow!("memo must be an ID (u64) memo")))
+            .map(|m| {
+                m.parse::<u64>()
+                    .map_err(|_| anyhow!("memo must be an ID (u64) memo"))
+            })
             .transpose()?;
 
         let client_domain_key = match request.client_domain.as_deref() {
@@ -405,7 +408,9 @@ fn account_id_bytes(account: &str) -> Result<[u8; 32]> {
 }
 
 fn account_strkey(key: &[u8; 32]) -> String {
-    stellar_strkey::ed25519::PublicKey(*key).to_string().to_string()
+    stellar_strkey::ed25519::PublicKey(*key)
+        .to_string()
+        .to_string()
 }
 
 fn muxed(key: [u8; 32]) -> stellar_xdr::curr::MuxedAccount {
@@ -549,9 +554,7 @@ pub fn build_challenge(p: &ChallengeParams<'_>) -> Result<(String, String)> {
             max_time: TimePoint(p.now + p.expiry_seconds),
         }),
         memo: p.memo.map_or(Memo::None, Memo::Id),
-        operations: ops
-            .try_into()
-            .map_err(|_| anyhow!("too many operations"))?,
+        operations: ops.try_into().map_err(|_| anyhow!("too many operations"))?,
         ext: TransactionExt::V0,
     };
     let hash = challenge_tx_hash(&tx, p.network_passphrase)?;
@@ -627,7 +630,9 @@ pub fn parse_challenge(
     let tx = &env.tx;
 
     if muxed_key(&tx.source_account) != Some(server) {
-        return Err(anyhow!("Challenge source account is not the server account"));
+        return Err(anyhow!(
+            "Challenge source account is not the server account"
+        ));
     }
     if tx.seq_num.0 != 0 {
         return Err(anyhow!("Challenge sequence number must be 0"));
@@ -675,9 +680,8 @@ pub fn parse_challenge(
         }
         match name {
             "client_domain" => {
-                client_domain = Some(
-                    String::from_utf8(value).map_err(|_| anyhow!("Invalid client_domain"))?,
-                );
+                client_domain =
+                    Some(String::from_utf8(value).map_err(|_| anyhow!("Invalid client_domain"))?);
                 client_domain_key = Some(source);
             }
             _ if source != server => {
@@ -695,7 +699,11 @@ pub fn parse_challenge(
     }
 
     let hash = challenge_tx_hash(tx, network_passphrase)?;
-    if !env.signatures.iter().any(|s| signature_matches(&server, &hash, s)) {
+    if !env
+        .signatures
+        .iter()
+        .any(|s| signature_matches(&server, &hash, s))
+    {
         return Err(anyhow!(
             "Challenge is not signed by the server for this network"
         ));
@@ -728,14 +736,22 @@ impl ParsedChallenge {
     /// `client_domain` challenge also needs the wallet's SIGNING_KEY.
     pub fn verify_client_signatures(&self, signers: Option<&AccountSigners>) -> Result<()> {
         if let Some(key) = self.client_domain_key {
-            if !self.signatures.iter().any(|s| signature_matches(&key, &self.hash, s)) {
+            if !self
+                .signatures
+                .iter()
+                .any(|s| signature_matches(&key, &self.hash, s))
+            {
                 return Err(anyhow!("client_domain signature verification failed"));
             }
         }
 
         let signed_by = |account: &str| -> bool {
             account_id_bytes(account)
-                .map(|k| self.signatures.iter().any(|s| signature_matches(&k, &self.hash, s)))
+                .map(|k| {
+                    self.signatures
+                        .iter()
+                        .any(|s| signature_matches(&k, &self.hash, s))
+                })
                 .unwrap_or(false)
         };
 
@@ -798,7 +814,10 @@ async fn load_account_signers(horizon_url: &str, account: &str) -> Result<Option
         return Ok(None);
     }
     if !resp.status().is_success() {
-        return Err(anyhow!("Horizon returned {} loading account", resp.status()));
+        return Err(anyhow!(
+            "Horizon returned {} loading account",
+            resp.status()
+        ));
     }
     let acct: HorizonAccount = resp
         .json()
@@ -992,10 +1011,15 @@ mod tests {
         let secret = stellar_strkey::ed25519::PrivateKey(server_key.to_bytes())
             .to_string()
             .to_string();
-        Sep10Service::new(server_account, TESTNET.into(), HOME.into(), Arc::new(RwLock::new(None)))
-            .unwrap()
-            .with_signing_secret(&secret)
-            .unwrap()
+        Sep10Service::new(
+            server_account,
+            TESTNET.into(),
+            HOME.into(),
+            Arc::new(RwLock::new(None)),
+        )
+        .unwrap()
+        .with_signing_secret(&secret)
+        .unwrap()
     }
 
     fn challenge_for(client: &str, now: u64) -> String {
@@ -1025,7 +1049,9 @@ mod tests {
         let mut sigs = env.signatures.to_vec();
         sigs.push(decorated_signature(key, &hash).unwrap());
         env.signatures = sigs.try_into().unwrap();
-        TransactionEnvelope::Tx(env).to_xdr_base64(Limits::none()).unwrap()
+        TransactionEnvelope::Tx(env)
+            .to_xdr_base64(Limits::none())
+            .unwrap()
     }
 
     fn parse(xdr: &str, now: u64) -> Result<ParsedChallenge> {
@@ -1045,7 +1071,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.network_passphrase, TESTNET);
-        assert_eq!(challenge_client_account(&response.transaction), Some(client));
+        assert_eq!(
+            challenge_client_account(&response.transaction),
+            Some(client)
+        );
         let now = Utc::now().timestamp() as u64;
         let parsed = parse(&response.transaction, now).unwrap();
         assert_eq!(parsed.nonce.len(), 64);
@@ -1058,7 +1087,9 @@ mod tests {
         let (client, _) = account_and_key(7);
         let env = decode_challenge_envelope(&challenge_for(&client, 1_000)).unwrap();
         assert_eq!(env.tx.seq_num.0, 0);
-        assert!(matches!(env.tx.cond, Preconditions::Time(ref tb) if tb.min_time.0 == 1_000 && tb.max_time.0 == 1_300));
+        assert!(
+            matches!(env.tx.cond, Preconditions::Time(ref tb) if tb.min_time.0 == 1_000 && tb.max_time.0 == 1_300)
+        );
         let names: Vec<String> = env
             .tx
             .operations
@@ -1070,7 +1101,13 @@ mod tests {
                 _ => panic!("non-ManageData op"),
             })
             .collect();
-        assert_eq!(names, vec!["example.com auth".to_string(), "web_auth_domain".to_string()]);
+        assert_eq!(
+            names,
+            vec![
+                "example.com auth".to_string(),
+                "web_auth_domain".to_string()
+            ]
+        );
     }
 
     #[test]
@@ -1113,7 +1150,10 @@ mod tests {
         .is_err());
         // Client signing for the wrong network does not count either.
         let wrong = wallet_sign(&challenge_for(&client, 1_000), &key, "Other Network");
-        assert!(parse(&wrong, 1_100).unwrap().verify_client_signatures(None).is_err());
+        assert!(parse(&wrong, 1_100)
+            .unwrap()
+            .verify_client_signatures(None)
+            .is_err());
     }
 
     #[test]
@@ -1200,7 +1240,10 @@ mod tests {
             client_domain: None,
             memo: None,
         };
-        assert!(service_with_key().generate_challenge(request).await.is_err());
+        assert!(service_with_key()
+            .generate_challenge(request)
+            .await
+            .is_err());
     }
 
     #[tokio::test]
@@ -1212,6 +1255,9 @@ mod tests {
             client_domain: None,
             memo: None,
         };
-        assert!(service_with_key().generate_challenge(request).await.is_err());
+        assert!(service_with_key()
+            .generate_challenge(request)
+            .await
+            .is_err());
     }
 }

@@ -85,7 +85,10 @@ async fn finds_anchors_assets_and_corridors() {
     let (status, body) = get(&app, "/api/search?q=zebra").await;
     assert_eq!(status, StatusCode::OK);
     let results = body["results"].as_array().unwrap();
-    let types: Vec<&str> = results.iter().map(|r| r["type"].as_str().unwrap()).collect();
+    let types: Vec<&str> = results
+        .iter()
+        .map(|r| r["type"].as_str().unwrap())
+        .collect();
     assert!(types.contains(&"anchor"));
     assert!(types.contains(&"asset"));
     assert!(types.contains(&"corridor"));
@@ -136,7 +139,10 @@ async fn like_wildcards_are_literal() {
 #[tokio::test]
 async fn rejects_bad_input() {
     let (app, _pool) = app().await;
-    assert_eq!(get(&app, "/api/search?q=z").await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        get(&app, "/api/search?q=z").await.0,
+        StatusCode::BAD_REQUEST
+    );
     assert_eq!(
         get(&app, "/api/search?q=zebra&types=wallet").await.0,
         StatusCode::BAD_REQUEST

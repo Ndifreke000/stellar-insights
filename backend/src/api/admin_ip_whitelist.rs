@@ -246,7 +246,11 @@ fn entry_covers(entry: &str, ip: IpAddr) -> bool {
 /// True when deleting `removing` would empty the allowlist, or would drop the
 /// caller's own access with no other entry still covering their IP. When the
 /// caller's IP is unknown only the empty-list rule applies.
-pub(crate) fn removal_locks_out(entries: &[String], removing: &str, caller: Option<IpAddr>) -> bool {
+pub(crate) fn removal_locks_out(
+    entries: &[String],
+    removing: &str,
+    caller: Option<IpAddr>,
+) -> bool {
     let remaining: Vec<&String> = entries.iter().filter(|e| e.as_str() != removing).collect();
     if remaining.is_empty() {
         return true;
@@ -332,13 +336,21 @@ mod tests {
     #[test]
     fn removing_own_ip_is_rejected() {
         let entries = list(&["203.0.113.7", "198.51.100.50"]);
-        assert!(removal_locks_out(&entries, "203.0.113.7", ip("203.0.113.7")));
+        assert!(removal_locks_out(
+            &entries,
+            "203.0.113.7",
+            ip("203.0.113.7")
+        ));
     }
 
     #[test]
     fn removing_own_ip_is_allowed_when_a_cidr_still_covers_it() {
         let entries = list(&["203.0.113.7", "203.0.113.0/24"]);
-        assert!(!removal_locks_out(&entries, "203.0.113.7", ip("203.0.113.7")));
+        assert!(!removal_locks_out(
+            &entries,
+            "203.0.113.7",
+            ip("203.0.113.7")
+        ));
     }
 
     #[test]
@@ -350,13 +362,21 @@ mod tests {
     #[test]
     fn removing_someone_elses_entry_is_allowed() {
         let entries = list(&["203.0.113.7", "198.51.100.50"]);
-        assert!(!removal_locks_out(&entries, "198.51.100.50", ip("203.0.113.7")));
+        assert!(!removal_locks_out(
+            &entries,
+            "198.51.100.50",
+            ip("203.0.113.7")
+        ));
     }
 
     #[test]
     fn removing_the_last_entry_is_rejected_even_for_unknown_caller() {
         assert!(removal_locks_out(&list(&["127.0.0.1"]), "127.0.0.1", None));
-        assert!(removal_locks_out(&list(&["127.0.0.1"]), "127.0.0.1", ip("8.8.8.8")));
+        assert!(removal_locks_out(
+            &list(&["127.0.0.1"]),
+            "127.0.0.1",
+            ip("8.8.8.8")
+        ));
     }
 
     #[test]
@@ -368,7 +388,11 @@ mod tests {
     #[test]
     fn ipv6_caller_is_matched() {
         let entries = list(&["2001:db8::/32", "127.0.0.1"]);
-        assert!(removal_locks_out(&entries, "2001:db8::/32", ip("2001:db8::1")));
+        assert!(removal_locks_out(
+            &entries,
+            "2001:db8::/32",
+            ip("2001:db8::1")
+        ));
     }
 
     #[test]

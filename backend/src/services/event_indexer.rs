@@ -620,12 +620,11 @@ impl EventIndexer {
 
     /// Ledger checkpoint written by the batch-index methods, if any.
     pub async fn backfill_checkpoint(&self) -> Result<Option<u64>> {
-        let row: Option<i64> = sqlx::query_scalar(
-            "SELECT current_ledger FROM backfill_state WHERE id = 'default'",
-        )
-        .fetch_optional(self.db.pool())
-        .await
-        .context("Failed to read backfill checkpoint")?;
+        let row: Option<i64> =
+            sqlx::query_scalar("SELECT current_ledger FROM backfill_state WHERE id = 'default'")
+                .fetch_optional(self.db.pool())
+                .await
+                .context("Failed to read backfill checkpoint")?;
         Ok(row.and_then(|v| u64::try_from(v).ok()))
     }
 
@@ -695,9 +694,9 @@ impl EventIndexer {
     }
 
     /// Query events with filters and cursor-based pagination (#2915).
-    /// 
+    ///
     /// Enforces a maximum page size of 1000 events to prevent memory exhaustion.
-    /// When `cursor` is provided, pagination uses (ledger, id) for stable, 
+    /// When `cursor` is provided, pagination uses (ledger, id) for stable,
     /// consistent results even when new events are inserted.
     pub async fn query_events(&self, query: EventQuery) -> Result<Vec<IndexedEvent>> {
         debug!("Querying events with filters: {:?}", query);
@@ -859,12 +858,14 @@ impl EventIndexer {
         let has_next = events.len() > limit as usize;
         events.truncate(limit as usize);
 
-        let next_cursor = has_next.then(|| {
-            events.last().map(|event| EventCursor {
-                ledger: event.ledger,
-                id: event.id.clone(),
+        let next_cursor = has_next
+            .then(|| {
+                events.last().map(|event| EventCursor {
+                    ledger: event.ledger,
+                    id: event.id.clone(),
+                })
             })
-        }).flatten();
+            .flatten();
 
         Ok((events, next_cursor))
     }
@@ -1829,7 +1830,11 @@ mod tests {
         let mut unique = seen.clone();
         unique.sort();
         unique.dedup();
-        assert_eq!(unique.len(), seen.len(), "cursor walk must not repeat events");
+        assert_eq!(
+            unique.len(),
+            seen.len(),
+            "cursor walk must not repeat events"
+        );
         Ok(())
     }
 

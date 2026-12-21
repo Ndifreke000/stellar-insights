@@ -352,10 +352,7 @@ impl ContractService {
         let result = execute_with_retry(&policy, |attempt, fee_stroops, refresh_seq| async move {
             debug!(
                 attempt,
-                fee_stroops,
-                refresh_seq,
-                epoch,
-                "Executing contract snapshot submission attempt"
+                fee_stroops, refresh_seq, epoch, "Executing contract snapshot submission attempt"
             );
             self.try_submit_snapshot(hash, epoch).await
         })
@@ -366,10 +363,7 @@ impl ContractService {
                 "✓ Successfully submitted snapshot for epoch {} (tx: {}, ledger: {})",
                 epoch, res.transaction_hash, res.ledger
             ),
-            Err(e) => error!(
-                "✗ Failed to submit snapshot for epoch {}: {}",
-                epoch, e
-            ),
+            Err(e) => error!("✗ Failed to submit snapshot for epoch {}: {}", epoch, e),
         }
 
         result

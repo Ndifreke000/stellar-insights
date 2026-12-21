@@ -123,8 +123,12 @@ impl EventSource for SorobanRpcEventSource {
         let filters = json!([{ "type": "contract", "contractIds": [self.contract_id] }]);
         // `startLedger` and `pagination.cursor` are mutually exclusive.
         let params = match cursor {
-            Some(c) => json!({ "filters": filters, "pagination": { "cursor": c, "limit": PAGE_LIMIT } }),
-            None => json!({ "startLedger": start_ledger, "filters": filters, "pagination": { "limit": PAGE_LIMIT } }),
+            Some(c) => {
+                json!({ "filters": filters, "pagination": { "cursor": c, "limit": PAGE_LIMIT } })
+            }
+            None => {
+                json!({ "startLedger": start_ledger, "filters": filters, "pagination": { "limit": PAGE_LIMIT } })
+            }
         };
         let body: serde_json::Value = self
             .client
@@ -173,7 +177,9 @@ fn decode_scval(b64: &str) -> Option<ScVal> {
 
 fn scval_symbol(v: &ScVal) -> Option<String> {
     match v {
-        ScVal::Symbol(sym) => std::str::from_utf8(sym.0.as_slice()).ok().map(str::to_string),
+        ScVal::Symbol(sym) => std::str::from_utf8(sym.0.as_slice())
+            .ok()
+            .map(str::to_string),
         ScVal::String(s) => std::str::from_utf8(s.0.as_slice()).ok().map(str::to_string),
         _ => None,
     }
@@ -208,8 +214,14 @@ fn scval_hex(v: &ScVal) -> Option<String> {
 /// The TOID's low 12 bits are the operation index.
 fn event_position(id: &str) -> (u32, u32) {
     let mut parts = id.splitn(2, '-');
-    let toid = parts.next().and_then(|p| p.parse::<u64>().ok()).unwrap_or(0);
-    let event_index = parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+    let toid = parts
+        .next()
+        .and_then(|p| p.parse::<u64>().ok())
+        .unwrap_or(0);
+    let event_index = parts
+        .next()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(0);
     ((toid & 0xfff) as u32, event_index)
 }
 
@@ -326,7 +338,11 @@ pub(crate) async fn sync_events<S: EventSource>(
 /// Compare a snapshot event's on-chain hash with the stored snapshot for its
 /// epoch and record the result on both rows. Leaves the event `pending` when
 /// no snapshot is stored for the epoch yet.
-async fn verify_snapshot_event(db: &Database, indexer: &EventIndexer, ev: &IndexedEvent) -> Result<()> {
+async fn verify_snapshot_event(
+    db: &Database,
+    indexer: &EventIndexer,
+    ev: &IndexedEvent,
+) -> Result<()> {
     let (Some(epoch), Some(on_chain)) = (ev.epoch, ev.hash.as_deref()) else {
         return Ok(());
     };
@@ -338,7 +354,10 @@ async fn verify_snapshot_event(db: &Database, indexer: &EventIndexer, ev: &Index
     .await
     .context("Failed to load snapshot for verification")?;
     let Some(Some(stored)) = stored else {
-        debug!(epoch, "no stored snapshot for epoch yet; leaving event pending");
+        debug!(
+            epoch,
+            "no stored snapshot for epoch yet; leaving event pending"
+        );
         return Ok(());
     };
     let verified = stored.eq_ignore_ascii_case(on_chain);
@@ -477,7 +496,14 @@ impl ContractEventListenerJob {
             },
         };
 
-        match sync_events(source, event_indexer, &listener_config.contract_id, start_ledger).await {
+        match sync_events(
+            source,
+            event_indexer,
+            &listener_config.contract_id,
+            start_ledger,
+        )
+        .await
+        {
             Ok((outcome, snapshots)) => {
                 for ev in &snapshots {
                     if let Err(e) = verify_snapshot_event(&self.db, event_indexer, ev).await {
@@ -490,7 +516,9 @@ impl ContractEventListenerJob {
                 self.state
                     .latest_ledger
                     .store(outcome.latest_ledger, Ordering::Relaxed);
-                self.state.checkpoint.store(outcome.checkpoint, Ordering::Relaxed);
+                self.state
+                    .checkpoint
+                    .store(outcome.checkpoint, Ordering::Relaxed);
                 *self
                     .state
                     .last_error
@@ -655,9 +683,7 @@ mod tests {
     }
 
     use std::collections::VecDeque;
-    use stellar_xdr::curr::{
-        ScBytes, ScMap, ScMapEntry, ScSymbol, StringM, WriteXdr,
-    };
+    use stellar_xdr::curr::{ScBytes, ScMap, ScMapEntry, ScSymbol, StringM, WriteXdr};
 
     fn sym(s: &str) -> ScVal {
         ScVal::Symbol(ScSymbol(StringM::try_from(s).unwrap()))
@@ -667,12 +693,18 @@ mod tests {
         // Keys are already in sorted order, as Soroban requires.
         let value = ScVal::Map(Some(ScMap(
             vec![
-                ScMapEntry { key: sym("epoch"), val: ScVal::U64(epoch) },
+                ScMapEntry {
+                    key: sym("epoch"),
+                    val: ScVal::U64(epoch),
+                },
                 ScMapEntry {
                     key: sym("hash"),
                     val: ScVal::Bytes(ScBytes(hash.to_vec().try_into().unwrap())),
                 },
-                ScMapEntry { key: sym("timestamp"), val: ScVal::U64(1_700_000_000) },
+                ScMapEntry {
+                    key: sym("timestamp"),
+                    val: ScVal::U64(1_700_000_000),
+                },
             ]
             .try_into()
             .unwrap(),
@@ -706,12 +738,17 @@ mod tests {
 
     impl EventSource for MockRpc {
         async fn get_events(&self, start: u64, cursor: Option<&str>) -> Result<RpcEventsPage> {
-            self.calls.lock().unwrap().push((start, cursor.map(str::to_string)));
-            self.pages
+            self.calls
                 .lock()
                 .unwrap()
-                .pop_front()
-                .unwrap_or_else(|| Ok(RpcEventsPage { events: vec![], latest_ledger: 0, cursor: None }))
+                .push((start, cursor.map(str::to_string)));
+            self.pages.lock().unwrap().pop_front().unwrap_or_else(|| {
+                Ok(RpcEventsPage {
+                    events: vec![],
+                    latest_ledger: 0,
+                    cursor: None,
+                })
+            })
         }
 
         async fn latest_ledger(&self) -> Result<u64> {
@@ -721,9 +758,20 @@ mod tests {
 
     fn full_page(first_ledger: u64, cursor: &str) -> RpcEventsPage {
         let events = (0..PAGE_LIMIT as u64)
-            .map(|i| snapshot_event(&format!("{:019}-{:010}", (first_ledger + i) << 32, 0), first_ledger + i, i, [1; 32]))
+            .map(|i| {
+                snapshot_event(
+                    &format!("{:019}-{:010}", (first_ledger + i) << 32, 0),
+                    first_ledger + i,
+                    i,
+                    [1; 32],
+                )
+            })
             .collect();
-        RpcEventsPage { events, latest_ledger: 500, cursor: Some(cursor.to_string()) }
+        RpcEventsPage {
+            events,
+            latest_ledger: 500,
+            cursor: Some(cursor.to_string()),
+        }
     }
 
     #[test]
@@ -742,7 +790,12 @@ mod tests {
         let db = setup_contract_event_db().await;
         let indexer = EventIndexer::new(db.clone());
         let last = RpcEventsPage {
-            events: vec![snapshot_event("0000000000000000999-0000000000", 450, 999, [2; 32])],
+            events: vec![snapshot_event(
+                "0000000000000000999-0000000000",
+                450,
+                999,
+                [2; 32],
+            )],
             latest_ledger: 500,
             cursor: Some("c2".into()),
         };
@@ -751,7 +804,10 @@ mod tests {
         let (outcome, _) = sync_events(&rpc, &indexer, "CTEST", 100).await.unwrap();
         assert_eq!(outcome.processed, PAGE_LIMIT as u64 + 1);
         assert_eq!(outcome.checkpoint, 500);
-        assert_eq!(indexer.get_event_stats().await.unwrap().total_events, PAGE_LIMIT as i64 + 1);
+        assert_eq!(
+            indexer.get_event_stats().await.unwrap().total_events,
+            PAGE_LIMIT as i64 + 1
+        );
         let calls = rpc.calls.lock().unwrap().clone();
         assert_eq!(calls, vec![(100, None), (100, Some("c1".to_string()))]);
     }
@@ -761,7 +817,12 @@ mod tests {
         let db = setup_contract_event_db().await;
         let indexer = EventIndexer::new(db.clone());
         let page = || RpcEventsPage {
-            events: vec![snapshot_event("0000000000000000001-0000000000", 120, 1, [3; 32])],
+            events: vec![snapshot_event(
+                "0000000000000000001-0000000000",
+                120,
+                1,
+                [3; 32],
+            )],
             latest_ledger: 120,
             cursor: None,
         };
@@ -797,15 +858,34 @@ mod tests {
         };
 
         let rpc = MockRpc::new(vec![Err(anyhow::anyhow!("rpc down"))]);
-        assert!(job.check_for_missed_events(&rpc, &indexer, &cfg).await.is_err());
-        assert!(job.get_stats().await.unwrap().last_error.unwrap().contains("rpc down"));
+        assert!(job
+            .check_for_missed_events(&rpc, &indexer, &cfg)
+            .await
+            .is_err());
+        assert!(job
+            .get_stats()
+            .await
+            .unwrap()
+            .last_error
+            .unwrap()
+            .contains("rpc down"));
 
         let rpc = MockRpc::new(vec![Ok(RpcEventsPage {
-            events: vec![snapshot_event("0000000000000000005-0000000000", 110, 5, [4; 32])],
+            events: vec![snapshot_event(
+                "0000000000000000005-0000000000",
+                110,
+                5,
+                [4; 32],
+            )],
             latest_ledger: 130,
             cursor: None,
         })]);
-        assert_eq!(job.check_for_missed_events(&rpc, &indexer, &cfg).await.unwrap(), 1);
+        assert_eq!(
+            job.check_for_missed_events(&rpc, &indexer, &cfg)
+                .await
+                .unwrap(),
+            1
+        );
         let stats = job.get_stats().await.unwrap();
         assert_eq!(stats.processed_total, 1);
         assert_eq!(stats.rpc_latest_ledger, 130);

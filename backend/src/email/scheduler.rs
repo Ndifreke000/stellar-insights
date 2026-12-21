@@ -78,7 +78,11 @@ pub fn idempotency_key(recipient: &str, template: &str, period: &str) -> String 
 #[must_use]
 pub fn period_window(period: &str, now: chrono::DateTime<Utc>) -> String {
     match period {
-        "Weekly" => format!("Weekly:{}-W{:02}", now.iso_week().year(), now.iso_week().week()),
+        "Weekly" => format!(
+            "Weekly:{}-W{:02}",
+            now.iso_week().year(),
+            now.iso_week().week()
+        ),
         "Monthly" => format!("Monthly:{}-{:02}", now.year(), now.month()),
         other => format!("{}:{}", other, now.format("%Y-%m-%d")),
     }
@@ -87,10 +91,14 @@ pub fn period_window(period: &str, now: chrono::DateTime<Utc>) -> String {
 /// Build the one-click unsubscribe URL for a recipient.
 #[must_use]
 pub fn unsubscribe_url(recipient: &str) -> String {
-    let base = std::env::var("PUBLIC_BASE_URL")
-        .unwrap_or_else(|_| "http://localhost:8080".to_string());
+    let base =
+        std::env::var("PUBLIC_BASE_URL").unwrap_or_else(|_| "http://localhost:8080".to_string());
     let token = sign_unsubscribe_token(recipient);
-    format!("{}/api/v1/email/unsubscribe?token={}", base.trim_end_matches('/'), token)
+    format!(
+        "{}/api/v1/email/unsubscribe?token={}",
+        base.trim_end_matches('/'),
+        token
+    )
 }
 
 /// Sign an unsubscribe token for `recipient` using HMAC-SHA256.
@@ -100,11 +108,16 @@ pub fn sign_unsubscribe_token(recipient: &str) -> String {
     use sha2::Sha256;
 
     let secret = unsubscribe_secret();
-    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes())
-        .expect("HMAC accepts any key length");
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key length");
     mac.update(recipient.as_bytes());
     let sig = hex::encode(mac.finalize().into_bytes());
-    format!("{}:{}:{}", hex::encode(recipient.as_bytes()), sig, recipient.len())
+    format!(
+        "{}:{}:{}",
+        hex::encode(recipient.as_bytes()),
+        sig,
+        recipient.len()
+    )
 }
 
 /// Verify an unsubscribe token and return the recipient it was issued for.
@@ -221,7 +234,10 @@ impl DigestScheduler {
                 &html,
                 &[
                     ("List-Unsubscribe", format!("<{}>", unsubscribe)),
-                    ("List-Unsubscribe-Post", "List-Unsubscribe=One-Click".to_string()),
+                    (
+                        "List-Unsubscribe-Post",
+                        "List-Unsubscribe=One-Click".to_string(),
+                    ),
                 ],
             ) {
                 Ok(()) => sent += 1,
@@ -351,7 +367,10 @@ mod tests {
     #[test]
     fn test_period_window_changes_across_weeks() {
         let w1 = period_window("Weekly", Utc.with_ymd_and_hms(2024, 6, 3, 9, 0, 0).unwrap());
-        let w2 = period_window("Weekly", Utc.with_ymd_and_hms(2024, 6, 10, 9, 0, 0).unwrap());
+        let w2 = period_window(
+            "Weekly",
+            Utc.with_ymd_and_hms(2024, 6, 10, 9, 0, 0).unwrap(),
+        );
         assert_ne!(w1, w2);
         assert!(w1.starts_with("Weekly:"));
     }

@@ -50,9 +50,8 @@ pub fn validate_corridor_key(key: &str) -> Result<(), &'static str> {
         let (Some(code), Some(issuer), None) = (parts.next(), parts.next(), parts.next()) else {
             return Err("asset format must be 'CODE:ISSUER'");
         };
-        let code_ok = !code.is_empty()
-            && code.len() <= 12
-            && code.chars().all(|c| c.is_ascii_alphanumeric());
+        let code_ok =
+            !code.is_empty() && code.len() <= 12 && code.chars().all(|c| c.is_ascii_alphanumeric());
         let issuer_ok = !issuer.is_empty()
             && issuer.len() <= 64
             && issuer.chars().all(|c| c.is_ascii_alphanumeric());
@@ -203,16 +202,26 @@ pub async fn load_hourly(
     Ok(rows
         .into_iter()
         .filter_map(|(key, bucket, total, ok, failed, volume, latency, depth)| {
-            let hour = DateTime::parse_from_rfc3339(&bucket).ok()?.with_timezone(&Utc);
+            let hour = DateTime::parse_from_rfc3339(&bucket)
+                .ok()?
+                .with_timezone(&Utc);
             Some(HourlyRow {
                 corridor_key: key,
                 hour,
                 total_transactions: total.max(0),
                 successful_transactions: ok.max(0),
                 failed_transactions: failed.max(0),
-                volume_usd: if volume.is_finite() { volume.max(0.0) } else { 0.0 },
+                volume_usd: if volume.is_finite() {
+                    volume.max(0.0)
+                } else {
+                    0.0
+                },
                 avg_settlement_latency_ms: latency.filter(|l| l.is_finite() && *l >= 0.0),
-                liquidity_depth_usd: if depth.is_finite() { depth.max(0.0) } else { 0.0 },
+                liquidity_depth_usd: if depth.is_finite() {
+                    depth.max(0.0)
+                } else {
+                    0.0
+                },
             })
         })
         .collect())
@@ -408,7 +417,10 @@ pub(crate) mod tests {
     #[test]
     fn window_and_bucket_parsing() {
         assert_eq!(Window::parse(None, Window::Week).unwrap(), Window::Week);
-        assert_eq!(Window::parse(Some("30d"), Window::Week).unwrap(), Window::Month);
+        assert_eq!(
+            Window::parse(Some("30d"), Window::Week).unwrap(),
+            Window::Month
+        );
         assert!(Window::parse(Some("1y"), Window::Week).is_err());
         assert_eq!(Window::Month.default_bucket(), Bucket::Day);
         assert!(Bucket::parse(Some("minute"), Bucket::Hour).is_err());
@@ -421,7 +433,12 @@ pub(crate) mod tests {
         a.avg_settlement_latency_ms = Some(1000.0);
         let mut b = row(t0 + Duration::hours(2), 30, 0, 300.0);
         b.avg_settlement_latency_ms = Some(2000.0);
-        let series = bucketize(&[a.clone(), b.clone()], Bucket::Hour, t0, t0 + Duration::hours(4));
+        let series = bucketize(
+            &[a.clone(), b.clone()],
+            Bucket::Hour,
+            t0,
+            t0 + Duration::hours(4),
+        );
         assert_eq!(series.len(), 4);
         assert_eq!(series[1].total_transactions, 0);
         assert_eq!(series[1].success_rate, None);

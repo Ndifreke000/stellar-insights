@@ -84,7 +84,8 @@ pub fn series_csv(corridor_key: &str, series: &[SeriesPoint]) -> anyhow::Result<
             p.liquidity_depth_usd.to_string(),
         ])?;
     }
-    Ok(w.into_inner().map_err(|e| anyhow::anyhow!("csv flush: {e}"))?)
+    Ok(w.into_inner()
+        .map_err(|e| anyhow::anyhow!("csv flush: {e}"))?)
 }
 
 /// File name safe for `Content-Disposition`: corridor codes only.

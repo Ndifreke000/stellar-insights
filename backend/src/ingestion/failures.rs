@@ -575,7 +575,12 @@ mod tests {
 
     #[test]
     fn all_liquidity_failure_codes_are_flagged() {
-        for code in [C::TooFewOffers, C::OverSendmax, C::UnderDestmin, C::OfferCrossSelf] {
+        for code in [
+            C::TooFewOffers,
+            C::OverSendmax,
+            C::UnderDestmin,
+            C::OfferCrossSelf,
+        ] {
             assert!(
                 code.is_liquidity_failure(),
                 "{code:?} should be a liquidity failure"

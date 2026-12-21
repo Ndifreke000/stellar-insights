@@ -50,7 +50,12 @@ fn token(user: &str) -> String {
     .unwrap()
 }
 
-async fn call(app: &Router, method: &str, user: Option<&str>, body: Option<Value>) -> (StatusCode, Value) {
+async fn call(
+    app: &Router,
+    method: &str,
+    user: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
     let mut req = Request::builder()
         .method(method)
         .uri("/users/me/preferences");
@@ -67,13 +72,19 @@ async fn call(app: &Router, method: &str, user: Option<&str>, body: Option<Value
     let resp = app.clone().oneshot(req).await.unwrap();
     let status = resp.status();
     let bytes = to_bytes(resp.into_body(), 1 << 20).await.unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 #[tokio::test]
 async fn requires_a_token() {
     let app = app().await;
-    assert_eq!(call(&app, "GET", None, None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        call(&app, "GET", None, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
     assert_eq!(
         call(&app, "PUT", None, Some(json!({}))).await.0,
         StatusCode::UNAUTHORIZED
@@ -112,7 +123,13 @@ async fn defaults_then_round_trip_per_user() {
     assert_eq!(other["dashboard_layout"], json!([]));
 
     // PUT replaces the whole document.
-    let (status, _) = call(&app, "PUT", Some("alice"), Some(json!({ "dashboard_layout": [] }))).await;
+    let (status, _) = call(
+        &app,
+        "PUT",
+        Some("alice"),
+        Some(json!({ "dashboard_layout": [] })),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     let (_, read) = call(&app, "GET", Some("alice"), None).await;
     assert!(read.get("default_window").is_none());
@@ -130,6 +147,12 @@ async fn rejects_invalid_documents() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["code"], "INVALID_PREFERENCES");
-    let (status, _) = call(&app, "PUT", Some("alice"), Some(json!({ "is_admin": true }))).await;
+    let (status, _) = call(
+        &app,
+        "PUT",
+        Some("alice"),
+        Some(json!({ "is_admin": true })),
+    )
+    .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }

@@ -156,7 +156,10 @@ impl OAuthService {
                 let decrypted_secret =
                     crate::crypto::decrypt_data(&client_secret_record, &self.encryption_key)
                         .map_err(|_| anyhow!("Invalid client credentials"))?;
-                if crate::crypto::constant_time_eq(decrypted_secret.as_bytes(), client_secret.as_bytes()) {
+                if crate::crypto::constant_time_eq(
+                    decrypted_secret.as_bytes(),
+                    client_secret.as_bytes(),
+                ) {
                     Ok(user_id)
                 } else {
                     Err(anyhow!("Invalid client credentials"))
@@ -170,12 +173,9 @@ impl OAuthService {
     pub fn validate_oauth_token(&self, token: &str) -> Result<OAuthClaims> {
         let validation = Validation::default();
 
-        let decoded = decode::<OAuthClaims>(
-            token,
-            &jwt_decoding_key(&self.jwt_secret)?,
-            &validation,
-        )
-        .map_err(|e| anyhow!("Failed to decode token: {e}"))?;
+        let decoded =
+            decode::<OAuthClaims>(token, &jwt_decoding_key(&self.jwt_secret)?, &validation)
+                .map_err(|e| anyhow!("Failed to decode token: {e}"))?;
 
         // Verify audience
         if decoded.claims.aud != self.jwt_audience {

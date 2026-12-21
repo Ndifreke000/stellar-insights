@@ -272,7 +272,9 @@ impl GalexieS3Source {
     /// `GALEXIE_LEDGERS_PER_FILE` / `GALEXIE_FILES_PER_PARTITION`).
     #[must_use]
     pub fn from_env() -> Option<Self> {
-        let url = std::env::var("GALEXIE_BUCKET_URL").ok().filter(|u| !u.is_empty())?;
+        let url = std::env::var("GALEXIE_BUCKET_URL")
+            .ok()
+            .filter(|u| !u.is_empty())?;
         let num = |k: &str, d: u32| {
             std::env::var(k)
                 .ok()
@@ -282,7 +284,10 @@ impl GalexieS3Source {
         Some(Self::with_schema(
             url,
             num("GALEXIE_LEDGERS_PER_FILE", GALEXIE_DEFAULT_LEDGERS_PER_FILE),
-            num("GALEXIE_FILES_PER_PARTITION", GALEXIE_DEFAULT_FILES_PER_PARTITION),
+            num(
+                "GALEXIE_FILES_PER_PARTITION",
+                GALEXIE_DEFAULT_FILES_PER_PARTITION,
+            ),
         ))
     }
 
@@ -295,7 +300,9 @@ impl GalexieS3Source {
     pub fn object_key(&self, ledger: u32) -> String {
         let mut key = String::new();
         if self.files_per_partition > 1 {
-            let size = self.ledgers_per_file.saturating_mul(self.files_per_partition);
+            let size = self
+                .ledgers_per_file
+                .saturating_mul(self.files_per_partition);
             let pstart = (ledger / size) * size;
             let pend = pstart.saturating_add(size - 1);
             key.push_str(&format!("{:08X}--{pstart}-{pend}/", u32::MAX - pstart));
@@ -315,7 +322,11 @@ impl GalexieS3Source {
         if let Some(rest) = url.strip_prefix("s3://") {
             let (bucket, prefix) = rest.split_once('/').unwrap_or((rest, ""));
             let base = format!("https://{bucket}.s3.amazonaws.com");
-            if prefix.is_empty() { base } else { format!("{base}/{prefix}") }
+            if prefix.is_empty() {
+                base
+            } else {
+                format!("{base}/{prefix}")
+            }
         } else if let Some(rest) = url.strip_prefix("gs://") {
             format!("https://storage.googleapis.com/{rest}")
         } else {
@@ -333,7 +344,10 @@ impl GalexieS3Source {
             .get(&url)
             .send()
             .await
-            .map_err(|source| GalexieError::Network { key: key.clone(), source })?;
+            .map_err(|source| GalexieError::Network {
+                key: key.clone(),
+                source,
+            })?;
         let status = resp.status().as_u16();
         if status == 404 {
             return Err(GalexieError::ObjectMissing { key });
@@ -341,10 +355,10 @@ impl GalexieS3Source {
         if !resp.status().is_success() {
             return Err(GalexieError::Http { key, status });
         }
-        let body = resp
-            .bytes()
-            .await
-            .map_err(|source| GalexieError::Network { key: key.clone(), source })?;
+        let body = resp.bytes().await.map_err(|source| GalexieError::Network {
+            key: key.clone(),
+            source,
+        })?;
         decode_galexie_batch(&body).map_err(|reason| GalexieError::Decode { key, reason })
     }
 }
@@ -416,7 +430,9 @@ pub fn events_from_ledger_close_meta(
                 if event.type_ != ContractEventType::Contract {
                     continue;
                 }
-                let Some(cid) = &event.contract_id else { continue };
+                let Some(cid) = &event.contract_id else {
+                    continue;
+                };
                 let cid = format!("{}", stellar_strkey::Contract(cid.0 .0));
                 if contract_id.is_some_and(|want| want != cid) {
                     continue;
@@ -1203,9 +1219,8 @@ mod tests {
         let _guard = crate::lock_env_test();
         let (job, _db) = job_with_db().await;
         // Nothing listens here, so every fetch fails with a retryable error.
-        let job = job.with_historical_source(Arc::new(GalexieS3Source::new(
-            "http://127.0.0.1:9/ledgers",
-        )));
+        let job = job
+            .with_historical_source(Arc::new(GalexieS3Source::new("http://127.0.0.1:9/ledgers")));
         let in_window = job
             .apply_retention(1, MOCK_OLDEST_LEDGER - 1)
             .await
@@ -1218,9 +1233,9 @@ mod tests {
 
     fn fixture_batch() -> Vec<u8> {
         use stellar_xdr::curr::{
-            ContractEvent, ContractEventBody, ContractEventType, ContractEventV0, ContractId,
-            Hash, LedgerCloseMeta, LedgerCloseMetaBatch, LedgerCloseMetaV2, Limits,
-            OperationMetaV2, ScSymbol, ScVal, TimePoint, TransactionMeta, TransactionMetaV4,
+            ContractEvent, ContractEventBody, ContractEventType, ContractEventV0, ContractId, Hash,
+            LedgerCloseMeta, LedgerCloseMetaBatch, LedgerCloseMetaV2, Limits, OperationMetaV2,
+            ScSymbol, ScVal, TimePoint, TransactionMeta, TransactionMetaV4,
             TransactionResultMetaV1, WriteXdr,
         };
         let event = |contract: u8, ty: ContractEventType, topic: &str| ContractEvent {
@@ -1293,18 +1308,32 @@ mod tests {
     #[test]
     fn galexie_object_keys_follow_datastore_schema() {
         let src = GalexieS3Source::new("s3://bucket/ledgers/pubnet");
-        assert_eq!(src.object_key(100), "FFFFFFFF--0-63999/FFFFFF9B--100.xdr.zstd");
+        assert_eq!(
+            src.object_key(100),
+            "FFFFFFFF--0-63999/FFFFFF9B--100.xdr.zstd"
+        );
         let multi = GalexieS3Source::with_schema("gs://b/p", 64, 1);
         assert_eq!(multi.object_key(100), "FFFFFFBF--64-127.xdr.zstd");
-        assert_eq!(src.base_url(), "https://bucket.s3.amazonaws.com/ledgers/pubnet");
+        assert_eq!(
+            src.base_url(),
+            "https://bucket.s3.amazonaws.com/ledgers/pubnet"
+        );
         assert_eq!(multi.base_url(), "https://storage.googleapis.com/b/p");
     }
 
     #[test]
     fn galexie_missing_object_is_retryable() {
         assert!(GalexieError::ObjectMissing { key: "k".into() }.is_retryable());
-        assert!(GalexieError::Http { key: "k".into(), status: 503 }.is_retryable());
-        assert!(!GalexieError::Decode { key: "k".into(), reason: "x".into() }.is_retryable());
+        assert!(GalexieError::Http {
+            key: "k".into(),
+            status: 503
+        }
+        .is_retryable());
+        assert!(!GalexieError::Decode {
+            key: "k".into(),
+            reason: "x".into()
+        }
+        .is_retryable());
     }
 
     #[tokio::test]
@@ -1317,7 +1346,12 @@ mod tests {
             fn name(&self) -> &str {
                 "fixed"
             }
-            async fn fetch_events(&self, _: u64, _: u64, _: Option<&str>) -> Result<Vec<IndexedEvent>> {
+            async fn fetch_events(
+                &self,
+                _: u64,
+                _: u64,
+                _: Option<&str>,
+            ) -> Result<Vec<IndexedEvent>> {
                 let batch = decode_galexie_batch(&fixture_batch()).unwrap();
                 Ok(batch
                     .ledger_close_metas

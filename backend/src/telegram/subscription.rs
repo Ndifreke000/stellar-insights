@@ -125,8 +125,14 @@ impl SubscriptionService {
 
         // Activate (or re-activate) the subscription, binding it to the
         // verified Stellar account.
-        self.subscribe_verified(chat_id, chat_type, chat_title, username, &challenge.stellar_account)
-            .await?;
+        self.subscribe_verified(
+            chat_id,
+            chat_type,
+            chat_title,
+            username,
+            &challenge.stellar_account,
+        )
+        .await?;
 
         tracing::info!(
             chat_id = chat_id,

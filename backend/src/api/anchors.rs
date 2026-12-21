@@ -828,7 +828,10 @@ mod tests {
 
         // The live path now fails fast instead of returning canned data...
         let live = get_anchor_metrics_with_rpc(anchor_id, TEST_ACCOUNT, rpc_client.clone()).await;
-        assert!(live.unwrap_err().to_string().contains("Circuit breaker open"));
+        assert!(live
+            .unwrap_err()
+            .to_string()
+            .contains("Circuit breaker open"));
 
         // ...and the fallback serves the cached metrics.
         let result =

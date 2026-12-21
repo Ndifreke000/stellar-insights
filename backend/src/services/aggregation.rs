@@ -156,7 +156,10 @@ impl AggregationService {
                 continue;
             }
             let Ok(window_end) = DateTime::parse_from_rfc3339(&created_at) else {
-                warn!("Job {} has unparseable created_at {:?}; marking failed", job_id, created_at);
+                warn!(
+                    "Job {} has unparseable created_at {:?}; marking failed",
+                    job_id, created_at
+                );
                 self.update_job_status(&job_id, "failed", Some("unparseable job window"))
                     .await?;
                 continue;
@@ -165,14 +168,21 @@ impl AggregationService {
                 continue;
             }
 
-            info!("Retrying aggregation job {} (attempt {})", job_id, retry_count + 1);
+            info!(
+                "Retrying aggregation job {} (attempt {})",
+                job_id,
+                retry_count + 1
+            );
             retried += 1;
             match self
                 .execute_aggregation(&job_id, window_end.with_timezone(&Utc))
                 .await
             {
                 Ok(count) => {
-                    info!("Retry of job {} succeeded ({} corridor metrics)", job_id, count);
+                    info!(
+                        "Retry of job {} succeeded ({} corridor metrics)",
+                        job_id, count
+                    );
                     self.update_job_status(&job_id, "completed", None).await?;
                     self.invalidate_after_aggregation().await;
                 }
@@ -480,8 +490,7 @@ impl AggregationService {
         } else {
             error!(
                 alert = "aggregation_job_failed",
-                "Job {} failed after {} retries. Marking as failed.",
-                job_id, MAX_RETRIES
+                "Job {} failed after {} retries. Marking as failed.", job_id, MAX_RETRIES
             );
             crate::observability::job_metrics::JOB_FAILURES_TOTAL
                 .with_label_values(&["corridor_aggregation_hourly", "max_retries_exceeded"])
@@ -832,7 +841,14 @@ mod tests {
     #[tokio::test]
     async fn test_pending_retry_is_aggregated_once() {
         let (db, _temp_dir) = setup_test_db().await;
-        insert_test_payment(&db, Utc::now() - Duration::minutes(10), 50.0, "USDC", "issuer1").await;
+        insert_test_payment(
+            &db,
+            Utc::now() - Duration::minutes(10),
+            50.0,
+            "USDC",
+            "issuer1",
+        )
+        .await;
         insert_retry_job(&db, "job-1", 1, 3600).await;
 
         let service = AggregationService::new(Arc::clone(&db), AggregationConfig::default());
@@ -841,10 +857,11 @@ mod tests {
 
         // A second pass must not pick the completed window up again.
         assert_eq!(service.process_pending_retries().await.unwrap(), 0);
-        let total: i64 = sqlx::query_scalar("SELECT SUM(total_transactions) FROM corridor_metrics_hourly")
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
+        let total: i64 =
+            sqlx::query_scalar("SELECT SUM(total_transactions) FROM corridor_metrics_hourly")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
         assert_eq!(total, 1);
     }
 

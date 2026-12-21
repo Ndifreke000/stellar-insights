@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::{RwLock, RwLockReadGuard};
 use tokio::sync::oneshot;
+use tokio::sync::{RwLock, RwLockReadGuard};
 use tokio::time::sleep;
 
 #[path = "cache/helpers.rs"]
@@ -253,10 +253,10 @@ impl CacheManager {
     }
 
     /// Get value from cache or compute it if missing, with single-flight protection.
-    /// 
+    ///
     /// If multiple callers request the same key simultaneously and it's a cache miss,
     /// only one computation will run and all others will wait for the result.
-    /// 
+    ///
     /// Parameters:
     /// - `key`: Cache key
     /// - `compute_fn`: Async function to compute the value if not cached
@@ -277,7 +277,8 @@ impl CacheManager {
             // Check if early refresh is needed
             if let Some(threshold) = early_refresh_threshold {
                 if self.should_early_refresh(key, threshold).await? {
-                    self.trigger_early_refresh(key, compute_fn, ttl_seconds).await?;
+                    self.trigger_early_refresh(key, compute_fn, ttl_seconds)
+                        .await?;
                 }
             }
             return Ok(value);
@@ -306,11 +307,11 @@ impl CacheManager {
 
         // Wait for result (or start computation if we're the first waiter)
         let (sender, receiver) = oneshot::channel();
-        
+
         {
             let mut state = state.write().await;
             state.waiters.push(sender);
-            
+
             // If we're the first waiter, start the computation
             if state.waiters.len() == 1 {
                 let key_clone = key.to_string();
@@ -318,34 +319,57 @@ impl CacheManager {
                 let ttl_clone = ttl_seconds;
                 let in_flight_clone = self.in_flight.clone();
                 let compute_key_clone = compute_key.clone();
-                
+
                 tokio::spawn(async move {
                     let result = (move || compute_fn_clone()).map_err(|e| {
                         tracing::error!("Cache compute function failed for {}: {}", key_clone, e);
                         e
                     });
-                    
+
                     let result_str = match &result {
                         Ok(s) => s.clone(),
                         Err(e) => return,
                     };
-                    
+
                     // Store in cache
                     if let Ok(()) = tokio::runtime::Handle::current().block_on(async {
-                        CacheManager::set(&CacheManager {
-                            redis_connection: CacheManager::redis_connection(&CacheManager::new_in_memory_for_tests(Default::default())).unwrap().0,
-                            config: CacheManager::new_in_memory_for_tests(Default::default()).config,
-                            hits: CacheManager::new_in_memory_for_tests(Default::default()).hits,
-                            misses: CacheManager::new_in_memory_for_tests(Default::default()).misses,
-                            invalidations: CacheManager::new_in_memory_for_tests(Default::default()).invalidations,
-                            coalesced: CacheManager::new_in_memory_for_tests(Default::default()).coalesced,
-                            in_memory_store: CacheManager::new_in_memory_for_tests(Default::default()).in_memory_store,
-                            in_flight: CacheManager::new_in_memory_for_tests(Default::default()).in_flight,
-                        }, &key_clone, &result_str, ttl_clone).await
+                        CacheManager::set(
+                            &CacheManager {
+                                redis_connection: CacheManager::redis_connection(
+                                    &CacheManager::new_in_memory_for_tests(Default::default()),
+                                )
+                                .unwrap()
+                                .0,
+                                config: CacheManager::new_in_memory_for_tests(Default::default())
+                                    .config,
+                                hits: CacheManager::new_in_memory_for_tests(Default::default())
+                                    .hits,
+                                misses: CacheManager::new_in_memory_for_tests(Default::default())
+                                    .misses,
+                                invalidations: CacheManager::new_in_memory_for_tests(
+                                    Default::default(),
+                                )
+                                .invalidations,
+                                coalesced:
+                                    CacheManager::new_in_memory_for_tests(Default::default())
+                                        .coalesced,
+                                in_memory_store: CacheManager::new_in_memory_for_tests(
+                                    Default::default(),
+                                )
+                                .in_memory_store,
+                                in_flight:
+                                    CacheManager::new_in_memory_for_tests(Default::default())
+                                        .in_flight,
+                            },
+                            &key_clone,
+                            &result_str,
+                            ttl_clone,
+                        )
+                        .await
                     }) {
                         tracing::debug!("Cache computed and stored for key: {}", key_clone);
                     }
-                    
+
                     // Notify all waiters
                     let mut state = in_flight_clone.write().await;
                     if let Some(s) = state.remove(&compute_key_clone) {
@@ -357,7 +381,7 @@ impl CacheManager {
                 });
             }
         }
-        
+
         // Increment miss and coalesced counters
         self.misses.fetch_add(1, Ordering::Relaxed);
         if self.in_flight.read().await.contains_key(&compute_key) {
@@ -369,18 +393,16 @@ impl CacheManager {
                 }
             }
         }
-        
+
         // Wait for computation
         match receiver.await {
-            Ok(Ok(value)) => {
-                match serde_json::from_str::<T>(&value) {
-                    Ok(data) => Ok(data),
-                    Err(e) => {
-                        tracing::warn!("Failed to deserialize computed value for {}: {}", key, e);
-                        Err(anyhow::anyhow!("Failed to deserialize: {}", e))
-                    }
+            Ok(Ok(value)) => match serde_json::from_str::<T>(&value) {
+                Ok(data) => Ok(data),
+                Err(e) => {
+                    tracing::warn!("Failed to deserialize computed value for {}: {}", key, e);
+                    Err(anyhow::anyhow!("Failed to deserialize: {}", e))
                 }
-            }
+            },
             Ok(Err(e)) => Err(anyhow::anyhow!("Computation failed: {}", e)),
             Err(_) => Err(anyhow::anyhow!("Computation was cancelled")),
         }

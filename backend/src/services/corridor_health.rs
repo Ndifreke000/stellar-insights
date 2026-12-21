@@ -101,7 +101,11 @@ fn component(
 /// Score a corridor from its hourly rows over `window_hours` and the
 /// anomalies detected in its recent hours.
 #[must_use]
-pub fn score_corridor(rows: &[HourlyRow], window_hours: usize, anomalies: &[Anomaly]) -> HealthScore {
+pub fn score_corridor(
+    rows: &[HourlyRow],
+    window_hours: usize,
+    anomalies: &[Anomaly],
+) -> HealthScore {
     let summary = summarize(rows);
     let mut components = Vec::with_capacity(5);
 
@@ -171,7 +175,12 @@ pub fn score_corridor(rows: &[HourlyRow], window_hours: usize, anomalies: &[Anom
         "ratio",
         cv.map_or_else(
             || "Not enough hours with volume to judge stability.".to_string(),
-            |c| format!("Hourly volume varies by about {:.0}% around its median.", c * 100.0),
+            |c| {
+                format!(
+                    "Hourly volume varies by about {:.0}% around its median.",
+                    c * 100.0
+                )
+            },
         ),
     ));
 
@@ -253,7 +262,9 @@ pub fn score_corridor(rows: &[HourlyRow], window_hours: usize, anomalies: &[Anom
         .collect();
     weak.sort_by(|a, b| {
         let cost = |c: &HealthComponent| (100.0 - c.score.unwrap_or(100.0)) * c.weight;
-        cost(b).partial_cmp(&cost(a)).unwrap_or(std::cmp::Ordering::Equal)
+        cost(b)
+            .partial_cmp(&cost(a))
+            .unwrap_or(std::cmp::Ordering::Equal)
     });
     let mut reasons: Vec<String> = weak.iter().map(|c| c.explanation.clone()).collect();
     reasons.extend(penalties.iter().map(|p| p.reason.clone()));
@@ -289,7 +300,12 @@ mod tests {
         let t0 = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
         (0..hours)
             .map(|h| {
-                let mut r = row(t0 + Duration::hours(h), 1000, failed, 50_000.0 + (h % 3) as f64 * 1000.0);
+                let mut r = row(
+                    t0 + Duration::hours(h),
+                    1000,
+                    failed,
+                    50_000.0 + (h % 3) as f64 * 1000.0,
+                );
                 r.avg_settlement_latency_ms = Some(latency);
                 r.liquidity_depth_usd = depth;
                 r
@@ -315,7 +331,10 @@ mod tests {
         assert_ne!(s.status, HealthStatus::Healthy);
         // The success rate costs the most, so it is the first reason.
         assert!(s.reasons[0].contains("85.00%"), "{:?}", s.reasons);
-        assert!(s.reasons.iter().any(|r| r.contains("settlement took 25.0s")));
+        assert!(s
+            .reasons
+            .iter()
+            .any(|r| r.contains("settlement took 25.0s")));
     }
 
     #[test]
@@ -329,7 +348,10 @@ mod tests {
         assert_eq!(lat.score, None);
         assert_eq!(lat.contribution, 0.0);
         assert!(s.score >= 95.0);
-        assert!(s.reasons.iter().any(|r| r.starts_with("latency not scored")));
+        assert!(s
+            .reasons
+            .iter()
+            .any(|r| r.starts_with("latency not scored")));
     }
 
     #[test]

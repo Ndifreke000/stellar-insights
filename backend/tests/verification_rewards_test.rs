@@ -576,7 +576,9 @@ async fn test_new_account_first_success_is_flagged_for_review() -> Result<()> {
 
     assert!(response.is_match);
     assert_eq!(response.reward_points, 0);
-    assert!(response.message.contains("New account velocity check triggered"));
+    assert!(response
+        .message
+        .contains("New account velocity check triggered"));
 
     let queue = service.get_review_queue(Some("pending"), 10).await?;
     assert_eq!(queue.len(), 1);
@@ -623,11 +625,12 @@ async fn test_cluster_cap_exact_fit_then_withholds_next_claim() -> Result<()> {
         .await?;
     assert_eq!(first.reward_points, 15);
 
-    let current_rewards: i32 =
-        sqlx::query_scalar("SELECT current_day_rewards FROM cluster_reward_caps WHERE cluster_id = ?")
-            .bind(&cluster_id)
-            .fetch_one(&pool)
-            .await?;
+    let current_rewards: i32 = sqlx::query_scalar(
+        "SELECT current_day_rewards FROM cluster_reward_caps WHERE cluster_id = ?",
+    )
+    .bind(&cluster_id)
+    .fetch_one(&pool)
+    .await?;
     assert_eq!(current_rewards, 100);
 
     create_test_snapshot(&pool, "snapshot-cap-2", "cap_hash_2", 1_004).await?;
@@ -643,11 +646,12 @@ async fn test_cluster_cap_exact_fit_then_withholds_next_claim() -> Result<()> {
     assert_eq!(second.reward_points, 0);
     assert!(second.message.contains("Cluster reward cap exceeded"));
 
-    let current_rewards: i32 =
-        sqlx::query_scalar("SELECT current_day_rewards FROM cluster_reward_caps WHERE cluster_id = ?")
-            .bind(&cluster_id)
-            .fetch_one(&pool)
-            .await?;
+    let current_rewards: i32 = sqlx::query_scalar(
+        "SELECT current_day_rewards FROM cluster_reward_caps WHERE cluster_id = ?",
+    )
+    .bind(&cluster_id)
+    .fetch_one(&pool)
+    .await?;
     assert_eq!(current_rewards, 100);
 
     Ok(())
@@ -682,13 +686,10 @@ async fn test_api_verify_snapshot_success_and_double_claim_error() -> Result<()>
     assert_eq!(body["total_points"], 15);
     assert!(body["verification_id"].is_string());
 
-    let err = verification_rewards::verify_snapshot(
-        State(service),
-        sep10_user(user_id),
-        Json(request()),
-    )
-    .await
-    .expect_err("second claim must be rejected");
+    let err =
+        verification_rewards::verify_snapshot(State(service), sep10_user(user_id), Json(request()))
+            .await
+            .expect_err("second claim must be rejected");
     let response = err.into_response();
     assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
 
@@ -720,11 +721,8 @@ async fn test_api_stats_history_and_leaderboard_handlers() -> Result<()> {
         )
         .await?;
 
-    let stats_response = verification_rewards::get_user_stats(
-        State(service.clone()),
-        sep10_user(user_id),
-    )
-    .await?;
+    let stats_response =
+        verification_rewards::get_user_stats(State(service.clone()), sep10_user(user_id)).await?;
     assert_eq!(stats_response.status(), axum::http::StatusCode::OK);
     let stats = response_json(stats_response).await;
     assert_eq!(stats["user_id"], user_id);
@@ -747,23 +745,15 @@ async fn test_api_stats_history_and_leaderboard_handlers() -> Result<()> {
         Query(LeaderboardQuery { limit: 0 }),
     )
     .await?;
-    assert_eq!(
-        leaderboard_response.status(),
-        axum::http::StatusCode::OK
-    );
+    assert_eq!(leaderboard_response.status(), axum::http::StatusCode::OK);
     let leaderboard = response_json(leaderboard_response).await;
     assert_eq!(leaderboard.as_array().expect("leaderboard array").len(), 1);
     assert_eq!(leaderboard[0]["username"], format!("user_{}", user_id));
 
-    let public_stats_response = verification_rewards::get_public_user_stats(
-        State(service),
-        Path(user_id.to_string()),
-    )
-    .await?;
-    assert_eq!(
-        public_stats_response.status(),
-        axum::http::StatusCode::OK
-    );
+    let public_stats_response =
+        verification_rewards::get_public_user_stats(State(service), Path(user_id.to_string()))
+            .await?;
+    assert_eq!(public_stats_response.status(), axum::http::StatusCode::OK);
     let public_stats = response_json(public_stats_response).await;
     assert_eq!(public_stats["user_id"], user_id);
 
@@ -810,20 +800,16 @@ async fn test_api_review_queue_cluster_and_review_actions() -> Result<()> {
             .map(|item| item["id"].as_str().expect("review id").to_string()),
     );
 
-    let approve_response = verification_rewards::approve_review(
-        State(service.clone()),
-        Path(pending_ids[0].clone()),
-    )
-    .await?;
+    let approve_response =
+        verification_rewards::approve_review(State(service.clone()), Path(pending_ids[0].clone()))
+            .await?;
     assert_eq!(approve_response.status(), axum::http::StatusCode::OK);
     let approved = response_json(approve_response).await;
     assert_eq!(approved["status"], "approved");
 
-    let reject_response = verification_rewards::reject_review(
-        State(service.clone()),
-        Path(pending_ids[1].clone()),
-    )
-    .await?;
+    let reject_response =
+        verification_rewards::reject_review(State(service.clone()), Path(pending_ids[1].clone()))
+            .await?;
     assert_eq!(reject_response.status(), axum::http::StatusCode::OK);
     let rejected = response_json(reject_response).await;
     assert_eq!(rejected["status"], "rejected");
@@ -839,11 +825,9 @@ async fn test_api_review_queue_cluster_and_review_actions() -> Result<()> {
     let pending = response_json(pending_response).await;
     assert_eq!(pending.as_array().expect("pending array").len(), 0);
 
-    let cluster_response = verification_rewards::get_cluster_info(
-        State(service),
-        Path("api-review-1".to_string()),
-    )
-    .await?;
+    let cluster_response =
+        verification_rewards::get_cluster_info(State(service), Path("api-review-1".to_string()))
+            .await?;
     assert_eq!(cluster_response.status(), axum::http::StatusCode::OK);
     let cluster = response_json(cluster_response).await;
     assert_eq!(cluster["user_id"], "api-review-1");

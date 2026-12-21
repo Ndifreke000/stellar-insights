@@ -485,7 +485,10 @@ struct KpiPeriodsRow {
 pub async fn dashboard_kpi_periods(
     State(app_state): State<AppState>,
 ) -> Result<Json<DashboardKpiPeriods>, axum::http::StatusCode> {
-    let cache_key = format!("{}:kpi_periods", keys::analytics_dashboard(keys::active_network()));
+    let cache_key = format!(
+        "{}:kpi_periods",
+        keys::analytics_dashboard(keys::active_network())
+    );
     match cached_query(
         &app_state.cache,
         &cache_key,
@@ -514,12 +517,22 @@ async fn load_kpi_periods(pool: &sqlx::SqlitePool) -> Result<DashboardKpiPeriods
     let previous_corridors: i64 = sqlx::query_scalar(PREVIOUS_CORRIDOR_COUNT_SQL)
         .fetch_one(pool)
         .await
-        .map_err(|error| anyhow::anyhow!("Failed to count the previous corridor window: {error}"))?;
-    Ok(kpi_periods_from_row(&row, current_corridors, previous_corridors))
+        .map_err(|error| {
+            anyhow::anyhow!("Failed to count the previous corridor window: {error}")
+        })?;
+    Ok(kpi_periods_from_row(
+        &row,
+        current_corridors,
+        previous_corridors,
+    ))
 }
 
 /// Pure mapping so empty windows become `None` instead of a fake zero.
-fn kpi_periods_from_row(row: &KpiPeriodsRow, current_corridors: i64, previous_corridors: i64) -> DashboardKpiPeriods {
+fn kpi_periods_from_row(
+    row: &KpiPeriodsRow,
+    current_corridors: i64,
+    previous_corridors: i64,
+) -> DashboardKpiPeriods {
     let has_cur = row.current_payments > 0;
     let has_prev = row.previous_payments > 0;
     let when = |has: bool, v: Option<f64>| if has { v } else { None };
@@ -624,10 +637,28 @@ mod tests {
     #[test]
     fn kpi_periods_report_both_windows() {
         let k = kpi_periods_from_row(&kpi_row(10, 8), 4, 3);
-        assert_eq!(k.success_rate, KpiPeriod { current: Some(90.0), previous: Some(80.0) });
-        assert_eq!(k.active_corridors, KpiPeriod { current: Some(4.0), previous: Some(3.0) });
+        assert_eq!(
+            k.success_rate,
+            KpiPeriod {
+                current: Some(90.0),
+                previous: Some(80.0)
+            }
+        );
+        assert_eq!(
+            k.active_corridors,
+            KpiPeriod {
+                current: Some(4.0),
+                previous: Some(3.0)
+            }
+        );
         assert_eq!(k.volume.previous, Some(500.0));
-        assert_eq!(k.settlement_seconds, KpiPeriod { current: Some(2.5), previous: None });
+        assert_eq!(
+            k.settlement_seconds,
+            KpiPeriod {
+                current: Some(2.5),
+                previous: None
+            }
+        );
     }
 
     #[test]

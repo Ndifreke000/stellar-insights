@@ -188,9 +188,8 @@ impl PathSimulationService {
             .await?;
 
         // Simulate the path through the fetched books.
-        let path = amm_build_path(&source_asset, &destination_asset, &segments).ok_or_else(|| {
-            anyhow::anyhow!("could not chain order books for the Horizon path")
-        })?;
+        let path = amm_build_path(&source_asset, &destination_asset, &segments)
+            .ok_or_else(|| anyhow::anyhow!("could not chain order books for the Horizon path"))?;
         let simulated_amount = path.simulate_payment(source_amount).destination_amount;
 
         // Calculate price impact delta
@@ -251,13 +250,20 @@ fn entry_asset(entry: &HorizonPathEntry) -> Asset {
 /// The exact `(selling, buying)` pair for each hop of a Horizon path:
 /// `[source, path.., destination]` taken pairwise. A direct path (empty
 /// `path`) is a single hop. Consecutive duplicate assets are skipped.
-pub fn hop_pairs(source: &Asset, path: &[HorizonPathEntry], destination: &Asset) -> Vec<(Asset, Asset)> {
+pub fn hop_pairs(
+    source: &Asset,
+    path: &[HorizonPathEntry],
+    destination: &Asset,
+) -> Vec<(Asset, Asset)> {
     let mut chain: Vec<Asset> = Vec::with_capacity(path.len() + 2);
     chain.push(source.clone());
     chain.extend(path.iter().map(entry_asset));
     chain.push(destination.clone());
     chain.dedup();
-    chain.windows(2).map(|w| (w[0].clone(), w[1].clone())).collect()
+    chain
+        .windows(2)
+        .map(|w| (w[0].clone(), w[1].clone()))
+        .collect()
 }
 
 #[cfg(test)]
@@ -266,7 +272,11 @@ mod tests {
 
     fn asset(code: &str) -> Asset {
         if code == "XLM" {
-            return Asset { asset_type: "native".to_string(), asset_code: None, asset_issuer: None };
+            return Asset {
+                asset_type: "native".to_string(),
+                asset_code: None,
+                asset_issuer: None,
+            };
         }
         Asset {
             asset_type: "credit_alphanum4".to_string(),
@@ -293,7 +303,11 @@ mod tests {
         let pairs = hop_pairs(&usdc, &[path_entry(&xlm), path_entry(&eurc)], &brl);
         assert_eq!(
             pairs,
-            vec![(usdc.clone(), xlm.clone()), (xlm.clone(), eurc.clone()), (eurc.clone(), brl.clone())]
+            vec![
+                (usdc.clone(), xlm.clone()),
+                (xlm.clone(), eurc.clone()),
+                (eurc.clone(), brl.clone())
+            ]
         );
     }
 
@@ -320,7 +334,10 @@ mod tests {
         let book = |base: &Asset, counter: &Asset, price: &str| {
             PathSegment::OrderBook(OrderBook {
                 bids: vec![],
-                asks: vec![OrderBookEntry { price: price.to_string(), amount: "1000000".to_string() }],
+                asks: vec![OrderBookEntry {
+                    price: price.to_string(),
+                    amount: "1000000".to_string(),
+                }],
                 base: base.clone(),
                 counter: counter.clone(),
             })

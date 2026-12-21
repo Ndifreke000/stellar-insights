@@ -129,13 +129,11 @@ mod s3_client {
         access_key: Option<&str>,
         secret_key: Option<&str>,
     ) -> Result<Client> {
-        let mut config_loader = aws_config::from_env().region(region.map(|r| aws_config::Region::new(r)));
+        let mut config_loader =
+            aws_config::from_env().region(region.map(|r| aws_config::Region::new(r)));
 
         let config = if let Some(endpoint) = endpoint {
-            config_loader
-                .endpoint_url(endpoint)
-                .load()
-                .await
+            config_loader.endpoint_url(endpoint).load().await
         } else {
             config_loader.load().await
         };
@@ -151,7 +149,7 @@ mod s3_client {
         data: &[u8],
     ) -> Result<()> {
         let stream = ByteStream::from(data.to_vec());
-        
+
         client
             .put_object()
             .bucket(bucket)
@@ -159,13 +157,12 @@ mod s3_client {
             .body(stream)
             .send()
             .await
-            .context(format!("Failed to upload backup to s3://{}/{}", bucket, key))?;
+            .context(format!(
+                "Failed to upload backup to s3://{}/{}",
+                bucket, key
+            ))?;
 
-        tracing::info!(
-            "Backup uploaded to S3: s3://{}/{}",
-            bucket,
-            key
-        );
+        tracing::info!("Backup uploaded to S3: s3://{}/{}", bucket, key);
         Ok(())
     }
 
@@ -175,15 +172,15 @@ mod s3_client {
         prefix: &str,
     ) -> Result<Vec<aws_sdk_s3::types::Object>> {
         let mut objects = Vec::new();
-        
+
         let mut page_token = None;
         loop {
             let mut list_request = client.list_objects_v2().bucket(bucket);
-            
+
             if let Some(ref token) = page_token {
                 list_request = list_request.continuation_token(token.clone());
             }
-            
+
             let response = list_request
                 .prefix(prefix)
                 .send()
@@ -211,15 +208,9 @@ mod s3_client {
             .key(key)
             .send()
             .await
-            .with_context(|| {
-                format!("Failed to delete object s3://{}/{}", bucket, key)
-            })?;
+            .with_context(|| format!("Failed to delete object s3://{}/{}", bucket, key))?;
 
-        tracing::info!(
-            "Deleted backup from S3: s3://{}/{}",
-            bucket,
-            key
-        );
+        tracing::info!("Deleted backup from S3: s3://{}/{}", bucket, key);
         Ok(())
     }
 
@@ -229,9 +220,13 @@ mod s3_client {
         prefix: &str,
     ) -> Result<Vec<u8>> {
         let objects = list_backups(client, bucket, prefix).await?;
-        
+
         if objects.is_empty() {
-            return Err(anyhow::anyhow!("No backups found in S3 prefix s3://{}/{}", bucket, prefix));
+            return Err(anyhow::anyhow!(
+                "No backups found in S3 prefix s3://{}/{}",
+                bucket,
+                prefix
+            ));
         }
 
         // Find the most recent backup (by last_modified)
@@ -248,9 +243,7 @@ mod s3_client {
             .key(key)
             .send()
             .await
-            .with_context(|| {
-                format!("Failed to download backup from s3://{}/{}", bucket, key)
-            })?;
+            .with_context(|| format!("Failed to download backup from s3://{}/{}", bucket, key))?;
 
         let bytes = response.body.collect().await?.into_bytes();
         Ok(bytes.to_vec())
@@ -263,7 +256,7 @@ mod s3_client {
         keep_count: usize,
     ) -> Result<u32> {
         let objects = list_backups(client, bucket, prefix).await?;
-        
+
         if objects.len() <= keep_count {
             return Ok(0);
         }
@@ -339,9 +332,7 @@ impl BackupManager {
             .max_connections(1)
             .connect_with(source_opts)
             .await
-            .with_context(|| {
-                format!("Failed to open source database '{}'", self.config.db_path)
-            })?;
+            .with_context(|| format!("Failed to open source database '{}'", self.config.db_path))?;
 
         let _ = tokio::fs::remove_file(&temp_path).await;
         let vacuum_result = sqlx::query("VACUUM INTO ?")
@@ -698,7 +689,7 @@ impl BackupManager {
 
         // Verify the backup we just created
         let verification = self.verify_backup(&backup_path).await?;
-        
+
         if verification.integrity_ok && verification.checksum_ok {
             // Upload to S3 if enabled
             #[cfg(feature = "s3-backup")]
@@ -708,45 +699,51 @@ impl BackupManager {
                         tracing::warn!("S3 backup enabled but bucket not configured");
                         return Err(anyhow::anyhow!("S3 bucket not configured"));
                     };
-                    
+
                     let client = match s3_client::build_client(
                         self.config.s3_endpoint.as_deref(),
                         self.config.s3_region.as_deref(),
                         self.config.s3_access_key.as_deref(),
                         self.config.s3_secret_key.as_deref(),
-                    ).await {
+                    )
+                    .await
+                    {
                         Ok(c) => c,
                         Err(e) => {
                             tracing::error!(error = %e, "Failed to build S3 client");
                             return Err(e);
                         }
                     };
-                    
-                    let filename = backup_path.file_name()
+
+                    let filename = backup_path
+                        .file_name()
                         .context("Backup path has no filename")?
                         .to_string_lossy()
                         .into_owned();
                     let s3_key = format!("backups/{}", filename);
-                    
+
                     let bytes = tokio::fs::read(&backup_path).await?;
-                    
-                    if let Err(e) = s3_client::upload_backup(&client, bucket, &s3_key, &bytes).await {
+
+                    if let Err(e) = s3_client::upload_backup(&client, bucket, &s3_key, &bytes).await
+                    {
                         tracing::error!(error = %e, "Failed to upload backup to S3");
                         return Err(e);
                     }
-                    
+
                     // Apply S3 retention
                     if let Err(e) = s3_client::apply_s3_retention(
-                        &client, 
-                        bucket, 
-                        "backups/payraider_", 
-                        self.config.s3_keep_count
-                    ).await {
+                        &client,
+                        bucket,
+                        "backups/payraider_",
+                        self.config.s3_keep_count,
+                    )
+                    .await
+                    {
                         tracing::warn!(error = %e, "Failed to apply S3 retention");
                     }
                 }
             }
-            
+
             tracing::info!(
                 backup = %backup_path.display(),
                 size_bytes = verification.size_bytes,
@@ -773,7 +770,8 @@ impl BackupManager {
             let lock = crate::distributed_lock::DistributedLock::shared().await;
             loop {
                 let wait = duration_until_next_hour(self.config.schedule_hour_utc);
-                let expected = Utc::now() + Duration::from_std(wait).unwrap_or_else(|_| Duration::zero());
+                let expected =
+                    Utc::now() + Duration::from_std(wait).unwrap_or_else(|_| Duration::zero());
                 tokio::time::sleep(wait).await;
 
                 let now = Utc::now();
@@ -781,9 +779,7 @@ impl BackupManager {
                     crate::observability::metrics::record_backup_missed_schedule();
                     send_backup_alert(
                         "missed_schedule",
-                        &format!(
-                            "Backup schedule missed: run due at {expected} started at {now}"
-                        ),
+                        &format!("Backup schedule missed: run due at {expected} started at {now}"),
                     )
                     .await;
                 }
@@ -994,29 +990,33 @@ impl BackupManager {
         #[cfg(feature = "s3-backup")]
         {
             if self.config.s3_enabled {
-                let bucket = self.config.s3_bucket.as_ref()
+                let bucket = self
+                    .config
+                    .s3_bucket
+                    .as_ref()
                     .context("S3 bucket not configured")?;
                 let prefix = "backups/payraider_";
-                
+
                 let client = s3_client::build_client(
                     self.config.s3_endpoint.as_deref(),
                     self.config.s3_region.as_deref(),
                     self.config.s3_access_key.as_deref(),
                     self.config.s3_secret_key.as_deref(),
-                ).await?;
-                
+                )
+                .await?;
+
                 let bytes = s3_client::download_latest_backup(&client, bucket, prefix).await?;
-                
+
                 let temp_dir = std::env::temp_dir().join("stellar_insights_s3_restore");
                 tokio::fs::create_dir_all(&temp_dir).await?;
-                
+
                 let temp_path = temp_dir.join("latest_remote.db");
                 tokio::fs::write(&temp_path, &bytes).await?;
-                
+
                 return Ok(temp_path);
             }
         }
-        
+
         self.find_latest_backup().await
     }
 
@@ -1027,8 +1027,11 @@ impl BackupManager {
 
     /// Alerts on a failed restore drill (metric + log + webhook).
     async fn alert_restore_drill_failure(error: &anyhow::Error) {
-        send_backup_alert("restore_drill_failed", &format!("Restore drill failed: {error:#}"))
-            .await;
+        send_backup_alert(
+            "restore_drill_failed",
+            &format!("Restore drill failed: {error:#}"),
+        )
+        .await;
     }
 }
 
@@ -1045,7 +1048,10 @@ where
             Err(anyhow::anyhow!("backup task panicked: {join_error}")),
             true,
         ),
-        Err(join_error) => (Err(anyhow::anyhow!("backup task aborted: {join_error}")), false),
+        Err(join_error) => (
+            Err(anyhow::anyhow!("backup task aborted: {join_error}")),
+            false,
+        ),
     }
 }
 
@@ -1065,7 +1071,11 @@ async fn send_backup_alert(kind: &str, message: &str) {
     let url = std::env::var("BACKUP_ALERT_WEBHOOK_URL")
         .ok()
         .filter(|u| !u.is_empty())
-        .or_else(|| std::env::var("SLACK_WEBHOOK_URL").ok().filter(|u| !u.is_empty()));
+        .or_else(|| {
+            std::env::var("SLACK_WEBHOOK_URL")
+                .ok()
+                .filter(|u| !u.is_empty())
+        });
     let Some(url) = url else {
         return;
     };
@@ -1369,9 +1379,12 @@ mod tests {
         assert!(verification.integrity_ok, "{:?}", verification.error);
 
         let restored = dir.path().join("restored.db");
-        tokio::fs::write(&restored, manager.decrypt_backup_if_needed(&stored).unwrap())
-            .await
-            .unwrap();
+        tokio::fs::write(
+            &restored,
+            manager.decrypt_backup_if_needed(&stored).unwrap(),
+        )
+        .await
+        .unwrap();
         assert_eq!(read_row(&restored).await, "sqlite-data");
     }
 
@@ -1527,8 +1540,14 @@ mod tests {
     fn schedule_missed_respects_grace_period() {
         let expected = Utc.with_ymd_and_hms(2030, 1, 1, 2, 0, 0).unwrap();
         assert!(!schedule_missed(expected, expected));
-        assert!(!schedule_missed(expected, expected + Duration::minutes(MISSED_SCHEDULE_GRACE_MINUTES)));
-        assert!(schedule_missed(expected, expected + Duration::minutes(MISSED_SCHEDULE_GRACE_MINUTES + 1)));
+        assert!(!schedule_missed(
+            expected,
+            expected + Duration::minutes(MISSED_SCHEDULE_GRACE_MINUTES)
+        ));
+        assert!(schedule_missed(
+            expected,
+            expected + Duration::minutes(MISSED_SCHEDULE_GRACE_MINUTES + 1)
+        ));
     }
 
     #[tokio::test]

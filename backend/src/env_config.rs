@@ -114,9 +114,7 @@ pub fn check_unknown_vars() -> Vec<String> {
     let known: std::collections::HashSet<&str> = KNOWN_VARS.iter().copied().collect();
     let mut errors = Vec::new();
     for (key, _) in std::env::vars() {
-        let is_app_var = APP_PREFIXES
-            .iter()
-            .any(|prefix| key.starts_with(prefix));
+        let is_app_var = APP_PREFIXES.iter().any(|prefix| key.starts_with(prefix));
         if !is_app_var {
             continue;
         }
@@ -1140,7 +1138,9 @@ mod tests {
         std::env::set_var("DATABASE_URL", "sqlite://test.db");
         let errors = check_unknown_vars();
         assert!(
-            !errors.iter().any(|e| e.contains("DATABASE_URL") && !e.contains("DATABASE_TYPO")),
+            !errors
+                .iter()
+                .any(|e| e.contains("DATABASE_URL") && !e.contains("DATABASE_TYPO")),
             "Known var DATABASE_URL must not be flagged, got: {errors:?}"
         );
         std::env::remove_var("DATABASE_URL");
@@ -1152,7 +1152,9 @@ mod tests {
         // HOME and PATH have no app prefix; they must never be reported.
         let errors = check_unknown_vars();
         assert!(
-            !errors.iter().any(|e| e.contains("HOME") || e.contains("PATH")),
+            !errors
+                .iter()
+                .any(|e| e.contains("HOME") || e.contains("PATH")),
             "OS vars must not be flagged, got: {errors:?}"
         );
     }

@@ -140,8 +140,13 @@ impl AlertManager {
 
         // Trigger webhook event for anchor status change
         if let Some(webhook_service) = &self.webhook_event_service {
-            let event =
-                anchor_status_event(anchor_id, anchor_name, failed_txn_count, old_value, new_value);
+            let event = anchor_status_event(
+                anchor_id,
+                anchor_name,
+                failed_txn_count,
+                old_value,
+                new_value,
+            );
 
             tokio::spawn({
                 let webhook_service = webhook_service.clone();
