@@ -340,3 +340,37 @@ class VerifiedAsset:
     asset_issuer: str
     verified: bool
     verification_date: Optional[str] = None
+
+
+# ── Contract Events (#2915) ──────────────────────────────────────────────────
+
+
+@dataclass
+class IndexedEvent:
+    """Indexed contract event with full metadata from the Stellar protocol."""
+    id: str
+    contract_id: str
+    event_type: str
+    epoch: Optional[int] = None
+    hash: Optional[str] = None
+    timestamp: Optional[int] = None
+    ledger: int = 0
+    transaction_hash: str = ""
+    created_at: str = ""
+    verification_status: Optional[str] = None
+    op_index: int = 0
+    event_index: int = 0
+
+
+@dataclass
+class EventQuery:
+    """Query parameters for contract events with cursor-based pagination."""
+    contract_ids: Optional[List[str]] = None
+    event_type: Optional[str] = None
+    epoch: Optional[int] = None
+    hash: Optional[str] = None
+    ledger_range: Optional[tuple[int, int]] = None
+    verification_status: Optional[str] = None
+    limit: Optional[int] = None
+    cursor: Optional[str] = None
+    """Opaque cursor from previous response's `next_cursor`."""

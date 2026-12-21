@@ -230,11 +230,11 @@ pub async fn get_api_key_usage(
     Path(id): Path<String>,
     Query(params): Query<UsageQuery>,
 ) -> Response {
-    let Some(wallet) = user
-        .map(|Extension(u)| u.account)
-        .filter(|a| !a.is_empty())
-    else {
-        return error(StatusCode::UNAUTHORIZED, "A SEP-10 wallet session is required");
+    let Some(wallet) = user.map(|Extension(u)| u.account).filter(|a| !a.is_empty()) else {
+        return error(
+            StatusCode::UNAUTHORIZED,
+            "A SEP-10 wallet session is required",
+        );
     };
     let Some((label, span)) = window(params.window.as_deref()) else {
         return error(StatusCode::BAD_REQUEST, "window must be 24h, 7d or 30d");
@@ -281,7 +281,14 @@ mod tests {
         pool
     }
 
-    async fn log(pool: &sqlx::SqlitePool, key: &str, route: &str, status: i64, latency: i64, at: DateTime<Utc>) {
+    async fn log(
+        pool: &sqlx::SqlitePool,
+        key: &str,
+        route: &str,
+        status: i64,
+        latency: i64,
+        at: DateTime<Utc>,
+    ) {
         sqlx::query(
             "INSERT INTO api_request_logs (id, api_key_id, method, route, status_code, latency_ms, created_at)
              VALUES (?, ?, 'GET', ?, ?, ?, ?)",
@@ -302,7 +309,15 @@ mod tests {
         let pool = pool().await;
         let now = Utc::now();
         for i in 0..18 {
-            log(&pool, "k1", "/api/corridors", 200, 10 + i, now - Duration::minutes(i)).await;
+            log(
+                &pool,
+                "k1",
+                "/api/corridors",
+                200,
+                10 + i,
+                now - Duration::minutes(i),
+            )
+            .await;
         }
         log(&pool, "k1", "/api/anchors", 429, 5, now).await;
         log(&pool, "k1", "/api/anchors", 500, 900, now).await;
@@ -310,7 +325,9 @@ mod tests {
         log(&pool, "k1", "/api/old", 200, 1, now - Duration::days(10)).await;
         log(&pool, "k2", "/api/corridors", 200, 1, now).await;
 
-        let u = usage_for_key(&pool, "k1", "7d", Duration::days(7), now).await.unwrap();
+        let u = usage_for_key(&pool, "k1", "7d", Duration::days(7), now)
+            .await
+            .unwrap();
         assert_eq!(u.total_requests, 20);
         assert_eq!(u.error_requests, 2);
         assert_eq!(u.rate_limited_requests, 1);

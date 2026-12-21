@@ -73,7 +73,10 @@ pub fn snapshots(rows: &[HourlyRow], now: DateTime<Utc>) -> Vec<CorridorSnapshot
     let fresh_after = current_hour_end(now) - Duration::hours(FRESHNESS_HOURS);
     let mut by_corridor: HashMap<&str, Vec<&HourlyRow>> = HashMap::new();
     for r in rows {
-        by_corridor.entry(r.corridor_key.as_str()).or_default().push(r);
+        by_corridor
+            .entry(r.corridor_key.as_str())
+            .or_default()
+            .push(r);
     }
     let mut out: Vec<CorridorSnapshot> = by_corridor
         .into_iter()
@@ -140,7 +143,11 @@ pub struct Trigger {
 
 /// Evaluate rules against snapshots (pure: no cooldown, no I/O).
 #[must_use]
-pub fn evaluate(rules: &[AlertRule], snaps: &[CorridorSnapshot], now: DateTime<Utc>) -> Vec<Trigger> {
+pub fn evaluate(
+    rules: &[AlertRule],
+    snaps: &[CorridorSnapshot],
+    now: DateTime<Utc>,
+) -> Vec<Trigger> {
     let mut out = Vec::new();
     for rule in rules {
         if !rule.is_active || rule.snoozed_until.is_some_and(|t| t > now) {
@@ -222,7 +229,9 @@ impl AlertRuleEngine {
 
     async fn in_cooldown(&self, t: &Trigger, now: DateTime<Utc>) -> anyhow::Result<bool> {
         // triggered_at is stored as SQLite datetime() text.
-        let since = (now - self.cooldown).format("%Y-%m-%d %H:%M:%S").to_string();
+        let since = (now - self.cooldown)
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
         let recent: Option<String> = sqlx::query_scalar(
             "SELECT id FROM alert_history
              WHERE rule_id = ? AND corridor_id = ? AND triggered_at >= ? LIMIT 1",
@@ -259,7 +268,9 @@ impl AlertRuleEngine {
         for (id, types) in hooks {
             let event = crate::webhooks::WebhookEventType::AlertTriggered.as_str();
             if types.split(',').any(|e| e.trim() == event) {
-                service.create_webhook_event(&id, event, payload.clone()).await?;
+                service
+                    .create_webhook_event(&id, event, payload.clone())
+                    .await?;
                 queued += 1;
             }
         }
@@ -308,7 +319,9 @@ impl AlertRuleEngine {
             if rule.is_some_and(|r| r.notify_webhook) {
                 match self.queue_webhooks(&t, &history.id).await {
                     Ok(n) => report.webhooks_queued += n,
-                    Err(e) => tracing::warn!(rule_id = %t.rule_id, "alert webhook queueing failed: {e}"),
+                    Err(e) => {
+                        tracing::warn!(rule_id = %t.rule_id, "alert webhook queueing failed: {e}")
+                    }
                 }
             }
             if rule.is_some_and(|r| r.notify_email) {
@@ -351,7 +364,8 @@ impl AlertRuleEngine {
 
     /// Run `tick` forever every `interval_secs`.
     pub async fn run(self: Arc<Self>, interval_secs: u64) {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(interval_secs.max(30)));
+        let mut interval =
+            tokio::time::interval(std::time::Duration::from_secs(interval_secs.max(30)));
         loop {
             interval.tick().await;
             match self.tick(Utc::now()).await {
@@ -371,7 +385,13 @@ mod tests {
     use crate::services::corridor_series::tests::row;
     use chrono::{DurationRound, TimeZone};
 
-    fn rule(id: &str, corridor: Option<&str>, metric: &str, cond: &str, threshold: f64) -> AlertRule {
+    fn rule(
+        id: &str,
+        corridor: Option<&str>,
+        metric: &str,
+        cond: &str,
+        threshold: f64,
+    ) -> AlertRule {
         AlertRule {
             id: id.into(),
             user_id: "u1".into(),
@@ -420,9 +440,21 @@ mod tests {
     fn evaluates_corridor_and_global_rules() {
         let snaps = snapshots(&rows(), now());
         let rules = vec![
-            rule("r1", Some("A:GA->XLM:native"), "success_rate", "below", 95.0),
+            rule(
+                "r1",
+                Some("A:GA->XLM:native"),
+                "success_rate",
+                "below",
+                95.0,
+            ),
             rule("r2", None, "volume", "above", 4_000.0),
-            rule("r3", Some("B:GB->XLM:native"), "success_rate", "below", 95.0),
+            rule(
+                "r3",
+                Some("B:GB->XLM:native"),
+                "success_rate",
+                "below",
+                95.0,
+            ),
             rule("r4", None, "made_up_metric", "above", 0.0),
         ];
         let fired = evaluate(&rules, &snaps, now());

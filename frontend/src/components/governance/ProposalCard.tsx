@@ -2,7 +2,7 @@
 
 import React from "react";
 import { Link } from "@/i18n/navigation";
-import { Clock, Users } from "lucide-react";
+import { Clock, ExternalLink, Users } from "lucide-react";
 import type { Proposal, ProposalStatus } from "@/types/governance";
 
 const statusConfig: Record<
@@ -58,6 +58,12 @@ export function ProposalCard({ proposal }: ProposalCardProps) {
   const forPct = totalVotes > 0 ? (proposal.votesFor / totalVotes) * 100 : 0;
   const againstPct =
     totalVotes > 0 ? (proposal.votesAgainst / totalVotes) * 100 : 0;
+  const quorumPct =
+    proposal.quorum > 0
+      ? Math.min(100, (totalVotes / proposal.quorum) * 100)
+      : 0;
+  const quorumReached = proposal.quorum > 0 && totalVotes >= proposal.quorum;
+  const txHash = proposal.executionTxHash;
 
   return (
     <Link href={`/governance/${proposal.id}`}>
@@ -101,6 +107,32 @@ export function ProposalCard({ proposal }: ProposalCardProps) {
           </div>
         )}
 
+        {/* Quorum progress */}
+        {proposal.quorum > 0 && (
+          <div className="mb-4">
+            <div className="h-1.5 w-full rounded-full overflow-hidden bg-white/5">
+              <div
+                className={`h-full transition-all duration-500 ${
+                  quorumReached ? "bg-accent" : "bg-amber-500"
+                }`}
+                style={{ width: `${quorumPct}%` }}
+              />
+            </div>
+            <div className="flex justify-between mt-1.5">
+              <span className="text-[10px] font-mono text-muted-foreground">
+                Quorum {quorumPct.toFixed(0)}%
+              </span>
+              <span
+                className={`text-[10px] font-mono ${
+                  quorumReached ? "text-accent" : "text-amber-400"
+                }`}
+              >
+                {quorumReached ? "Reached" : "Not reached"}
+              </span>
+            </div>
+          </div>
+        )}
+
         <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground/50">
           <div className="flex items-center gap-1">
             <Users className="w-3 h-3" />
@@ -113,6 +145,20 @@ export function ProposalCard({ proposal }: ProposalCardProps) {
             </div>
           )}
         </div>
+
+        {/* On-chain execution transaction link */}
+        {txHash && (
+          <a
+            href={`https://stellar.expert/explorer/public/tx/${txHash}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="mt-3 inline-flex items-center gap-1 text-[10px] font-mono text-accent hover:underline"
+          >
+            <ExternalLink className="w-3 h-3" />
+            <span>View on-chain transaction</span>
+          </a>
+        )}
       </div>
     </Link>
   );

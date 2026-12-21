@@ -57,6 +57,21 @@ tracks the highest `seq` seen across all channels.
 - `maxRetries` caps the number of reconnect attempts (default `Infinity`).
 - `baseDelayMs` / `maxDelayMs` tune the backoff window.
 
+The resume sequence is tracked as follows:
+
+1. Every incoming message carries a monotonically increasing `seq`.
+2. The client records the highest `seq` observed across all channels.
+3. On reconnect the client sends `{ "type": "resume", "since_seq": <lastSeq> }`
+   so the server replays everything after that sequence from its replay buffer.
+4. Replayed messages are delivered to subscribers in order, and the tracked
+   sequence advances as they arrive, so a second disconnect resumes from the
+   newest message rather than replaying duplicates.
+
+If no message has been observed yet, the client resumes from the `sinceSeq`
+option (default `0`). Backoff delays are exponential (`baseDelayMs * 2^attempt`)
+capped at `maxDelayMs`, with random jitter applied to avoid reconnect storms.
+=======
+
 ### Node and browser support
 
 The client uses the global `WebSocket` implementation available in browsers and
@@ -71,6 +86,27 @@ const ws = new WebSocketManager({
   WebSocketImpl: WebSocket as unknown as typeof globalThis.WebSocket,
 });
 ```
+
+## Package contents
+
+The published package contains runtime code only. Internal tooling and
+scaffolding modules (for example `npm_publishing_setup.ts`,
+`sdk_unit_tests.ts` and `react_native_compatibility.ts`) are not part of the
+public API and are not exported from the package entry point. They live outside
+`src` and are excluded from the build output.
+
+You can verify what will be published with:
+
+```bash
+npm pack --dry-run
+```
+
+## Types
+
+- `src/types/generated.ts` is generated from `docs/openapi.json`. Do not edit it; run `npm run generate:types`.
+- `src/types/index.ts` holds every other public type and re-exports the generated ones. Add new types here, not in a new file.
+
+`src/public_api.test.ts` checks the list of public exports. If you change it on purpose, run `npx vitest run src/public_api.test.ts -u`.
 
 ## Development
 

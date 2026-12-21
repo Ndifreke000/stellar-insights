@@ -9,13 +9,14 @@ use axum::{
 };
 use dashmap::DashMap;
 use futures::{sink::SinkExt, stream::SplitSink, stream::StreamExt};
+use redis::ConnectionManager;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, Mutex};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
@@ -138,14 +139,44 @@ pub struct ReplayEntry {
 }
 
 /// Per-channel replay buffer: retains the last `capacity` messages.
-struct ReplayBuffer {
+///
+/// Two storage backends:
+///
+/// - **Redis streams** when `REDIS_URL` is configured. Sequence numbers come
+///   from a per-channel Redis `INCR` counter, so they are global across
+///   instances, and entries live in a stream trimmed to `capacity` via
+///   `XADD … MAXLEN ~`. A client that reconnects to a *different* replica
+///   still receives every message it missed.
+/// - **In-memory** when Redis is absent, and whenever a Redis command fails,
+///   so replay keeps working with Redis down.
+#[derive(Clone)]
+pub struct ReplayBuffer {
+    inner: Arc<ReplayBufferInner>,
+}
+
+struct ReplayBufferInner {
+    channel: String,
+    /// Redis stream holding this channel's replay entries.
+    stream_key: String,
+    /// Redis counter key handing out global per-channel sequence numbers.
+    seq_key: String,
+    capacity: usize,
+    fallback: Mutex<InMemoryReplayBuffer>,
+    /// Redis client; `None` when Redis is not configured.
+    redis: Option<redis::Client>,
+    /// Lazily created, auto-reconnecting connection used for stream commands.
+    manager: tokio::sync::OnceCell<ConnectionManager>,
+}
+
+/// In-memory replay buffer implementation (internal).
+struct InMemoryReplayBuffer {
     entries: VecDeque<ReplayEntry>,
     capacity: usize,
     /// Next sequence number to assign.
     next_seq: u64,
 }
 
-impl ReplayBuffer {
+impl InMemoryReplayBuffer {
     fn new(capacity: usize) -> Self {
         Self {
             entries: VecDeque::with_capacity(capacity),
@@ -173,6 +204,172 @@ impl ReplayBuffer {
             .cloned()
             .collect()
     }
+
+    /// Get current head sequence number.
+    fn head_seq(&self) -> u64 {
+        self.next_seq.saturating_sub(1)
+    }
+}
+
+impl ReplayBuffer {
+    /// Create a new replay buffer, optionally backed by Redis.
+    fn new(channel: &str, capacity: usize, redis: Option<redis::Client>) -> Self {
+        Self {
+            inner: Arc::new(ReplayBufferInner {
+                channel: channel.to_string(),
+                stream_key: format!("ws:replay:{channel}:buffer"),
+                seq_key: format!("ws:replay:{channel}:seq"),
+                capacity,
+                fallback: Mutex::new(InMemoryReplayBuffer::new(capacity)),
+                redis,
+                manager: tokio::sync::OnceCell::new(),
+            }),
+        }
+    }
+
+    /// Shared connection manager, created lazily. Returns `None` when Redis
+    /// is not configured or currently unreachable.
+    async fn manager(&self) -> Option<ConnectionManager> {
+        let client = self.inner.redis.clone()?;
+        self.inner
+            .manager
+            .get_or_try_init(|| async { ConnectionManager::new(client).await })
+            .await
+            .map_err(|e| {
+                warn!(
+                    "ReplayBuffer '{}': Redis connect failed: {}",
+                    self.inner.channel, e
+                )
+            })
+            .ok()
+            .cloned()
+    }
+
+    /// Append a message, assigning it the next sequence number.
+    ///
+    /// With Redis configured the sequence comes from a per-channel `INCR`, so
+    /// every replica of the backend agrees on the ordering; the entry itself
+    /// is appended to a Redis stream trimmed to `capacity`. Without Redis (or
+    /// when a Redis command fails) the message is recorded in the in-memory
+    /// buffer instead, so replay still works for this instance's clients.
+    pub async fn push(&self, message: WsMessage) -> u64 {
+        if let Some(mut conn) = self.manager().await {
+            match self.push_redis(&mut conn, &message).await {
+                Some(seq) => return seq,
+                None => warn!(
+                    "ReplayBuffer '{}': Redis write failed, using in-memory buffer",
+                    self.inner.channel
+                ),
+            }
+        }
+        self.inner.fallback.lock().await.push(message)
+    }
+
+    /// Append via Redis stream; `None` signals the caller should fall back.
+    async fn push_redis(&self, conn: &mut ConnectionManager, message: &WsMessage) -> Option<u64> {
+        let seq: i64 = redis::cmd("INCR")
+            .arg(&self.inner.seq_key)
+            .query_async(conn)
+            .await
+            .map_err(|e| warn!("ReplayBuffer INCR failed: {}", e))
+            .ok()?;
+        let seq = u64::try_from(seq).ok()?;
+        let payload = serde_json::to_string(message)
+            .map_err(|e| warn!("ReplayBuffer serialize failed: {}", e))
+            .ok()?;
+        redis::cmd("XADD")
+            .arg(&self.inner.stream_key)
+            .arg("MAXLEN")
+            .arg("~") // approximate trimming; cheaper than exact
+            .arg(self.inner.capacity)
+            .arg("*") // server-generated stream id
+            .arg("seq")
+            .arg(seq.to_string())
+            .arg("message")
+            .arg(payload)
+            .query_async::<_, ()>(conn)
+            .await
+            .map_err(|e| warn!("ReplayBuffer XADD failed: {}", e))
+            .ok()?;
+        Some(seq)
+    }
+
+    /// Return all entries with `seq > after_seq`, oldest first.
+    pub async fn since(&self, after_seq: u64) -> Vec<ReplayEntry> {
+        if let Some(mut conn) = self.manager().await {
+            match self.since_redis(&mut conn).await {
+                Some(mut entries) => {
+                    entries.retain(|e| e.seq > after_seq);
+                    return entries;
+                }
+                None => warn!(
+                    "ReplayBuffer '{}': Redis read failed, using in-memory buffer",
+                    self.inner.channel
+                ),
+            }
+        }
+        self.inner.fallback.lock().await.since(after_seq)
+    }
+
+    /// Read the retained entries (ascending order) from the Redis stream.
+    async fn since_redis(&self, conn: &mut ConnectionManager) -> Option<Vec<ReplayEntry>> {
+        // Newest-first slice capped at the buffer capacity, then reversed.
+        let raw: Vec<(String, Vec<(String, String)>)> = redis::cmd("XREVRANGE")
+            .arg(&self.inner.stream_key)
+            .arg("+")
+            .arg("-")
+            .arg("COUNT")
+            .arg(self.inner.capacity)
+            .query_async(conn)
+            .await
+            .map_err(|e| warn!("ReplayBuffer XREVRANGE failed: {}", e))
+            .ok()?;
+        let mut entries: Vec<ReplayEntry> = raw
+            .into_iter()
+            .filter_map(|(_, fields)| parse_stream_entry(fields))
+            .collect();
+        entries.reverse();
+        Some(entries)
+    }
+
+    /// Current head sequence number for this channel.
+    pub async fn head_seq(&self) -> u64 {
+        if let Some(mut conn) = self.manager().await {
+            let raw: Vec<(String, Vec<(String, String)>)> = redis::cmd("XREVRANGE")
+                .arg(&self.inner.stream_key)
+                .arg("+")
+                .arg("-")
+                .arg("COUNT")
+                .arg(1)
+                .query_async(conn)
+                .await
+                .unwrap_or_default();
+            if let Some((_, fields)) = raw.into_iter().next() {
+                if let Some(entry) = parse_stream_entry(fields) {
+                    return entry.seq;
+                }
+            }
+        }
+        self.inner.fallback.lock().await.head_seq()
+    }
+}
+
+/// Decode one Redis stream entry (`seq` + `message` fields) into a
+/// [`ReplayEntry`]; `None` when fields are missing or malformed.
+fn parse_stream_entry(fields: Vec<(String, String)>) -> Option<ReplayEntry> {
+    let mut seq = None;
+    let mut message = None;
+    for (key, value) in fields {
+        match key.as_str() {
+            "seq" => seq = value.parse::<u64>().ok(),
+            "message" => message = serde_json::from_str(&value).ok(),
+            _ => {}
+        }
+    }
+    Some(ReplayEntry {
+        seq: seq?,
+        message: message?,
+    })
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -252,11 +449,16 @@ pub struct WsState {
     /// publish through Redis when we'll receive our own message back;
     /// otherwise messages are delivered locally so they are never lost.
     redis_subscribed: AtomicBool,
-    /// Per-channel replay buffers, keyed by channel name (#2791).
-    /// `None` channel key holds the global (non-channel) broadcast buffer.
-    replay_buffers: DashMap<String, tokio::sync::Mutex<ReplayBuffer>>,
-    /// Per-channel sequence counters, also used as a fast path to read the
-    /// current head sequence without locking the buffer.
+    /// Per-channel replay buffers, keyed by channel name.
+    ///
+    /// Each buffer is backed by Redis streams when `REDIS_URL` is configured
+    /// and by an in-memory ring otherwise, so reconnecting clients can resume
+    /// from their last sequence on any replica.
+    replay_buffers: DashMap<String, ReplayBuffer>,
+    /// Per-channel sequence counters used as a fast path to read the current
+    /// head sequence without touching the buffer. With Redis configured the
+    /// authoritative counter lives in Redis (`INCR`); this local atomic tracks
+    /// the highest sequence this instance has observed.
     channel_seq: DashMap<String, AtomicU64>,
     /// Authenticated Stellar account for each connection, populated when the
     /// client supplies a valid SEP-10 token at upgrade time (#2793).
@@ -302,6 +504,7 @@ impl WsState {
                 })
                 .ok()
         });
+
         Self {
             connections: DashMap::new(),
             subscriptions: DashMap::new(),
@@ -383,7 +586,7 @@ impl WsState {
                                             continue;
                                         }
                                     };
-                                    state.deliver_fanout_payload(&payload);
+                                    state.deliver_fanout_payload(&payload).await;
                                 }
                                 None => {
                                     warn!("WsState Redis pub/sub stream ended, reconnecting");
@@ -491,7 +694,10 @@ impl WsState {
     /// delivery whenever Redis isn't available.
     fn fanout(self: &Arc<Self>, channel: Option<String>, message: WsMessage) {
         if self.redis_client.is_none() || !self.redis_subscribed.load(Ordering::Acquire) {
-            self.deliver_local(channel.as_deref(), message);
+            let state = Arc::clone(self);
+            tokio::spawn(async move {
+                state.deliver_local(channel.as_deref(), message).await;
+            });
             return;
         }
 
@@ -504,7 +710,12 @@ impl WsState {
             Ok(p) => p,
             Err(e) => {
                 warn!("WsState: failed to serialise broadcast: {}", e);
-                self.deliver_local(envelope.channel.as_deref(), envelope.message);
+                let state = Arc::clone(self);
+                tokio::spawn(async move {
+                    state
+                        .deliver_local(envelope.channel.as_deref(), envelope.message)
+                        .await;
+                });
                 return;
             }
         };
@@ -523,7 +734,9 @@ impl WsState {
             };
             if !published {
                 // Don't lose the message for this instance's clients.
-                state.deliver_local(envelope.channel.as_deref(), envelope.message);
+                state
+                    .deliver_local(envelope.channel.as_deref(), envelope.message)
+                    .await;
             }
         });
     }
@@ -538,10 +751,10 @@ impl WsState {
             .cloned()
     }
 
-    fn deliver_local(&self, channel: Option<&str>, message: WsMessage) {
+    async fn deliver_local(&self, channel: Option<&str>, message: WsMessage) {
         let network_changed = matches!(message, WsMessage::NetworkChanged { .. });
         match channel {
-            Some(channel) => self.deliver_to_channel_local(channel, message),
+            Some(channel) => self.deliver_to_channel_local(channel, message).await,
             None => self.broadcast_local(message),
         }
         // Subscriptions are per-instance, so every instance drains its own.
@@ -551,9 +764,10 @@ impl WsState {
     }
 
     /// Handle a payload received from the Redis fan-out channel.
-    fn deliver_fanout_payload(&self, payload: &str) {
+    async fn deliver_fanout_payload(&self, payload: &str) {
         if let Ok(envelope) = serde_json::from_str::<FanoutEnvelope>(payload) {
-            self.deliver_local(envelope.channel.as_deref(), envelope.message);
+            self.deliver_local(envelope.channel.as_deref(), envelope.message)
+                .await;
             return;
         }
         // Instances from before the envelope format publish bare messages;
@@ -564,7 +778,7 @@ impl WsState {
         }
     }
 
-    fn deliver_to_channel_local(&self, channel: &str, message: WsMessage) {
+    async fn deliver_to_channel_local(&self, channel: &str, message: WsMessage) {
         let mut target_connections = Vec::new();
         for entry in self.subscriptions.iter() {
             let (connection_id, channels) = entry.pair();
@@ -573,36 +787,18 @@ impl WsState {
             }
         }
 
-        // Record in replay buffer and stamp with a sequence number (#2791).
-        // We use a synchronous path here: assign the next sequence number via
-        // the fast-path atomic counter and push to the buffer in a spawned task
-        // so we don't block the caller.
-        let seq = self
-            .channel_seq
-            .entry(channel.to_string())
-            .or_insert_with(|| AtomicU64::new(0))
-            .fetch_add(1, Ordering::AcqRel)
-            + 1;
+        // Record the message in the replay buffer and take the sequence number
+        // it was assigned. With Redis configured the buffer allocates that
+        // number from a per-channel `INCR`, so sequence numbers are global
+        // across instances and a reconnect to another replica still resumes
+        // gap-free; without Redis the in-memory counter is used.
+        let seq = self.record_for_replay(channel, message.clone()).await;
 
         let sequenced = WsMessage::Sequenced {
             channel: channel.to_string(),
             seq,
-            inner: Box::new(message.clone()),
+            inner: Box::new(message),
         };
-
-        // Record in the replay buffer (async, fire-and-forget).
-        {
-            let capacity = ws_replay_buffer_size();
-            let buf_entry = self
-                .replay_buffers
-                .entry(channel.to_string())
-                .or_insert_with(|| tokio::sync::Mutex::new(ReplayBuffer::new(capacity)));
-            // Try a non-blocking lock; if the buffer is busy we still deliver
-            // the message — we just skip recording this one entry.
-            if let Ok(mut buf) = buf_entry.try_lock() {
-                buf.push(message);
-            };
-        }
 
         // Deliver to each subscriber. `try_send` never blocks the broadcast
         // loop. When the per-connection queue is full we disconnect the slow
@@ -760,26 +956,33 @@ impl WsState {
         info!("All WebSocket connections have been closed");
     }
 
-    // ── Replay buffer (#2791) ──────────────────────────────────────────────
+    // ── Replay buffer ─────────────────────────────────────────────────────
+
+    /// Get (or lazily create) the replay buffer for `channel`.
+    ///
+    /// Buffers are Redis-backed whenever `REDIS_URL` is configured and
+    /// in-memory otherwise, so replay works in both single-instance and
+    /// multi-replica deployments.
+    fn replay_buffer(&self, channel: &str) -> ReplayBuffer {
+        let entry = self
+            .replay_buffers
+            .entry(channel.to_string())
+            .or_insert_with(|| {
+                ReplayBuffer::new(channel, ws_replay_buffer_size(), self.redis_client.clone())
+            });
+        entry.value().clone()
+    }
 
     /// Record `message` in the replay buffer for `channel` and return its
     /// assigned sequence number. Call this whenever a message is delivered to
     /// channel subscribers so reconnecting clients can catch up.
-    ///
-    /// Uses a channel key of `""` for global (non-channel) broadcasts.
     pub async fn record_for_replay(&self, channel: &str, message: WsMessage) -> u64 {
-        let capacity = ws_replay_buffer_size();
-        let buf_entry = self
-            .replay_buffers
-            .entry(channel.to_string())
-            .or_insert_with(|| tokio::sync::Mutex::new(ReplayBuffer::new(capacity)));
-        let mut buf = buf_entry.lock().await;
-        let seq = buf.push(message);
-        // Update the fast-path counter.
+        let seq = self.replay_buffer(channel).push(message).await;
+        // Keep the fast-path local counter in step with the buffer head.
         self.channel_seq
             .entry(channel.to_string())
             .or_insert_with(|| AtomicU64::new(0))
-            .store(seq, Ordering::Release);
+            .fetch_max(seq, Ordering::AcqRel);
         seq
     }
 
@@ -790,20 +993,12 @@ impl WsState {
     /// client is already up to date. Clients that reconnect pass the last
     /// sequence number they received; this returns only the delta.
     pub async fn replay_since(&self, channel: &str, after_seq: u64) -> Vec<ReplayEntry> {
-        if let Some(buf_entry) = self.replay_buffers.get(channel) {
-            buf_entry.lock().await.since(after_seq)
-        } else {
-            vec![]
-        }
+        self.replay_buffer(channel).since(after_seq).await
     }
 
     /// Current head sequence number for `channel` (0 if no messages yet).
-    #[must_use]
-    pub fn channel_head_seq(&self, channel: &str) -> u64 {
-        self.channel_seq
-            .get(channel)
-            .map(|a| a.load(Ordering::Acquire))
-            .unwrap_or(0)
+    pub async fn channel_head_seq(&self, channel: &str) -> u64 {
+        self.replay_buffer(channel).head_seq().await
     }
 }
 
@@ -866,6 +1061,23 @@ pub enum WsMessage {
         /// Last sequence number the client received on each channel.
         /// On reconnect, pass the highest `seq` seen per channel so the server
         /// can replay any messages missed during the disconnect (#2791).
+        ///
+        /// Resume contract (must match `sdk/typescript/src/websocket-manager.ts`):
+        /// - The client sends `{"type":"subscribe","channels":[...],"last_seq":{...}}`
+        ///   on every (re)connect, with `last_seq[channel]` set to the highest
+        ///   `seq` it has already processed for that channel (0/omitted = no replay).
+        /// - The server replays every buffered entry with `seq > last_seq[channel]`
+        ///   as a `replayed` message, in ascending `seq` order, *before* sending
+        ///   `subscription_confirm`.
+        /// - Sequence numbers are 1-based, strictly increasing per channel, and
+        ///   allocated when a message is recorded for replay (see
+        ///   `WsState::record_for_replay`). Live deliveries are wrapped in
+        ///   `sequenced` with the same `seq`, so a client can advance its cursor
+        ///   from either `sequenced` or `replayed` frames.
+        /// - Replay is bounded by the replay buffer window (`WS_REPLAY_BUFFER_SIZE`,
+        ///   default 200). If the client's cursor has fallen out of the window the
+        ///   server replays what it still retains; the client must treat the first
+        ///   replayed `seq` as authoritative and resync if it detects a gap.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         last_seq: Option<std::collections::HashMap<String, u64>>,
     },
@@ -1209,23 +1421,23 @@ async fn handle_socket(
                                     state_clone
                                         .subscribe_connection(connection_id, channels.clone());
 
-                                    // Replay missed messages (#2791): for each
-                                    // channel the client supplies a last_seq for,
-                                    // send all buffered entries it hasn't seen.
+                                    // Replay missed messages: for each channel
+                                    // the client supplies a last_seq for, send
+                                    // all buffered entries it hasn't seen.
+                                    // The buffer is Redis-backed when configured,
+                                    // so a client that reconnected to a different
+                                    // replica still catches up.
+                                    // Resume contract: replay entries with
+                                    // `seq > last_seq[channel]` in ascending
+                                    // order, before `subscription_confirm`.
+                                    // `last_seq` values of 0 (or absent) mean
+                                    // "no cursor yet" and skip replay.
                                     if let Some(ref seqs) = last_seq {
                                         for ch in &channels {
                                             let after = seqs.get(ch).copied().unwrap_or(0);
                                             if after > 0 {
-                                                let missed = state_clone
-                                                    .replay_buffers
-                                                    .get(ch)
-                                                    .map(|b| {
-                                                        b.try_lock()
-                                                            .ok()
-                                                            .map(|buf| buf.since(after))
-                                                            .unwrap_or_default()
-                                                    })
-                                                    .unwrap_or_default();
+                                                let missed =
+                                                    state_clone.replay_since(ch, after).await;
                                                 for entry in missed {
                                                     let replay = WsMessage::Replayed {
                                                         channel: ch.clone(),
@@ -1604,6 +1816,97 @@ mod tests {
         }
         assert_eq!(state.connection_count(), 5);
         assert!(state.try_acquire_connection_permit(ip).is_none());
+    }
+
+    #[tokio::test]
+    async fn test_replay_since_returns_only_missed_messages_in_order() {
+        let state = WsState::new();
+        let channel = "corridor:resume-test";
+
+        let seq1 = state
+            .record_for_replay(
+                channel,
+                WsMessage::Error {
+                    message: "one".to_string(),
+                },
+            )
+            .await;
+        let seq2 = state
+            .record_for_replay(
+                channel,
+                WsMessage::Error {
+                    message: "two".to_string(),
+                },
+            )
+            .await;
+        let seq3 = state
+            .record_for_replay(
+                channel,
+                WsMessage::Error {
+                    message: "three".to_string(),
+                },
+            )
+            .await;
+
+        assert_eq!((seq1, seq2, seq3), (1, 2, 3));
+
+        // A client that saw seq 1 receives exactly seq 2 and 3, in order.
+        let missed = state.replay_since(channel, seq1).await;
+        let seqs: Vec<u64> = missed.iter().map(|e| e.seq).collect();
+        assert_eq!(seqs, vec![seq2, seq3]);
+
+        // Up-to-date client gets nothing.
+        assert!(state.replay_since(channel, seq3).await.is_empty());
+
+        // Cursor beyond the head also yields nothing.
+        assert!(state.replay_since(channel, seq3 + 10).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_replay_buffer_respects_capacity_window() {
+        let state = WsState::new();
+        let channel = "corridor:window-test";
+        let capacity = ws_replay_buffer_size();
+
+        for i in 0..(capacity + 5) {
+            state
+                .record_for_replay(
+                    channel,
+                    WsMessage::Error {
+                        message: format!("msg-{i}"),
+                    },
+                )
+                .await;
+        }
+
+        // Cursor at 0 only sees what the buffer still retains.
+        let retained = state.replay_since(channel, 0).await;
+        assert_eq!(retained.len(), capacity);
+        assert_eq!(retained.first().map(|e| e.seq), Some(6));
+        assert_eq!(retained.last().map(|e| e.seq), Some((capacity + 5) as u64));
+    }
+
+    #[test]
+    fn test_subscribe_last_seq_wire_format() {
+        // The TypeScript manager sends `last_seq` as a map of channel -> seq.
+        let json = r#"{"type":"subscribe","channels":["corridor:a"],"last_seq":{"corridor:a":7}}"#;
+        let msg: WsMessage = serde_json::from_str(json).unwrap();
+        match msg {
+            WsMessage::Subscribe { channels, last_seq } => {
+                assert_eq!(channels, vec!["corridor:a".to_string()]);
+                let seqs = last_seq.expect("last_seq should deserialize");
+                assert_eq!(seqs.get("corridor:a"), Some(&7));
+            }
+            other => panic!("unexpected message: {other:?}"),
+        }
+
+        // Omitting `last_seq` remains valid (fresh connection).
+        let json = r#"{"type":"subscribe","channels":["corridor:a"]}"#;
+        let msg: WsMessage = serde_json::from_str(json).unwrap();
+        match msg {
+            WsMessage::Subscribe { last_seq, .. } => assert!(last_seq.is_none()),
+            other => panic!("unexpected message: {other:?}"),
+        }
     }
 
     #[test]

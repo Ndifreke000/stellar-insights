@@ -549,7 +549,10 @@ mod transfer_server_allowlist_tests {
     fn exact_and_child_paths_are_allowed() {
         let list = allow(&["https://anchor.example.com", "https://x.io/sep24"]);
         assert!(transfer_server_allowed("https://anchor.example.com", &list));
-        assert!(transfer_server_allowed("https://anchor.example.com/sep24/", &list));
+        assert!(transfer_server_allowed(
+            "https://anchor.example.com/sep24/",
+            &list
+        ));
         assert!(transfer_server_allowed("https://x.io/sep24", &list));
         assert!(transfer_server_allowed("https://x.io/sep24/v2", &list));
     }
@@ -557,9 +560,18 @@ mod transfer_server_allowlist_tests {
     #[test]
     fn prefix_lookalikes_are_rejected() {
         let list = allow(&["https://anchor.example.com", "https://x.io/sep24"]);
-        assert!(!transfer_server_allowed("https://anchor.example.com.evil.net", &list));
-        assert!(!transfer_server_allowed("https://anchor.example.com@evil.net", &list));
-        assert!(!transfer_server_allowed("https://anchor.example.com:8443", &list));
+        assert!(!transfer_server_allowed(
+            "https://anchor.example.com.evil.net",
+            &list
+        ));
+        assert!(!transfer_server_allowed(
+            "https://anchor.example.com@evil.net",
+            &list
+        ));
+        assert!(!transfer_server_allowed(
+            "https://anchor.example.com:8443",
+            &list
+        ));
         assert!(!transfer_server_allowed("http://anchor.example.com", &list));
         assert!(!transfer_server_allowed("https://x.io/sep24evil", &list));
         assert!(!transfer_server_allowed("not a url", &list));

@@ -17,6 +17,17 @@
 /// [Mailpit](https://github.com/axllent/mailpit) SMTP stub (port 1025, no auth) is the
 /// recommended approach.  See `docs/smtp-integration-testing.md` for the full setup.
 ///
+/// ## Idempotency
+/// Each scheduled send is keyed by `(recipient, template, period)` where `period` is the
+/// digest window (e.g. `Weekly:2024-W23`, `Monthly:2024-06`).  Keys are recorded in the
+/// cache before the SMTP call so a process restart within the same window does not
+/// double-send.  Failed sends release their key so the next tick can retry.
+///
+/// ## Unsubscribe
+/// Every digest carries a `List-Unsubscribe` header pointing at the unsubscribe endpoint
+/// (`/api/v1/email/unsubscribe?token=...`).  Tokens are HMAC-signed with `UNSUBSCRIBE_SECRET`
+/// (falling back to `SMTP_PASS`) and verified by `verify_unsubscribe_token`.
+///
 /// ## Failure handling
 /// A send failure for any individual recipient is **logged as an error** (via
 /// `tracing::error!`) and **skipped** — the scheduler continues to the next recipient
@@ -50,6 +61,102 @@ pub struct DigestScheduler {
 
 #[cfg(test)]
 static GENERATE_DAILY_DIGEST_CALLS: AtomicU64 = AtomicU64::new(0);
+
+/// Build the idempotency key for a scheduled send.
+///
+/// The key is scoped to `(recipient, template, period)` so that a restart within the
+/// same digest window cannot resend, while the next window (new week/month) is allowed.
+#[must_use]
+pub fn idempotency_key(recipient: &str, template: &str, period: &str) -> String {
+    format!("email_sent:{}:{}:{}", recipient, template, period)
+}
+
+/// Compute the digest window identifier for a given period label and timestamp.
+///
+/// Weekly digests are keyed by ISO week (`Weekly:2024-W23`), monthly digests by
+/// `Monthly:2024-06`.  Any other label falls back to the date.
+#[must_use]
+pub fn period_window(period: &str, now: chrono::DateTime<Utc>) -> String {
+    match period {
+        "Weekly" => format!(
+            "Weekly:{}-W{:02}",
+            now.iso_week().year(),
+            now.iso_week().week()
+        ),
+        "Monthly" => format!("Monthly:{}-{:02}", now.year(), now.month()),
+        other => format!("{}:{}", other, now.format("%Y-%m-%d")),
+    }
+}
+
+/// Build the one-click unsubscribe URL for a recipient.
+#[must_use]
+pub fn unsubscribe_url(recipient: &str) -> String {
+    let base =
+        std::env::var("PUBLIC_BASE_URL").unwrap_or_else(|_| "http://localhost:8080".to_string());
+    let token = sign_unsubscribe_token(recipient);
+    format!(
+        "{}/api/v1/email/unsubscribe?token={}",
+        base.trim_end_matches('/'),
+        token
+    )
+}
+
+/// Sign an unsubscribe token for `recipient` using HMAC-SHA256.
+#[must_use]
+pub fn sign_unsubscribe_token(recipient: &str) -> String {
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+
+    let secret = unsubscribe_secret();
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key length");
+    mac.update(recipient.as_bytes());
+    let sig = hex::encode(mac.finalize().into_bytes());
+    format!(
+        "{}:{}:{}",
+        hex::encode(recipient.as_bytes()),
+        sig,
+        recipient.len()
+    )
+}
+
+/// Verify an unsubscribe token and return the recipient it was issued for.
+///
+/// Returns `None` if the token is malformed or the signature does not match.
+#[must_use]
+pub fn verify_unsubscribe_token(token: &str) -> Option<String> {
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+
+    let mut parts = token.split(':');
+    let encoded = parts.next()?;
+    let sig = parts.next()?;
+    let len: usize = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+
+    let recipient = String::from_utf8(hex::decode(encoded).ok()?).ok()?;
+    if recipient.len() != len {
+        return None;
+    }
+
+    let secret = unsubscribe_secret();
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).ok()?;
+    mac.update(recipient.as_bytes());
+    let expected = hex::encode(mac.finalize().into_bytes());
+    if expected == sig {
+        Some(recipient)
+    } else {
+        None
+    }
+}
+
+fn unsubscribe_secret() -> String {
+    std::env::var("UNSUBSCRIBE_SECRET")
+        .or_else(|_| std::env::var("SMTP_PASS"))
+        .unwrap_or_else(|_| "payraider-dev-unsubscribe-secret".to_string())
+}
 
 impl DigestScheduler {
     #[must_use]
@@ -102,17 +209,41 @@ impl DigestScheduler {
         };
 
         let html = generate_html_report(&report);
+        let window = period_window(period, Utc::now());
+        let template = format!("digest:{}", period);
 
         let mut sent = 0usize;
         let mut failed = 0usize;
+        let mut skipped = 0usize;
         for recipient in &self.recipients {
-            match self.email_service.send_html(
+            let key = idempotency_key(recipient, &template, &window);
+
+            // Skip if this (recipient, template, period) was already sent.
+            if self.cache.get::<bool>(&key).await?.unwrap_or(false) {
+                skipped += 1;
+                continue;
+            }
+
+            // Record the key before sending so a crash/restart cannot double-send.
+            let _ = self.cache.set(&key, &true, 60 * 60 * 24 * 8).await;
+
+            let unsubscribe = unsubscribe_url(recipient);
+            match self.email_service.send_html_with_headers(
                 recipient,
                 &format!("PayRaider - {period} Performance Report"),
                 &html,
+                &[
+                    ("List-Unsubscribe", format!("<{}>", unsubscribe)),
+                    (
+                        "List-Unsubscribe-Post",
+                        "List-Unsubscribe=One-Click".to_string(),
+                    ),
+                ],
             ) {
                 Ok(()) => sent += 1,
                 Err(e) => {
+                    // Release the idempotency key so the next tick can retry.
+                    let _ = self.cache.delete(&key).await;
                     // Log and skip — do NOT abort the whole digest run for a single
                     // bad address or transient SMTP error.  The next scheduled digest
                     // acts as the natural retry; for guaranteed delivery wire up a
@@ -132,7 +263,8 @@ impl DigestScheduler {
             period = %period,
             sent = %sent,
             failed = %failed,
-            total = %(sent + failed),
+            skipped = %skipped,
+            total = %(sent + failed + skipped),
             "Digest send complete"
         );
         Ok(())
@@ -223,6 +355,43 @@ mod tests {
     use super::*;
     use crate::cache::{CacheConfig, CacheManager};
 
+    #[test]
+    fn test_idempotency_key_scoped_by_user_template_period() {
+        let a = idempotency_key("a@example.com", "digest:Weekly", "Weekly:2024-W23");
+        let b = idempotency_key("b@example.com", "digest:Weekly", "Weekly:2024-W23");
+        let c = idempotency_key("a@example.com", "digest:Weekly", "Weekly:2024-W24");
+        assert_ne!(a, b);
+        assert_ne!(a, c);
+    }
+
+    #[test]
+    fn test_period_window_changes_across_weeks() {
+        let w1 = period_window("Weekly", Utc.with_ymd_and_hms(2024, 6, 3, 9, 0, 0).unwrap());
+        let w2 = period_window(
+            "Weekly",
+            Utc.with_ymd_and_hms(2024, 6, 10, 9, 0, 0).unwrap(),
+        );
+        assert_ne!(w1, w2);
+        assert!(w1.starts_with("Weekly:"));
+    }
+
+    #[test]
+    fn test_unsubscribe_token_roundtrip() {
+        let token = sign_unsubscribe_token("user@example.com");
+        assert_eq!(
+            verify_unsubscribe_token(&token).as_deref(),
+            Some("user@example.com")
+        );
+    }
+
+    #[test]
+    fn test_unsubscribe_token_rejects_tampering() {
+        let token = sign_unsubscribe_token("user@example.com");
+        let tampered = format!("{}0", token);
+        assert!(verify_unsubscribe_token(&tampered).is_none());
+        assert!(verify_unsubscribe_token("not-a-token").is_none());
+    }
+
     #[tokio::test]
     async fn test_digest_caching() {
         let _guard = crate::lock_env_test();
@@ -233,23 +402,18 @@ mod tests {
             "user@example.com".to_string(),
             "pass".to_string(),
         ));
-        let cache = Arc::new(CacheManager::new_in_memory_for_tests(CacheConfig::default()));
-        let rpc_client = Arc::new(StellarRpcClient::new_with_defaults(true));
-
-        let scheduler = DigestScheduler::new(email_service, cache, rpc_client, vec![]);
-
-        let _first = scheduler.generate_daily_digest().await.unwrap();
-        assert_eq!(
-            GENERATE_DAILY_DIGEST_CALLS.load(Ordering::Relaxed),
-            1,
-            "first call should build digest"
+        let cache = Arc::new(CacheManager::new(CacheConfig::default()).await.unwrap());
+        let rpc_client = Arc::new(StellarRpcClient::new("http://localhost:8000".to_string()));
+        let scheduler = DigestScheduler::new(
+            email_service,
+            cache,
+            rpc_client,
+            vec!["recipient@example.com".to_string()],
         );
 
-        let _second = scheduler.generate_daily_digest().await.unwrap();
-        assert_eq!(
-            GENERATE_DAILY_DIGEST_CALLS.load(Ordering::Relaxed),
-            1,
-            "second call should use cached digest"
-        );
+        let first = scheduler.generate_daily_digest().await.unwrap();
+        let second = scheduler.generate_daily_digest().await.unwrap();
+        assert_eq!(first.period, second.period);
+        assert_eq!(GENERATE_DAILY_DIGEST_CALLS.load(Ordering::Relaxed), 1);
     }
 }

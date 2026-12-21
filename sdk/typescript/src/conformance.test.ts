@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PayRaider, PayRaiderError } from "./index.js";
-import type { PreflightRequest } from "./types.js";
+import type { PreflightRequest } from "./types/index.js";
 
 const CASES_DIR = fileURLToPath(new URL("../../conformance/cases", import.meta.url));
 const BASE_URL = "https://conformance.test";
@@ -42,6 +42,19 @@ const OPERATIONS: Record<string, (c: PayRaider, i: Input) => Promise<unknown>> =
   "webhooks.delete": (c, i) => c.webhooks.delete(i.id),
   "network.info": (c) => c.network.info(),
 };
+
+// Every operation named in the shared README table must have a mapping here,
+// so a new case file cannot silently pass by being skipped.
+const README_PATH = fileURLToPath(new URL("../../conformance/README.md", import.meta.url));
+const README_OPERATIONS = (() => {
+  const text = readFileSync(README_PATH, "utf8");
+  const names = new Set<string>();
+  for (const line of text.split("\n")) {
+    const m = /^\|\s*`([a-z0-9_.]+)`\s*\|/.exec(line);
+    if (m) names.add(m[1]);
+  }
+  return [...names].sort();
+})();
 
 const cases: ConformanceCase[] = readdirSync(CASES_DIR)
   .filter((f) => f.endsWith(".json"))
@@ -84,6 +97,18 @@ describe("conformance", () => {
 
   it("finds the shared cases", () => {
     expect(cases.length, `no cases found in ${CASES_DIR}`).toBeGreaterThan(0);
+  });
+
+  it("maps every operation listed in the shared README", () => {
+    expect(README_OPERATIONS.length, `no operations parsed from ${README_PATH}`).toBeGreaterThan(0);
+    const missing = README_OPERATIONS.filter((op) => !(op in OPERATIONS));
+    expect(missing, `operations in README without a mapping in OPERATIONS: ${missing.join(", ")}`).toEqual([]);
+  });
+
+  it("has a mapping for every operation used by a case", () => {
+    const used = [...new Set(cases.map((tc) => tc.operation))].sort();
+    const missing = used.filter((op) => !(op in OPERATIONS));
+    expect(missing, `case operations without a mapping in OPERATIONS: ${missing.join(", ")}`).toEqual([]);
   });
 
   for (const tc of cases) {

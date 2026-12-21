@@ -10,6 +10,7 @@ from .resources import (
     ApiKeysResource,
     AssetVerificationResource,
     AuthResource,
+    ContractEventsResource,
     CorridorsResource,
     CostCalculatorResource,
     GovernanceResource,
@@ -77,6 +78,7 @@ class PayRaider:
         self.network = NetworkResource(self._http)
         self.governance = GovernanceResource(self._http)
         self.asset_verification = AssetVerificationResource(self._http)
+        self.contract_events = ContractEventsResource(self._http)
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -101,4 +103,6 @@ __all__ = [
     "PreflightCheck",
     "PreflightDecision",
     "PreflightResponse",
+    "IndexedEvent",
+    "EventQuery",
 ]

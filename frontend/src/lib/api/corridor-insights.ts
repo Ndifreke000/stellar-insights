@@ -83,6 +83,57 @@ export function getCorridorHealthScore(key: string, window: InsightWindow): Prom
   return api.get<CorridorHealthScore>(`/corridors/${encodeCorridorKey(key)}/health-score?window=${window}`);
 }
 
+/** Trend windows accepted by `/corridors/{key}/trends`. */
+export type TrendWindow = "24h" | "7d" | "30d" | "90d";
+export type TrendBucket = "hour" | "day";
+
+export interface CorridorSeriesPoint {
+  bucket_start: string;
+  total_transactions: number;
+  successful_transactions: number;
+  failed_transactions: number;
+  /** Percent, or null when the bucket had no transactions. */
+  success_rate: number | null;
+  volume_usd: number;
+  avg_latency_ms: number | null;
+  liquidity_depth_usd: number;
+}
+
+export interface CorridorTrends {
+  corridor_key: string;
+  window: TrendWindow;
+  bucket: TrendBucket;
+  from: string;
+  to: string;
+  series: CorridorSeriesPoint[];
+}
+
+/** Stored time series for a corridor (404 when no data, see `isNoCorridorData`). */
+export function getCorridorTrends(
+  key: string,
+  window: TrendWindow,
+  bucket: TrendBucket = "day",
+): Promise<CorridorTrends> {
+  return api.get<CorridorTrends>(
+    `/corridors/${encodeCorridorKey(key)}/trends?window=${window}&bucket=${bucket}`,
+  );
+}
+
+/**
+ * Daily health history for forecasting: one point per bucket that actually
+ * had transactions, using the bucket's success rate (0-100) as health.
+ */
+export function trendsToHealthHistory(
+  trends: Pick<CorridorTrends, "series">,
+): { date: string; health: number }[] {
+  return trends.series
+    .filter((p) => p.success_rate !== null && p.total_transactions > 0)
+    .map((p) => ({
+      date: p.bucket_start.split("T")[0],
+      health: Math.round((p.success_rate as number) * 10) / 10,
+    }));
+}
+
 export function getCorridorAnomalies(key: string, lookback: InsightWindow): Promise<AnomalyReport> {
   return api.get<AnomalyReport>(`/corridors/${encodeCorridorKey(key)}/anomalies?lookback=${lookback}`);
 }

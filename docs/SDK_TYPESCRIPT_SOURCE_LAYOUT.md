@@ -47,6 +47,9 @@ sdk/typescript/
 ├── src/                          ← runtime code only
 │   ├── index.ts
 │   ├── api-client.ts
+│   ├── types/
+│   │   ├── generated.ts          ← generated from docs/openapi.json, never edited by hand
+│   │   └── index.ts              ← every other public type (#3083)
 │   └── ...
 ├── scripts/
 │   └── npm_publishing_setup.ts   ← moved here

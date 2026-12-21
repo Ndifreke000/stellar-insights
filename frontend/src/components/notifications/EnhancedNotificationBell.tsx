@@ -34,6 +34,34 @@ const PRIORITY_COLORS: Record<NotificationPriority, string> = {
   critical: 'bg-red-500 animate-pulse',
 };
 
+const PRIORITY_ORDER: Record<NotificationPriority, number> = {
+  low: 0,
+  medium: 1,
+  high: 2,
+  critical: 3,
+};
+
+function getHighestPriority(notifications: BaseNotification[]): NotificationPriority {
+  if (notifications.length === 0) return 'low';
+  return notifications.reduce<NotificationPriority>((highest, n) =>
+    PRIORITY_ORDER[n.priority] > PRIORITY_ORDER[highest] ? n.priority : highest,
+    'low'
+  );
+}
+
+function formatRelativeTime(timestamp: Date | string | number): string {
+  const date = timestamp instanceof Date ? timestamp : new Date(timestamp);
+  const diffMs = Date.now() - date.getTime();
+  const diffSec = Math.floor(diffMs / 1000);
+  if (diffSec < 60) return 'just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay}d ago`;
+}
+
 export const EnhancedNotificationBell: React.FC<NotificationBellProps> = ({ className = '' }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
@@ -204,75 +232,8 @@ export const EnhancedNotificationBell: React.FC<NotificationBellProps> = ({ clas
                   }}
                   className="w-full"
                 >
-                  View all {unreadCount} notifications
+                  View all notifications
                 </Button>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Quick Actions Panel */}
-        <AnimatePresence>
-          {isOpen && (
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="absolute top-full right-0 mt-2 w-96 bg-white dark:bg-slate-900 rounded-lg shadow-lg border border-gray-200 dark:border-slate-700 z-50"
-            >
-              <div className="p-4">
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="font-semibold">Quick Actions</h3>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setIsOpen(false)}
-                  >
-                    <X className="h-4 w-4" />
-                  </Button>
-                </div>
-
-                <div className="space-y-3">
-                  <Button
-                    variant="outline"
-                    className="w-full justify-start"
-                    onClick={() => {
-                      markAllAsRead();
-                      setIsOpen(false);
-                    }}
-                    disabled={unreadCount === 0}
-                  >
-                    <CheckCircle className="h-4 w-4 mr-2" />
-                    Mark all as read
-                  </Button>
-
-                  <Button
-                    variant="outline"
-                    className="w-full justify-start"
-                    onClick={() => {
-                      // Open full notification center
-                      setIsOpen(false);
-                      // This would typically open the main notification center
-                      window.dispatchEvent(new CustomEvent('openNotificationCenter'));
-                    }}
-                  >
-                    <Bell className="h-4 w-4 mr-2" />
-                    Open notification center
-                  </Button>
-
-                  <Button
-                    variant="outline"
-                    className="w-full justify-start"
-                    onClick={() => {
-                      // Open notification settings
-                      setIsOpen(false);
-                      // This would typically open settings
-                      window.dispatchEvent(new CustomEvent('openNotificationSettings'));
-                    }}
-                  >
-                    Settings
-                  </Button>
-                </div>
               </div>
             </motion.div>
           )}
@@ -282,34 +243,4 @@ export const EnhancedNotificationBell: React.FC<NotificationBellProps> = ({ clas
   );
 };
 
-// Helper function to get highest priority from notifications
-function getHighestPriority(notifications: BaseNotification[]): NotificationPriority {
-  if (notifications.length === 0) return 'low';
-
-  const priorityOrder = { critical: 4, high: 3, medium: 2, low: 1 };
-
-  return notifications.reduce((highest, notification) => {
-    return priorityOrder[notification.priority] > priorityOrder[highest]
-      ? notification.priority
-      : highest;
-  }, 'low' as NotificationPriority);
-}
-
-// Helper function to format relative time
-function formatRelativeTime(date: Date): string {
-  const now = new Date();
-  const diffInSeconds = Math.floor((now.getTime() - date.getTime()) / 1000);
-
-  if (diffInSeconds < 60) {
-    return 'just now';
-  } else if (diffInSeconds < 3600) {
-    const minutes = Math.floor(diffInSeconds / 60);
-    return `${minutes}m ago`;
-  } else if (diffInSeconds < 86400) {
-    const hours = Math.floor(diffInSeconds / 3600);
-    return `${hours}h ago`;
-  } else {
-    const days = Math.floor(diffInSeconds / 86400);
-    return `${days}d ago`;
-  }
-}
+export default EnhancedNotificationBell;

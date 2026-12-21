@@ -52,7 +52,10 @@ fn validate_rule_fields(
         if canonical_metric(m).is_none() {
             return Err(crate::error::ApiError::bad_request(
                 "INVALID_METRIC",
-                format!("metric_type must be one of {}", SUPPORTED_METRICS.join(", ")),
+                format!(
+                    "metric_type must be one of {}",
+                    SUPPORTED_METRICS.join(", ")
+                ),
             ));
         }
     }
@@ -60,7 +63,10 @@ fn validate_rule_fields(
         if !SUPPORTED_CONDITIONS.contains(&c) {
             return Err(crate::error::ApiError::bad_request(
                 "INVALID_CONDITION",
-                format!("condition must be one of {}", SUPPORTED_CONDITIONS.join(", ")),
+                format!(
+                    "condition must be one of {}",
+                    SUPPORTED_CONDITIONS.join(", ")
+                ),
             ));
         }
     }

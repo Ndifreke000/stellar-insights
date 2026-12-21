@@ -91,7 +91,7 @@ impl AggregationService {
             info!("Triggering hourly corridor aggregation");
 
             // Check for pending retries first
-            if let Err(e) = self.process_pending_retries() {
+            if let Err(e) = self.process_pending_retries().await {
                 error!("Failed to process pending retries: {}", e);
             }
 
@@ -123,12 +123,77 @@ impl AggregationService {
         Ok(rows.into_iter().map(|(account,)| account).collect())
     }
 
-    /// Process jobs marked for retry
-    fn process_pending_retries(&self) -> Result<()> {
-        // This would query for jobs with status 'pending_retry'
-        // and retry them. For simplicity, we'll skip this for now
-        // as it requires additional database queries
-        Ok(())
+    /// Backoff before the next retry of a job that has failed `retry_count`
+    /// times: `RETRY_DELAY_SECS * 2^(retry_count - 1)`.
+    fn retry_backoff(retry_count: i32) -> Duration {
+        let exp = u32::try_from(retry_count.saturating_sub(1).clamp(0, 16)).unwrap_or(0);
+        Duration::seconds(i64::try_from(RETRY_DELAY_SECS).unwrap_or(60) * (1_i64 << exp))
+    }
+
+    /// Re-run hourly jobs marked `pending_retry` (#2985).
+    ///
+    /// Each retry re-aggregates the job's original window (its `created_at`),
+    /// so a window that failed once and then succeeds is aggregated exactly
+    /// once; metric writes are upserts keyed on `(corridor_key, hour_bucket)`,
+    /// so retries are idempotent per window. Jobs are claimed atomically, so
+    /// concurrent schedulers never double-process a window. Retries are
+    /// spaced with exponential backoff, and a job that exhausts
+    /// `MAX_RETRIES` moves to `failed` (see `handle_job_failure`).
+    pub async fn process_pending_retries(&self) -> Result<usize> {
+        let jobs = self
+            .db
+            .aggregation_db()
+            .fetch_pending_retry_jobs(MAX_RETRIES)
+            .await?;
+        let now = Utc::now();
+        let mut retried = 0;
+
+        for (job_id, retry_count, created_at, updated_at) in jobs {
+            let last_failure = DateTime::parse_from_rfc3339(&updated_at)
+                .map(|t| t.with_timezone(&Utc))
+                .unwrap_or(now);
+            if now < last_failure + Self::retry_backoff(retry_count) {
+                continue;
+            }
+            let Ok(window_end) = DateTime::parse_from_rfc3339(&created_at) else {
+                warn!(
+                    "Job {} has unparseable created_at {:?}; marking failed",
+                    job_id, created_at
+                );
+                self.update_job_status(&job_id, "failed", Some("unparseable job window"))
+                    .await?;
+                continue;
+            };
+            if !self.db.aggregation_db().claim_retry_job(&job_id).await? {
+                continue;
+            }
+
+            info!(
+                "Retrying aggregation job {} (attempt {})",
+                job_id,
+                retry_count + 1
+            );
+            retried += 1;
+            match self
+                .execute_aggregation(&job_id, window_end.with_timezone(&Utc))
+                .await
+            {
+                Ok(count) => {
+                    info!(
+                        "Retry of job {} succeeded ({} corridor metrics)",
+                        job_id, count
+                    );
+                    self.update_job_status(&job_id, "completed", None).await?;
+                    self.invalidate_after_aggregation().await;
+                }
+                Err(e) => {
+                    error!("Retry of job {} failed: {}", job_id, e);
+                    self.handle_job_failure(&job_id, &e.to_string()).await?;
+                }
+            }
+        }
+
+        Ok(retried)
     }
 
     /// Run the hourly aggregation job
@@ -424,9 +489,12 @@ impl AggregationService {
                 .await?;
         } else {
             error!(
-                "Job {} failed after {} retries. Marking as failed.",
-                job_id, MAX_RETRIES
+                alert = "aggregation_job_failed",
+                "Job {} failed after {} retries. Marking as failed.", job_id, MAX_RETRIES
             );
+            crate::observability::job_metrics::JOB_FAILURES_TOTAL
+                .with_label_values(&["corridor_aggregation_hourly", "max_retries_exceeded"])
+                .inc();
             self.update_job_status(job_id, "failed", Some(error_message))
                 .await?;
         }
@@ -745,5 +813,86 @@ mod tests {
         .await
         .expect("aggregation job status query should succeed");
         assert_eq!(status, "completed");
+    }
+
+    async fn insert_retry_job(db: &Database, id: &str, retry_count: i32, failed_secs_ago: i64) {
+        let now = Utc::now();
+        sqlx::query(
+            "INSERT INTO aggregation_jobs (id, job_type, status, retry_count, created_at, updated_at)
+             VALUES (?, 'hourly', 'pending_retry', ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(retry_count)
+        .bind(now.to_rfc3339())
+        .bind((now - Duration::seconds(failed_secs_ago)).to_rfc3339())
+        .execute(db.pool())
+        .await
+        .expect("insert retry job");
+    }
+
+    async fn job_status(db: &Database, id: &str) -> String {
+        sqlx::query_scalar("SELECT status FROM aggregation_jobs WHERE id = ?")
+            .bind(id)
+            .fetch_one(db.pool())
+            .await
+            .expect("job status")
+    }
+
+    #[tokio::test]
+    async fn test_pending_retry_is_aggregated_once() {
+        let (db, _temp_dir) = setup_test_db().await;
+        insert_test_payment(
+            &db,
+            Utc::now() - Duration::minutes(10),
+            50.0,
+            "USDC",
+            "issuer1",
+        )
+        .await;
+        insert_retry_job(&db, "job-1", 1, 3600).await;
+
+        let service = AggregationService::new(Arc::clone(&db), AggregationConfig::default());
+        assert_eq!(service.process_pending_retries().await.unwrap(), 1);
+        assert_eq!(job_status(&db, "job-1").await, "completed");
+
+        // A second pass must not pick the completed window up again.
+        assert_eq!(service.process_pending_retries().await.unwrap(), 0);
+        let total: i64 =
+            sqlx::query_scalar("SELECT SUM(total_transactions) FROM corridor_metrics_hourly")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(total, 1);
+    }
+
+    #[tokio::test]
+    async fn test_pending_retry_respects_backoff() {
+        let (db, _temp_dir) = setup_test_db().await;
+        insert_retry_job(&db, "job-2", 2, 1).await;
+        let service = AggregationService::new(Arc::clone(&db), AggregationConfig::default());
+        assert_eq!(service.process_pending_retries().await.unwrap(), 0);
+        assert_eq!(job_status(&db, "job-2").await, "pending_retry");
+    }
+
+    #[tokio::test]
+    async fn test_claim_retry_job_is_exclusive() {
+        let (db, _temp_dir) = setup_test_db().await;
+        insert_retry_job(&db, "job-3", 1, 3600).await;
+        let agg = db.aggregation_db();
+        assert!(agg.claim_retry_job("job-3").await.unwrap());
+        assert!(!agg.claim_retry_job("job-3").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn test_retry_exhaustion_marks_failed_and_counts_metric() {
+        let (db, _temp_dir) = setup_test_db().await;
+        insert_retry_job(&db, "job-4", MAX_RETRIES, 0).await;
+        let service = AggregationService::new(Arc::clone(&db), AggregationConfig::default());
+        let metric = crate::observability::job_metrics::JOB_FAILURES_TOTAL
+            .with_label_values(&["corridor_aggregation_hourly", "max_retries_exceeded"]);
+        let before = metric.get();
+        service.handle_job_failure("job-4", "boom").await.unwrap();
+        assert_eq!(job_status(&db, "job-4").await, "failed");
+        assert_eq!(metric.get(), before + 1);
     }
 }

@@ -1,4 +1,4 @@
-import type { PayRaiderConfig, ApiError } from "./types.js";
+import type { PayRaiderConfig, ApiError } from "./types/index.js";
 import {
   DEFAULT_BASE_DELAY_MS,
   DEFAULT_MAX_DELAY_MS,

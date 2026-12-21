@@ -13,6 +13,10 @@ import {
   UseAnchorDetailOptions,
   UseAnchorDetailReturn,
 } from '@app-types/anchor';
+import {
+  assertMockFallbackAllowed,
+  NoDataAvailableError,
+} from '../utils/mockFallback';
 
 function isStellarAccountAddress(value: string): boolean {
   const trimmed = value.trim();
@@ -251,6 +255,10 @@ function applyFallbackResult(
   warning: string,
   cachedData?: AnchorDetailData | null,
 ): void {
+  if (dataSource === 'mock') {
+    // Release builds never show sample data (#3001).
+    assertMockFallbackAllowed(warning.startsWith('Offline'));
+  }
   const data =
     dataSource === 'cache' && cachedData
       ? cachedData
@@ -349,8 +357,8 @@ export function useAnchorDetail({
           'Live data unavailable. Showing sample data.',
         );
       }
-    } catch {
-      setError('Failed to load anchor data');
+    } catch (err) {
+      setError(err instanceof NoDataAvailableError ? err.message : 'Failed to load anchor data');
       setData(null);
       setDataSource(null);
       setWarning(null);

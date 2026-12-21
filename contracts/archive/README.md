@@ -1,36 +1,20 @@
-# Archived Soroban contracts
+# Archived Contracts
 
-Everything in this directory is **excluded** from the `contracts/` Cargo
-workspace (`exclude = ["archive"]`) and is **not** built, linted, fuzzed,
-benchmarked or tested in CI. Changes under `contracts/archive/**` do not
-trigger the contract workflows.
+This directory contains legacy Soroban contracts (escrow, multisig, governance, and others) that are **no longer deployed** and are **not part of the active workspace**.
 
-| Directory | What it was |
-|---|---|
-| `access-control` | Generic role registry |
-| `analytics` | Earlier snapshot contract, superseded by `payraider` |
-| `escrow` | Payment escrow |
-| `governance`, `governance-voting` | On-chain proposals and voting |
-| `multi-admin`, `multi-sig-wallet` | Multi-party admin / wallet |
-| `pausable` | Stand-alone pause module |
-| `snapshot-verification-rewards` | Rewards for third-party snapshot verification |
-| `time-locked-transactions` | Delayed execution |
-| `token-swap` | Token swap |
-| `upgrade` | Upgrade helper |
-| `tests/` | Fuzz and testnet integration tests for the contracts above |
+## Status
 
-Only `payraider` is part of the off-ramp product. The backend talks to it via
-`SNAPSHOT_CONTRACT_ID`; nothing outside `contracts/` references, deploys or
-calls the crates above. They were first dropped from the workspace in #2227
-and physically moved here in #2598.
+- **Not deployed** — none of these contracts are used in production.
+- **Not built by CI** — `contracts/archive` is excluded from the Cargo workspace, so `cargo test --workspace` only builds live contracts.
+- **Retained for reference only** — kept for historical context and potential migration reference.
 
-## Restoring a contract
+## Usage
 
-1. Move the directory back to `contracts/<name>` (and its tests from
-   `archive/tests/` back to `contracts/tests/`).
-2. Add it to `members` in `contracts/Cargo.toml`.
-3. Wire it into a real product flow before merging — an unused contract is
-   audit surface with no benefit.
+Do not add new contracts here. If you need to inspect or build an archived contract, do so explicitly from within its own directory, e.g.:
 
-The crates still use `soroban-sdk = { workspace = true }`, so to build one in
-place you must restore it to the workspace first.
+```bash
+cd contracts/archive/<contract-name>
+cargo build
+```
+
+For live contracts, see the workspace members in [`contracts/Cargo.toml`](../Cargo.toml).

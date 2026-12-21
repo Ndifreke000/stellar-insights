@@ -41,9 +41,14 @@ pub const STROOPS_PER_UNIT: i128 = 10_000_000;
 /// Exact asset amount represented as an integer number of stroops (1e-7 units).
 ///
 /// Stellar amounts have 7 decimal places; storing them as `i128` stroops avoids
-/// the precision loss that occurs when summing `f64` values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
-#[serde(transparent)]
+/// the precision loss that occurs when summing `f64` values (issue #3002).
+///
+/// * JSON: serialized as a decimal **string** (`"12.5"`) so no client parses
+///   it into a float. Deserializes from a decimal string, or from an integer
+///   meaning raw stroops (the previous wire format).
+/// * SQLite: stored as `INTEGER` stroops. Decoding also accepts legacy `REAL`
+///   unit values and `TEXT` decimals so pre-migration rows still load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]
 pub struct Amount(pub i128);
 
 impl Amount {
@@ -134,6 +139,98 @@ impl Amount {
     #[must_use]
     pub fn checked_add(self, other: Self) -> Option<Self> {
         self.0.checked_add(other.0).map(Self)
+    }
+
+    /// Convert a legacy floating-point unit value to stroops, rounding to the
+    /// nearest stroop. Returns `None` for NaN/infinite input.
+    #[must_use]
+    pub fn from_f64_units(value: f64) -> Option<Self> {
+        if !value.is_finite() {
+            return None;
+        }
+        let stroops = (value * STROOPS_PER_UNIT as f64).round();
+        if stroops.abs() >= i128::MAX as f64 {
+            return None;
+        }
+        Some(Self(stroops as i128))
+    }
+
+    /// Lossy conversion to a unit `f64`, for display-only maths (charts,
+    /// percentages). Never feed the result back into stored amounts.
+    #[must_use]
+    pub fn to_f64_lossy(self) -> f64 {
+        self.0 as f64 / STROOPS_PER_UNIT as f64
+    }
+}
+
+impl Serialize for Amount {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string_trimmed())
+    }
+}
+
+impl<'de> Deserialize<'de> for Amount {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Decimal(String),
+            Stroops(i64),
+        }
+        match Wire::deserialize(deserializer)? {
+            Wire::Decimal(s) => Self::parse(&s).ok_or_else(|| {
+                serde::de::Error::custom(format!(
+                    "invalid amount {s:?}: expected a decimal with at most 7 fractional digits"
+                ))
+            }),
+            Wire::Stroops(n) => Ok(Self(i128::from(n))),
+        }
+    }
+}
+
+impl sqlx::Type<sqlx::Sqlite> for Amount {
+    fn type_info() -> <sqlx::Sqlite as sqlx::Database>::TypeInfo {
+        <i64 as sqlx::Type<sqlx::Sqlite>>::type_info()
+    }
+
+    fn compatible(ty: &<sqlx::Sqlite as sqlx::Database>::TypeInfo) -> bool {
+        <i64 as sqlx::Type<sqlx::Sqlite>>::compatible(ty)
+            || <f64 as sqlx::Type<sqlx::Sqlite>>::compatible(ty)
+            || <String as sqlx::Type<sqlx::Sqlite>>::compatible(ty)
+    }
+}
+
+impl<'q> sqlx::Encode<'q, sqlx::Sqlite> for Amount {
+    fn encode_by_ref(
+        &self,
+        buf: &mut <sqlx::Sqlite as sqlx::Database>::ArgumentBuffer,
+    ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
+        // Stellar amounts are int64 stroops on-chain, so this never fails
+        // for real ledger data.
+        let stroops = i64::try_from(self.0)?;
+        <i64 as sqlx::Encode<'q, sqlx::Sqlite>>::encode_by_ref(&stroops, buf)
+    }
+}
+
+impl<'r> sqlx::Decode<'r, sqlx::Sqlite> for Amount {
+    fn decode(
+        value: <sqlx::Sqlite as sqlx::Database>::ValueRef<'r>,
+    ) -> Result<Self, sqlx::error::BoxDynError> {
+        use sqlx::{TypeInfo, ValueRef};
+        let kind = value.type_info().name().to_string();
+        match kind.as_str() {
+            "REAL" => {
+                let units = <f64 as sqlx::Decode<'r, sqlx::Sqlite>>::decode(value)?;
+                Self::from_f64_units(units).ok_or_else(|| "non-finite amount".into())
+            }
+            "TEXT" => {
+                let text = <String as sqlx::Decode<'r, sqlx::Sqlite>>::decode(value)?;
+                Self::parse(&text).ok_or_else(|| format!("invalid amount {text:?}").into())
+            }
+            _ => Ok(Self(i128::from(
+                <i64 as sqlx::Decode<'r, sqlx::Sqlite>>::decode(value)?,
+            ))),
+        }
     }
 }
 
@@ -401,7 +498,8 @@ pub struct PaymentRow {
     pub destination_asset_code: String,
     #[sqlx(default)]
     pub destination_asset_issuer: String,
-    pub amount: f64,
+    /// Exact amount (stroops); stored in `payments.amount_stroops` (#3002).
+    pub amount: Amount,
     #[sqlx(default)]
     pub successful: bool,
     #[sqlx(default)]
@@ -749,3 +847,70 @@ pub struct StatusStat {
 }
 pub mod cost;
 pub mod retention;
+
+#[cfg(test)]
+mod amount_tests {
+    use super::Amount;
+
+    #[test]
+    fn summing_point_one_ten_times_is_exactly_one() {
+        let tenth = Amount::parse("0.1").unwrap();
+        let total: Amount = std::iter::repeat(tenth).take(10).sum();
+        assert_eq!(total, Amount::parse("1").unwrap());
+        // The f64 equivalent is not exact.
+        let float_total: f64 = std::iter::repeat(0.1f64).take(10).sum();
+        assert_ne!(float_total, 1.0);
+    }
+
+    #[test]
+    fn serializes_as_decimal_string() {
+        let a = Amount::parse("100.5000000").unwrap();
+        assert_eq!(serde_json::to_value(a).unwrap(), serde_json::json!("100.5"));
+        let back: Amount = serde_json::from_value(serde_json::json!("100.5")).unwrap();
+        assert_eq!(back, a);
+        // Legacy wire format: integer stroops.
+        let legacy: Amount = serde_json::from_value(serde_json::json!(1_005_000_000)).unwrap();
+        assert_eq!(legacy, a);
+        assert!(serde_json::from_value::<Amount>(serde_json::json!("1.12345678")).is_err());
+    }
+
+    #[test]
+    fn legacy_float_values_convert_to_the_nearest_stroop() {
+        for s in ["0.1", "123.4567891", "922337203685.4775807", "0.0000001"] {
+            let exact = Amount::parse(s).unwrap();
+            let via_float = Amount::from_f64_units(s.parse::<f64>().unwrap()).unwrap();
+            // f64 has ~15.9 significant digits: exact below 2^53 stroops.
+            if exact.stroops().unsigned_abs() < (1u128 << 53) {
+                assert_eq!(via_float, exact, "{s}");
+            }
+        }
+        assert!(Amount::from_f64_units(f64::NAN).is_none());
+    }
+
+    #[tokio::test]
+    async fn sqlite_round_trip_and_legacy_real_column() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE t (i INTEGER, r REAL, s TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let a = Amount::parse("42.1234567").unwrap();
+        sqlx::query("INSERT INTO t (i, r, s) VALUES (?, ?, ?)")
+            .bind(a)
+            .bind(42.1234567f64)
+            .bind("42.1234567")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (i, r, s): (Amount, Amount, Amount) = sqlx::query_as("SELECT i, r, s FROM t")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!((i, r, s), (a, a, a));
+        let raw: i64 = sqlx::query_scalar("SELECT i FROM t")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(raw, 421_234_567);
+    }
+}

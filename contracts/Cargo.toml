@@ -43,8 +43,12 @@ incremental = false
 rpath = false
 
 [profile.bench]
+# Benchmarks must reflect release gas costs; keep debug assertions off so
+# measured instruction counts match production builds.
 opt-level = 3
 debug = false
+debug-assertions = false
+overflow-checks = false
 
 [profile.release-with-logs]
 inherits = "release"

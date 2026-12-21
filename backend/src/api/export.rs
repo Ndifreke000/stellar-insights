@@ -744,7 +744,10 @@ pub async fn export_payments(
 
     let payments = sqlx::query_as::<_, PaymentRow>(
         r"
-        SELECT * FROM payments
+        -- Exact stroops (#3002). sqlx resolves duplicate column names to the
+        -- last one, so this alias overrides the legacy REAL `amount`.
+        SELECT *, COALESCE(amount_stroops, CAST(ROUND(amount * 10000000) AS INTEGER)) AS amount
+        FROM payments
         WHERE created_at BETWEEN $1 AND $2
         ORDER BY created_at DESC
         LIMIT $3
@@ -833,7 +836,8 @@ async fn export_payments_csv_stream(
 
         let mut rows = sqlx::query_as::<_, PaymentRow>(
             r"
-            SELECT * FROM payments
+            SELECT *, COALESCE(amount_stroops, CAST(ROUND(amount * 10000000) AS INTEGER)) AS amount
+            FROM payments
             WHERE created_at BETWEEN $1 AND $2
             ORDER BY created_at DESC
             LIMIT $3
@@ -946,7 +950,7 @@ fn export_payments_excel(payments: &[PaymentRow]) -> ApiResult<impl IntoResponse
             )
             .map_err(|e| ApiError::internal("EXPORT_ERROR", e.to_string()))?;
         worksheet
-            .write(row, 5, p.amount)
+            .write(row, 5, p.amount.to_string())
             .map_err(|e| ApiError::internal("EXPORT_ERROR", e.to_string()))?;
         worksheet
             .write(row, 6, if p.successful { "Yes" } else { "No" })
@@ -993,7 +997,7 @@ mod tests {
             source_asset_issuer: "GISSUER".to_string(),
             destination_asset_code: "USDC".to_string(),
             destination_asset_issuer: "GISSUER".to_string(),
-            amount,
+            amount: crate::models::Amount::from_f64_units(amount).expect("finite test amount"),
             successful: true,
             timestamp: Some(now),
             submission_time: Some(now),

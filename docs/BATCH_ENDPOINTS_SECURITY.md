@@ -1,6 +1,6 @@
 # Batch Endpoints & Field Selection Security Architecture
 
-This document records the security audit and hardening for batch request dispatch (`POST /api/v1/batch`, `POST /api/v1/preflight/batch`) and response field selection (`?fields=...`) implemented for Issue #2832.
+This document records the security audit and hardening for batch request dispatch (`POST /api/v1/batch`, `POST /api/v1/preflight/batch`) and response field selection (`?fields=...`) implemented for Issue #2832, with per-item authorization and cost accounting hardened for Issue #3042.
 
 ---
 

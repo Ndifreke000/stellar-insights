@@ -1,4 +1,5 @@
 import React from 'react';
+import type { NavigatorScreenParams } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { View, Text } from 'react-native';
@@ -28,8 +29,8 @@ export type AnchorsStackParamList = {
 
 export type MainTabParamList = {
   Dashboard: undefined;
-  Corridors: undefined;
-  Anchors: undefined;
+  Corridors: NavigatorScreenParams<CorridorsStackParamList> | undefined;
+  Anchors: NavigatorScreenParams<AnchorsStackParamList> | undefined;
   NetworkSwitchDialog: undefined;
   SearchFunctionality: undefined;
   Settings: undefined;

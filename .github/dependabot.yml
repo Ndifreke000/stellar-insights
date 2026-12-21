@@ -83,6 +83,10 @@ updates:
       # plugins (eslint-comments, @babel/eslint-parser) crash under eslint 10.
       - dependency-name: "eslint"
         update-types: ["version-update:semver-major"]
+      # typescript-eslint peers on typescript "<6.1.0" and refuses to load
+      # under TypeScript 7 (native compiler, no JS API), so lint can't run.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
 
   # SDK TypeScript npm dependencies
   - package-ecosystem: "npm"

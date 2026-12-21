@@ -156,6 +156,18 @@ RouteVersionMetadata {
 
 ---
 
+## Migrating to v2
+
+v2 is in preview. Live resources (issue #2994):
+
+| v2 endpoint | Replaces | Notes |
+|---|---|---|
+| `GET /api/v2/status` | `GET /api/version` (discovery) | Build version/commit, Stellar network and passphrase, v1 deprecation and sunset dates, list of live v2 resources. |
+| `GET /api/v2/corridors` | `GET /api/v1/corridors` | Same filters and sort as v1. Pagination is **cursor-only**: follow `pagination.next_cursor`. `offset` returns `400 OFFSET_NOT_SUPPORTED` in the standard error envelope. |
+
+`GET /api/v1/corridors` now sends `Link: </api/v2/corridors>; rel="successor-version"` with its `Deprecation`/`Sunset` headers.
+Any other `/api/v2/*` path returns `404 V2_NOT_IMPLEMENTED` in the standard error envelope. Keep calling v1 for those until they are ported.
+
 ## 8. Verification
 
 ```bash

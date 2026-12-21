@@ -15,6 +15,25 @@ import dynamic from "next/dynamic";
 
 const loadingPlaceholder = () => null;
 
+/**
+ * Per-route JS performance budgets (in KB, gzipped) enforced by
+ * `.github/workflows/performance-budget.yml`. Keep this map in sync with the
+ * workflow so CI fails when a route bundle regresses past its budget.
+ */
+export const ROUTE_JS_BUDGETS_KB: Record<string, number> = {
+  "/": 180,
+  "/dashboard": 260,
+  "/corridors": 240,
+  "/analytics": 280,
+  "/settings": 160,
+};
+
+export const DEFAULT_JS_BUDGET_KB = 200;
+
+export function getRouteJsBudgetKb(route: string): number {
+  return ROUTE_JS_BUDGETS_KB[route] ?? DEFAULT_JS_BUDGET_KB;
+}
+
 export const DynamicReliabilityTrend = dynamic(
   () => import("./charts/ReliabilityTrend").then((m) => ({ default: m.ReliabilityTrend })),
   { ssr: false, loading: loadingPlaceholder }

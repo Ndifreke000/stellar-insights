@@ -5,6 +5,10 @@
 #   PR (bumps versions, writes CHANGELOGs, regenerates sdk/COMPATIBILITY.md).
 # - Push to main after that PR merges: publish npm packages whose version is
 #   not on the registry yet, tag them, then publish the Python SDK to PyPI.
+#
+# Publishing is gated on the SDK CI workflow (sdk-ci.yml) succeeding for the
+# same commit: the `release` job only runs after `workflow_run` reports a
+# successful SDK CI run on main, so a failing SDK test blocks release.
 name: SDK release
 
 on:
@@ -19,6 +23,10 @@ on:
     paths:
       - "sdk/**"
       - ".github/workflows/sdk-release.yml"
+  workflow_run:
+    workflows: ["SDK CI"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -52,7 +60,13 @@ jobs:
         run: npx changeset status --since=origin/${{ github.base_ref }} || echo "::notice::No changeset in this PR. Add one with 'cd sdk && npx changeset' if a published SDK changed."
 
   release:
-    if: github.event_name != 'pull_request' && github.repository == 'Ndifreke000/stellar-insights'
+    # Only publish when SDK CI passed for this commit (workflow_run) or when
+    # triggered manually. A failed/cancelled SDK CI run blocks the release.
+    if: >-
+      github.repository == 'Ndifreke000/stellar-insights' &&
+      github.event_name != 'pull_request' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-latest
     permissions:
       contents: write # version commits + tags
@@ -82,6 +96,8 @@ jobs:
         if: steps.creds.outputs.enabled == 'true'
         with:
           fetch-depth: 0
+          # On workflow_run, check out the exact commit SDK CI validated.
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-node@v7
         if: steps.creds.outputs.enabled == 'true'
         with:
@@ -115,6 +131,7 @@ jobs:
     needs: release
     # Runs on every publish pass (not only when npm published) so a
     # Python-only bump is released too; skip-existing makes it idempotent.
+    # Inherits the SDK CI gate through `needs: release`.
     if: needs.release.outputs.has_changesets == 'false'
     runs-on: ubuntu-latest
     environment: pypi
@@ -126,7 +143,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'main' }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"

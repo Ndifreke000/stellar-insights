@@ -7,7 +7,13 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::net::{IpAddr, SocketAddr};
+use std::str::FromStr;
 use std::sync::Arc;
+
+use axum::extract::ConnectInfo;
+use axum::http::{Extensions, HeaderMap};
+use ipnetwork::IpNetwork;
 
 use crate::admin_ip_whitelist::IpWhitelistService;
 use crate::auth_middleware::AdminUser;
@@ -189,23 +195,31 @@ pub async fn add_to_whitelist(
 pub async fn remove_from_whitelist(
     State(service): State<Arc<IpWhitelistService>>,
     _admin: AdminUser,
+    headers: HeaderMap,
+    extensions: Extensions,
     axum::extract::Path(ip_or_cidr): axum::extract::Path<String>,
 ) -> Result<StatusCode, IpWhitelistApiError> {
-    // This previously discarded ip_or_cidr and always returned 204 without
-    // touching the table at all -- IpWhitelistService::remove_from_whitelist
-    // already existed and worked, it just wasn't called.
-    //
-    // Lockout avoidance: refuse to remove the last remaining entry. This is
-    // a coarse version of the TODO's intent ("keep at least one entry or
-    // current IP") -- it doesn't verify the *caller's* IP specifically
-    // stays whitelisted (this handler has no access to the connecting IP
-    // today), just that the whitelist can't be emptied outright.
-    let count = service
-        .count_entries()
+    // Same client-IP resolution as the admin IP middleware.
+    let peer = extensions.get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
+    let caller = crate::client_ip::client_ip(&headers, peer);
+
+    let entries: Vec<String> = service
+        .get_all_entries()
         .await
-        .map_err(|_| IpWhitelistApiError::ServerError)?;
-    if count <= 1 {
-        return Err(IpWhitelistApiError::FailedClosed);
+        .map_err(|_| IpWhitelistApiError::ServerError)?
+        .into_iter()
+        .map(|e| e.ip_or_cidr)
+        .collect();
+
+    if removal_locks_out(&entries, &ip_or_cidr, caller) {
+        if !break_glass_enabled() {
+            return Err(IpWhitelistApiError::FailedClosed);
+        }
+        tracing::warn!(
+            removed = %ip_or_cidr,
+            caller = ?caller,
+            "ADMIN_IP_WHITELIST_BREAK_GLASS set: allowing allowlist removal that locks out the caller"
+        );
     }
 
     service
@@ -214,6 +228,40 @@ pub async fn remove_from_whitelist(
         .map_err(|_| IpWhitelistApiError::ServerError)?;
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Env override for emergencies: `ADMIN_IP_WHITELIST_BREAK_GLASS=true` lets a
+/// removal through even when it would lock the caller (or everyone) out.
+fn break_glass_enabled() -> bool {
+    std::env::var("ADMIN_IP_WHITELIST_BREAK_GLASS")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+}
+
+fn entry_covers(entry: &str, ip: IpAddr) -> bool {
+    IpNetwork::from_str(entry).is_ok_and(|net| net.contains(ip))
+        || IpAddr::from_str(entry).is_ok_and(|e| e == ip)
+}
+
+/// True when deleting `removing` would empty the allowlist, or would drop the
+/// caller's own access with no other entry still covering their IP. When the
+/// caller's IP is unknown only the empty-list rule applies.
+pub(crate) fn removal_locks_out(
+    entries: &[String],
+    removing: &str,
+    caller: Option<IpAddr>,
+) -> bool {
+    let remaining: Vec<&String> = entries.iter().filter(|e| e.as_str() != removing).collect();
+    if remaining.is_empty() {
+        return true;
+    }
+    match caller {
+        Some(ip) => {
+            entries.iter().any(|e| entry_covers(e, ip))
+                && !remaining.iter().any(|e| entry_covers(e, ip))
+        }
+        None => false,
+    }
 }
 
 /// POST /admin/ip-whitelist/check - Check if an IP is whitelisted
@@ -271,4 +319,89 @@ pub fn routes(service: Arc<IpWhitelistService>) -> Router {
         )
         .route("/admin/ip-whitelist/check", post(check_whitelist))
         .with_state(service)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn list(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    fn ip(s: &str) -> Option<IpAddr> {
+        Some(s.parse().unwrap())
+    }
+
+    #[test]
+    fn removing_own_ip_is_rejected() {
+        let entries = list(&["203.0.113.7", "198.51.100.50"]);
+        assert!(removal_locks_out(
+            &entries,
+            "203.0.113.7",
+            ip("203.0.113.7")
+        ));
+    }
+
+    #[test]
+    fn removing_own_ip_is_allowed_when_a_cidr_still_covers_it() {
+        let entries = list(&["203.0.113.7", "203.0.113.0/24"]);
+        assert!(!removal_locks_out(
+            &entries,
+            "203.0.113.7",
+            ip("203.0.113.7")
+        ));
+    }
+
+    #[test]
+    fn removing_own_cidr_is_rejected() {
+        let entries = list(&["10.0.0.0/8", "198.51.100.50"]);
+        assert!(removal_locks_out(&entries, "10.0.0.0/8", ip("10.1.2.3")));
+    }
+
+    #[test]
+    fn removing_someone_elses_entry_is_allowed() {
+        let entries = list(&["203.0.113.7", "198.51.100.50"]);
+        assert!(!removal_locks_out(
+            &entries,
+            "198.51.100.50",
+            ip("203.0.113.7")
+        ));
+    }
+
+    #[test]
+    fn removing_the_last_entry_is_rejected_even_for_unknown_caller() {
+        assert!(removal_locks_out(&list(&["127.0.0.1"]), "127.0.0.1", None));
+        assert!(removal_locks_out(
+            &list(&["127.0.0.1"]),
+            "127.0.0.1",
+            ip("8.8.8.8")
+        ));
+    }
+
+    #[test]
+    fn unknown_caller_may_remove_when_entries_remain() {
+        let entries = list(&["127.0.0.1", "::1"]);
+        assert!(!removal_locks_out(&entries, "::1", None));
+    }
+
+    #[test]
+    fn ipv6_caller_is_matched() {
+        let entries = list(&["2001:db8::/32", "127.0.0.1"]);
+        assert!(removal_locks_out(
+            &entries,
+            "2001:db8::/32",
+            ip("2001:db8::1")
+        ));
+    }
+
+    #[test]
+    fn break_glass_reads_env() {
+        std::env::set_var("ADMIN_IP_WHITELIST_BREAK_GLASS", "true");
+        assert!(break_glass_enabled());
+        std::env::set_var("ADMIN_IP_WHITELIST_BREAK_GLASS", "no");
+        assert!(!break_glass_enabled());
+        std::env::remove_var("ADMIN_IP_WHITELIST_BREAK_GLASS");
+        assert!(!break_glass_enabled());
+    }
 }

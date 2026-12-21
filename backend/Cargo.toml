@@ -50,6 +50,9 @@ governance = []
 # Off by default because aws-sdk-kms/aws-config add a large dependency
 # tree; the gcp-kms and local signer backends need no extra crates.
 aws-kms = ["dep:aws-sdk-kms", "dep:aws-config"]
+# S3 backup uploads (backup.rs). Off by default so the default build does
+# not pull in the S3 client stack; enable with `cargo build --features s3-backup`.
+s3-backup = ["dep:aws-sdk-s3", "dep:aws-config"]
 # Hubble/BigQuery historical backfill importer (#2866). Off by default so the
 # default build does not pull in the BigQuery client stack; enable with
 # `cargo build --features hubble-backfill`.
@@ -97,6 +100,7 @@ dashmap = "6.2"
 # re-encode a signed transaction envelope.
 stellar-xdr = { version = "26.0.1", features = ["std", "curr", "base64"] }
 stellar-strkey = "1.0.0"
+zstd = "0.13"
 ed25519-dalek = "3"
 base32 = "0.5"
 base64 = "0.22"
@@ -125,6 +129,9 @@ async-stream = "0.3"
 # releases at least a week old; enable with `--features aws-kms`.
 aws-sdk-kms = { version = "=1.133.0", optional = true, default-features = false, features = ["default-https-client", "rt-tokio"] }
 aws-config = { version = "=1.13.3", optional = true, features = ["behavior-version-latest"] }
+# Optional deps for S3 backup uploads. Pinned to releases at least a week old;
+# enable with `--features s3-backup`.
+aws-sdk-s3 = { version = "=1.59.0", optional = true, default-features = false, features = ["rt-tokio"] }
 # Asset impersonation detection dependencies
 unicode-normalization = "0.1"
 unicode-segmentation = "1.11"
@@ -181,6 +188,14 @@ path = "tests/gdpr_integration.rs"
 required-features = ["gdpr"]
 
 [[test]]
+name = "governance_test"
+path = "tests/governance_test.rs"
+required-features = ["governance"]
+
+[[test]]
 name = "testnet_smoke"
 path = "tests/testnet/mod.rs"
 required-features = ["testnet-smoke"]
+
+[lints.rust]
+dead_code = "deny"

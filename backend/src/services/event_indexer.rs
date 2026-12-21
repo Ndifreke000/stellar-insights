@@ -45,7 +45,9 @@
 //!
 //! - **Time-based filtering**: by creation time, ledger, or epoch
 //! - **Status filtering**: by verification status
-//! - **Pagination**: limit and offset for large result sets
+//! - **Pagination**: cursor-based paging over `(ledger, id)` with a hard
+//!   page-size cap, so a broad query can never load an unbounded number of
+//!   rows into memory
 //! - **Sorting**: multiple sort orders for different use cases
 //!
 //! # Exactly-once guarantees (#2769)
@@ -75,6 +77,7 @@
 //!
 use crate::database::Database;
 use anyhow::{Context, Result};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
@@ -155,8 +158,8 @@ pub struct IndexedEvent {
 /// * `ledger_range` - Filter by ledger range (None = all ledgers)
 /// * `time_range` - Filter by creation time range (None = all times)
 /// * `verification_status` - Filter by verification status (None = all statuses)
-/// * `limit` - Maximum number of results to return (None = default 50)
-/// * `offset` - Number of results to skip for pagination (None = 0)
+/// * `limit` - Maximum number of results to return (None = default 50, max 1000)
+/// * `cursor` - Opaque cursor for pagination (None = start from beginning)
 /// * `order_by` - Sort order for results (None = default to newest first)
 ///
 /// # Example
@@ -183,7 +186,7 @@ pub struct EventQuery {
     pub time_range: Option<(DateTime<Utc>, DateTime<Utc>)>,
     pub verification_status: Option<String>,
     pub limit: Option<i64>,
-    pub offset: Option<i64>,
+    pub cursor: Option<EventCursor>,
     pub order_by: Option<EventOrderBy>,
 }
 
@@ -226,6 +229,72 @@ pub enum EventOrderBy {
     EpochAsc,
     /// Sort by epoch number, descending.
     EpochDesc,
+}
+
+/// Cursor position for pagination: the `(ledger, id)` of the last event the
+/// caller already saw. Paging on this key pair is stable while new events are
+/// being indexed — a later page can only contain events the earlier pages
+/// never covered, never repeats.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventCursor {
+    /// Ledger sequence number.
+    pub ledger: u64,
+    /// Event ID (unique identifier).
+    pub id: String,
+}
+
+impl EventCursor {
+    /// Encode cursor as opaque base64 string. Clients treat this as an
+    /// opaque token; the format may change between releases.
+    #[must_use]
+    pub fn encode(&self) -> String {
+        let raw = format!("{}:{}:{}", CURSOR_VERSION, self.ledger, self.id);
+        URL_SAFE_NO_PAD.encode(raw.as_bytes())
+    }
+
+    /// Decode an opaque cursor string back into an [`EventCursor`].
+    ///
+    /// Errors with [`InvalidCursorError`] on any malformed, tampered or
+    /// unsupported-version cursor; API layers surface that as a `400`.
+    pub fn decode(cursor: &str) -> Result<Self, InvalidCursorError> {
+        let invalid = || InvalidCursorError(cursor.to_string());
+        let bytes = URL_SAFE_NO_PAD.decode(cursor).map_err(|_| invalid())?;
+        let raw = String::from_utf8(bytes).map_err(|_| invalid())?;
+
+        let parts: Vec<&str> = raw.splitn(3, ':').collect();
+        if parts.len() < 3 {
+            return Err(invalid());
+        }
+        if parts[0] != CURSOR_VERSION {
+            return Err(invalid());
+        }
+
+        let ledger = parts[1].parse::<u64>().map_err(|_| invalid())?;
+        let id = parts[2].to_string();
+        if id.is_empty() {
+            return Err(invalid());
+        }
+
+        Ok(Self { ledger, id })
+    }
+}
+
+/// Error returned when a pagination cursor cannot be decoded.
+#[derive(Debug)]
+pub struct InvalidCursorError(String);
+
+impl std::fmt::Display for InvalidCursorError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Invalid pagination cursor: {}", self.0)
+    }
+}
+
+impl std::error::Error for InvalidCursorError {}
+
+impl From<InvalidCursorError> for crate::error::ApiError {
+    fn from(e: InvalidCursorError) -> Self {
+        crate::error::ApiError::bad_request("INVALID_CURSOR", e.to_string())
+    }
 }
 
 /// Aggregate statistics about indexed contract events.
@@ -306,11 +375,22 @@ const INSERT_EVENT_SQL: &str = r"
     ON CONFLICT DO NOTHING
 ";
 
-/// Service for indexing and querying contract events
-pub struct EventIndexer {
-    db: Arc<Database>,
-    /// Network whose scan coverage this indexer records and reads (#2765).
-    network: crate::network::StellarNetwork,
+/// Maximum number of events returned in a single query page.
+/// Prevents memory exhaustion from overly broad queries; anything larger is
+/// clamped down and must be walked with cursors instead.
+pub const MAX_PAGE_SIZE: i64 = 1000;
+
+/// Default page size when `limit` is not specified.
+pub const DEFAULT_PAGE_SIZE: i64 = 50;
+
+/// Cursor encoding version prefix so the wire format can evolve.
+const CURSOR_VERSION: &str = "v1";
+
+/// Clamp a caller-supplied page size to the supported window:
+/// `1..=MAX_PAGE_SIZE`, defaulting to [`DEFAULT_PAGE_SIZE`].
+#[must_use]
+pub fn resolve_page_limit(limit: Option<i64>) -> i64 {
+    limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE)
 }
 
 impl EventIndexer {
@@ -526,6 +606,28 @@ impl EventIndexer {
             .map(|_| ())
     }
 
+    /// Index one page of events found while scanning `[scan_start,
+    /// scan_end]` and advance the checkpoint, atomically. Returns the number
+    /// of rows actually inserted (already-indexed events are skipped).
+    pub async fn index_scanned_page(
+        &self,
+        events: Vec<IndexedEvent>,
+        scan_start: u64,
+        scan_end: u64,
+    ) -> Result<u64> {
+        self.write_batch(events, scan_start, scan_end, None).await
+    }
+
+    /// Ledger checkpoint written by the batch-index methods, if any.
+    pub async fn backfill_checkpoint(&self) -> Result<Option<u64>> {
+        let row: Option<i64> =
+            sqlx::query_scalar("SELECT current_ledger FROM backfill_state WHERE id = 'default'")
+                .fetch_optional(self.db.pool())
+                .await
+                .context("Failed to read backfill checkpoint")?;
+        Ok(row.and_then(|v| u64::try_from(v).ok()))
+    }
+
     async fn write_batch(
         &self,
         events: Vec<IndexedEvent>,
@@ -591,9 +693,32 @@ impl EventIndexer {
         Ok(inserted)
     }
 
-    /// Query events with filters
+    /// Query events with filters and cursor-based pagination (#2915).
+    ///
+    /// Enforces a maximum page size of 1000 events to prevent memory exhaustion.
+    /// When `cursor` is provided, pagination uses (ledger, id) for stable,
+    /// consistent results even when new events are inserted.
     pub async fn query_events(&self, query: EventQuery) -> Result<Vec<IndexedEvent>> {
         debug!("Querying events with filters: {:?}", query);
+
+        // Clamp the page size. The upper bound allows one probe row beyond
+        // `MAX_PAGE_SIZE` so `query_events_with_cursor` can detect a next
+        // page without a COUNT(*); callers truncate to the requested page.
+        let limit = query
+            .limit
+            .unwrap_or(DEFAULT_PAGE_SIZE)
+            .clamp(1, MAX_PAGE_SIZE + 1);
+
+        // Ascending or descending walk over the `(ledger, id)` cursor keys.
+        // Every supported order maps onto this key pair so that consecutive
+        // pages are ordered identically and a cursor walk never repeats or
+        // skips an event, even while new rows are being indexed.
+        let order_desc = !matches!(
+            query.order_by.as_ref(),
+            Some(EventOrderBy::CreatedAtAsc)
+                | Some(EventOrderBy::LedgerAsc)
+                | Some(EventOrderBy::EpochAsc)
+        );
 
         let mut sql = String::from(
             r"
@@ -605,6 +730,21 @@ impl EventIndexer {
         );
 
         let mut bindings = Vec::new();
+
+        // Add cursor filter if provided. The cursor encodes the `(ledger, id)`
+        // position of the last event the caller already saw; SQLite lacks
+        // row-value parameters, so the tuple comparison is spelled out.
+        if let Some(cursor) = &query.cursor {
+            let ledger = cursor.ledger.to_string();
+            if order_desc {
+                sql.push_str(" AND (ledger < ? OR (ledger = ? AND id < ?))");
+            } else {
+                sql.push_str(" AND (ledger > ? OR (ledger = ? AND id > ?))");
+            }
+            bindings.push(ledger.clone());
+            bindings.push(ledger);
+            bindings.push(cursor.id.clone());
+        }
 
         // Add filters
         if !query.contract_ids.is_empty() {
@@ -650,27 +790,18 @@ impl EventIndexer {
             bindings.push(status.clone());
         }
 
-        // Add ordering
-        match query
-            .order_by
-            .as_ref()
-            .unwrap_or(&EventOrderBy::CreatedAtDesc)
-        {
-            EventOrderBy::CreatedAtAsc => sql.push_str(" ORDER BY created_at ASC"),
-            EventOrderBy::CreatedAtDesc => sql.push_str(" ORDER BY created_at DESC"),
-            EventOrderBy::LedgerAsc => sql.push_str(" ORDER BY ledger ASC"),
-            EventOrderBy::LedgerDesc => sql.push_str(" ORDER BY ledger DESC"),
-            EventOrderBy::EpochAsc => sql.push_str(" ORDER BY epoch ASC"),
-            EventOrderBy::EpochDesc => sql.push_str(" ORDER BY epoch DESC"),
+        // Order by the cursor key pair. `id` is the tie-breaker for events
+        // sharing a ledger, which is what makes the cursor walk exact.
+        if order_desc {
+            sql.push_str(" ORDER BY ledger DESC, id DESC");
+        } else {
+            sql.push_str(" ORDER BY ledger ASC, id ASC");
         }
 
-        // Add pagination
-        if let Some(limit) = query.limit {
-            let _ = write!(sql, " LIMIT {limit}");
-            if let Some(offset) = query.offset {
-                let _ = write!(sql, " OFFSET {offset}");
-            }
-        }
+        // Apply the bounded page size. Offset paging is intentionally not
+        // supported here: OFFSET scans and discards rows, which is exactly the
+        // unbounded-work pattern this change removes.
+        let _ = write!(sql, " LIMIT {limit}");
 
         let mut query_builder = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
 
@@ -705,6 +836,38 @@ impl EventIndexer {
 
         debug!("Found {} events", events.len());
         Ok(events)
+    }
+
+    /// Query one bounded page of events plus the cursor for the next page.
+    ///
+    /// Fetches `limit + 1` rows so the extra (dropped) row proves a next page
+    /// exists without a `COUNT(*)`. Callers get `(events, next_cursor)`
+    /// where `next_cursor` is `None` on the last page.
+    pub async fn query_events_with_cursor(
+        &self,
+        query: EventQuery,
+    ) -> Result<(Vec<IndexedEvent>, Option<EventCursor>)> {
+        let limit = resolve_page_limit(query.limit);
+
+        // One probe row beyond the requested page (the query layer allows at
+        // most MAX_PAGE_SIZE + 1 rows for exactly this purpose).
+        let mut probe = query.clone();
+        probe.limit = Some(limit + 1);
+
+        let mut events = self.query_events(probe).await?;
+        let has_next = events.len() > limit as usize;
+        events.truncate(limit as usize);
+
+        let next_cursor = has_next
+            .then(|| {
+                events.last().map(|event| EventCursor {
+                    ledger: event.ledger,
+                    id: event.id.clone(),
+                })
+            })
+            .flatten();
+
+        Ok((events, next_cursor))
     }
 
     /// Get event by ID
@@ -1574,6 +1737,138 @@ mod tests {
         mainnet.record_scanned_range(1, 100).await?;
         assert!(mainnet.detect_ledger_gaps(1, 100).await?.is_empty());
         assert_eq!(testnet.detect_ledger_gaps(1, 100).await?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn cursor_roundtrips_through_opaque_encoding() {
+        let cursor = EventCursor {
+            ledger: 481_832,
+            id: "evt_42".to_string(),
+        };
+        let encoded = cursor.encode();
+        let decoded = EventCursor::decode(&encoded).expect("cursor should decode");
+        assert_eq!(decoded, cursor);
+    }
+
+    #[test]
+    fn malformed_cursors_are_rejected() {
+        // Not base64.
+        assert!(EventCursor::decode("!!!not-base64!!!").is_err());
+        // Valid base64 but not the v1 payload format.
+        assert!(EventCursor::decode("aGVsbG8").is_err());
+        // Right shape, wrong version prefix: re-encode a v2 payload.
+        let forged_payload = format!("{}:1:evt", "v2");
+        let tampered = URL_SAFE_NO_PAD.encode(forged_payload.as_bytes());
+        assert!(EventCursor::decode(&tampered).is_err());
+    }
+
+    #[test]
+    fn page_limit_is_defaulted_and_clamped() {
+        assert_eq!(resolve_page_limit(None), DEFAULT_PAGE_SIZE);
+        assert_eq!(resolve_page_limit(Some(0)), 1);
+        assert_eq!(resolve_page_limit(Some(-5)), 1);
+        assert_eq!(resolve_page_limit(Some(50)), 50);
+        // Anything above the cap is clamped to the cap, never larger.
+        assert_eq!(resolve_page_limit(Some(100_000)), MAX_PAGE_SIZE);
+    }
+
+    #[tokio::test]
+    async fn cursor_walk_returns_every_event_exactly_once() -> Result<()> {
+        let db = setup_contract_event_db().await?;
+        let indexer = EventIndexer::new(db);
+
+        // Index events across several ledgers; ids share a sortable prefix so
+        // the (ledger, id) key pair has ties to break within one ledger.
+        for ledger in 1..=5u64 {
+            for n in 0..3u64 {
+                indexer
+                    .index_event(IndexedEvent {
+                        id: format!("evt-{ledger}-{n:02}"),
+                        contract_id: "c1".to_string(),
+                        event_type: "SNAP_SUB".to_string(),
+                        epoch: Some(ledger),
+                        hash: None,
+                        timestamp: None,
+                        ledger,
+                        transaction_hash: format!("tx-{ledger}-{n}"),
+                        created_at: Utc::now(),
+                        verification_status: None,
+                        op_index: n as u32,
+                        event_index: 0,
+                    })
+                    .await?;
+            }
+        }
+
+        // Walk pages of four events using only the returned cursor.
+        let page_size = 4;
+        let mut seen: Vec<String> = Vec::new();
+        let mut cursor: Option<EventCursor> = None;
+        loop {
+            let (events, next) = indexer
+                .query_events_with_cursor(EventQuery {
+                    limit: Some(page_size),
+                    cursor: cursor.clone(),
+                    order_by: Some(EventOrderBy::LedgerDesc),
+                    ..Default::default()
+                })
+                .await?;
+            assert!(
+                events.len() as i64 <= page_size,
+                "page must respect the requested size"
+            );
+            seen.extend(events.iter().map(|e| e.id.clone()));
+            match next {
+                Some(next_cursor) => cursor = Some(next_cursor),
+                None => break,
+            }
+        }
+
+        // Every event appears exactly once across the whole walk.
+        assert_eq!(seen.len(), 15);
+        let mut unique = seen.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(
+            unique.len(),
+            seen.len(),
+            "cursor walk must not repeat events"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unbounded_limits_are_clamped_to_the_page_cap() -> Result<()> {
+        let db = setup_contract_event_db().await?;
+        let indexer = EventIndexer::new(db);
+        for n in 0..3u64 {
+            indexer
+                .index_event(IndexedEvent {
+                    id: format!("evt-cap-{n}"),
+                    contract_id: "c1".to_string(),
+                    event_type: "SNAP_SUB".to_string(),
+                    epoch: Some(1),
+                    hash: None,
+                    timestamp: None,
+                    ledger: 10 + n,
+                    transaction_hash: format!("tx-{n}"),
+                    created_at: Utc::now(),
+                    verification_status: None,
+                    op_index: 0,
+                    event_index: 0,
+                })
+                .await?;
+        }
+
+        // A caller asking for the moon still gets at most MAX_PAGE_SIZE rows.
+        let events = indexer
+            .query_events(EventQuery {
+                limit: Some(1_000_000),
+                ..Default::default()
+            })
+            .await?;
+        assert!(events.len() as i64 <= MAX_PAGE_SIZE);
         Ok(())
     }
 

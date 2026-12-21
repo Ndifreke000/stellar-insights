@@ -16,7 +16,9 @@ mod stellar_split_tests;
 pub use circuit_breaker::{CallError, CircuitBreaker, CircuitBreakerConfig, CircuitState};
 pub use client_trait::{MockStellarRpcClient, StellarRpcClientTrait};
 pub use horizon::HorizonApi;
-pub use provider_pool::{FailoverRpcClient, ProviderConfig, ProviderPool, ProviderPoolConfig};
+pub use provider_pool::{
+    FailoverRpcClient, ProviderConfig, ProviderHealthMetrics, ProviderPool, ProviderPoolConfig,
+};
 pub use rate_limiter::{RpcRateLimitConfig, RpcRateLimitMetrics, RpcRateLimiter};
 pub use soroban::SorobanRpc;
 pub use stellar::{

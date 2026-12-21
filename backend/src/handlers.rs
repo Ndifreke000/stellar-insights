@@ -47,7 +47,30 @@ pub struct HealthStatus {
     /// Ledger scan coverage gaps for this network (#2765).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ledger_coverage: Option<crate::services::event_indexer::LedgerGapSummary>,
+    /// Age and source of the cached anchor registry (#2989).
+    pub anchor_registry: AnchorRegistryHealth,
     pub client_info: Option<ClientInfo>,
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct AnchorRegistryHealth {
+    pub source: String,
+    pub entries: usize,
+    pub loaded_at: DateTime<Utc>,
+    pub age_seconds: u64,
+}
+
+impl AnchorRegistryHealth {
+    pub fn current() -> Self {
+        let registry = crate::services::anchor_registry::current();
+        Self {
+            source: registry.source().to_string(),
+            entries: registry.len(),
+            loaded_at: registry.loaded_at(),
+            age_seconds: registry.age_seconds(),
+        }
+    }
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -210,6 +233,7 @@ pub async fn health_check(State(app_state): State<AppState>) -> Json<HealthStatu
         },
         data_freshness,
         ledger_coverage,
+        anchor_registry: AnchorRegistryHealth::current(),
         client_info: None,
     })
 }

@@ -438,9 +438,167 @@ fn generate_network_stats(
     })
 }
 
+/// Current and previous value of one KPI over two consecutive 24 h windows.
+/// `None` means the window has no data (e.g. no history yet).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
+pub struct KpiPeriod {
+    pub current: Option<f64>,
+    pub previous: Option<f64>,
+}
+
+/// KPI values for the trailing 24 h window and the 24 h before it (#2996).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, utoipa::ToSchema)]
+pub struct DashboardKpiPeriods {
+    pub window_hours: u32,
+    /// Share of completed payments, in percent.
+    pub success_rate: KpiPeriod,
+    /// Distinct corridors with at least one payment.
+    pub active_corridors: KpiPeriod,
+    /// Sum of payment amounts.
+    pub volume: KpiPeriod,
+    /// Mean corridor settlement latency, in seconds.
+    pub settlement_seconds: KpiPeriod,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct KpiPeriodsRow {
+    current_payments: i64,
+    previous_payments: i64,
+    current_rate: Option<f64>,
+    previous_rate: Option<f64>,
+    current_volume: Option<f64>,
+    previous_volume: Option<f64>,
+    current_latency_ms: Option<f64>,
+    previous_latency_ms: Option<f64>,
+}
+
+/// Handler for GET /analytics/dashboard/kpis
+#[utoipa::path(
+    get,
+    path = "/analytics/dashboard/kpis",
+    responses(
+        (status = 200, description = "Current and previous-period KPI values", body = DashboardKpiPeriods),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = "Analytics"
+)]
+pub async fn dashboard_kpi_periods(
+    State(app_state): State<AppState>,
+) -> Result<Json<DashboardKpiPeriods>, axum::http::StatusCode> {
+    let cache_key = format!(
+        "{}:kpi_periods",
+        keys::analytics_dashboard(keys::active_network())
+    );
+    match cached_query(
+        &app_state.cache,
+        &cache_key,
+        app_state.cache.config.get_ttl("dashboard"),
+        || async { load_kpi_periods(app_state.db.pool()).await },
+    )
+    .await
+    {
+        Ok(data) => Ok(Json(data)),
+        Err(error) => {
+            tracing::error!("dashboard KPI periods query failed: {error}");
+            Err(axum::http::StatusCode::INTERNAL_SERVER_ERROR)
+        }
+    }
+}
+
+async fn load_kpi_periods(pool: &sqlx::SqlitePool) -> Result<DashboardKpiPeriods, anyhow::Error> {
+    let row = sqlx::query_as::<_, KpiPeriodsRow>(KPI_PERIODS_SQL)
+        .fetch_one(pool)
+        .await
+        .map_err(|error| anyhow::anyhow!("Failed to load KPI periods: {error}"))?;
+    let current_corridors: i64 = sqlx::query_scalar(CURRENT_CORRIDOR_COUNT_SQL)
+        .fetch_one(pool)
+        .await
+        .map_err(|error| anyhow::anyhow!("Failed to count active corridors: {error}"))?;
+    let previous_corridors: i64 = sqlx::query_scalar(PREVIOUS_CORRIDOR_COUNT_SQL)
+        .fetch_one(pool)
+        .await
+        .map_err(|error| {
+            anyhow::anyhow!("Failed to count the previous corridor window: {error}")
+        })?;
+    Ok(kpi_periods_from_row(
+        &row,
+        current_corridors,
+        previous_corridors,
+    ))
+}
+
+/// Pure mapping so empty windows become `None` instead of a fake zero.
+fn kpi_periods_from_row(
+    row: &KpiPeriodsRow,
+    current_corridors: i64,
+    previous_corridors: i64,
+) -> DashboardKpiPeriods {
+    let has_cur = row.current_payments > 0;
+    let has_prev = row.previous_payments > 0;
+    let when = |has: bool, v: Option<f64>| if has { v } else { None };
+    DashboardKpiPeriods {
+        window_hours: 24,
+        success_rate: KpiPeriod {
+            current: when(has_cur, row.current_rate.map(|r| round2(r * 100.0))),
+            previous: when(has_prev, row.previous_rate.map(|r| round2(r * 100.0))),
+        },
+        active_corridors: KpiPeriod {
+            current: when(has_cur, Some(current_corridors as f64)),
+            previous: when(has_prev, Some(previous_corridors as f64)),
+        },
+        volume: KpiPeriod {
+            current: when(has_cur, row.current_volume.map(round2)),
+            previous: when(has_prev, row.previous_volume.map(round2)),
+        },
+        settlement_seconds: KpiPeriod {
+            current: row.current_latency_ms.map(|ms| round2(ms / 1000.0)),
+            previous: row.previous_latency_ms.map(|ms| round2(ms / 1000.0)),
+        },
+    }
+}
+
+const KPI_PERIODS_SQL: &str = r"
+SELECT
+    (SELECT COUNT(*) FROM payments
+     WHERE datetime(replace(replace(created_at, 'T', ' '), 'Z', ''))
+        >= strftime('%Y-%m-%d %H:00:00', datetime('now', '-23 hours'))) AS current_payments,
+    (SELECT COUNT(*) FROM payments
+     WHERE datetime(replace(replace(created_at, 'T', ' '), 'Z', ''))
+        >= strftime('%Y-%m-%d %H:00:00', datetime('now', '-47 hours'))
+       AND datetime(replace(replace(created_at, 'T', ' '), 'Z', ''))
+        < strftime('%Y-%m-%d %H:00:00', datetime('now', '-23 hours'))) AS previous_payments,
+    (SELECT AVG(CASE WHEN status = 'completed' THEN 1.0 ELSE 0.0 END) FROM payments
+     WHERE datetime(replace(replace(created_at, 'T', ' '), 'Z', ''))
+        >= strftime('%Y-%m-%d %H:00:00', datetime('now', '-23 hours'))) AS current_rate,
+    (SELECT AVG(CASE WHEN status = 'completed' THEN 1.0 ELSE 0.0 END) FROM payments
+     WHERE datetime(replace(replace(created_at, 'T', ' '), 'Z', ''))
+        >= strftime('%Y-%m-%d %H:00:00', datetime('now', '-47 hours'))
+       AND datetime(replace(replace(created_at, 'T', ' '), 'Z', ''))
+        < strftime('%Y-%m-%d %H:00:00', datetime('now', '-23 hours'))) AS previous_rate,
+    (SELECT SUM(amount) FROM payments
+     WHERE datetime(replace(replace(created_at, 'T', ' '), 'Z', ''))
+        >= strftime('%Y-%m-%d %H:00:00', datetime('now', '-23 hours'))) AS current_volume,
+    (SELECT SUM(amount) FROM payments
+     WHERE datetime(replace(replace(created_at, 'T', ' '), 'Z', ''))
+        >= strftime('%Y-%m-%d %H:00:00', datetime('now', '-47 hours'))
+       AND datetime(replace(replace(created_at, 'T', ' '), 'Z', ''))
+        < strftime('%Y-%m-%d %H:00:00', datetime('now', '-23 hours'))) AS previous_volume,
+    (SELECT CAST(AVG(avg_settlement_latency_ms) AS REAL) FROM corridor_metrics_hourly
+     WHERE avg_settlement_latency_ms IS NOT NULL
+       AND datetime(replace(replace(hour_bucket, 'T', ' '), 'Z', ''))
+        >= strftime('%Y-%m-%d %H:00:00', datetime('now', '-23 hours'))) AS current_latency_ms,
+    (SELECT CAST(AVG(avg_settlement_latency_ms) AS REAL) FROM corridor_metrics_hourly
+     WHERE avg_settlement_latency_ms IS NOT NULL
+       AND datetime(replace(replace(hour_bucket, 'T', ' '), 'Z', ''))
+        >= strftime('%Y-%m-%d %H:00:00', datetime('now', '-47 hours'))
+       AND datetime(replace(replace(hour_bucket, 'T', ' '), 'Z', ''))
+        < strftime('%Y-%m-%d %H:00:00', datetime('now', '-23 hours'))) AS previous_latency_ms
+";
+
 pub fn routes(app_state: AppState) -> Router {
     Router::new()
         .route("/dashboard", get(analytics_dashboard))
+        .route("/dashboard/kpis", get(dashboard_kpi_periods))
         .with_state(app_state)
 }
 
@@ -461,6 +619,54 @@ mod tests {
         assert_eq!(spent, DEFAULT_PRIVACY_EPSILON);
         // Noise is random; just ensure the mechanism ran and returned a finite value.
         assert!(value.is_finite());
+    }
+
+    fn kpi_row(cur: i64, prev: i64) -> KpiPeriodsRow {
+        KpiPeriodsRow {
+            current_payments: cur,
+            previous_payments: prev,
+            current_rate: Some(0.9),
+            previous_rate: Some(0.8),
+            current_volume: Some(1000.0),
+            previous_volume: Some(500.0),
+            current_latency_ms: Some(2500.0),
+            previous_latency_ms: None,
+        }
+    }
+
+    #[test]
+    fn kpi_periods_report_both_windows() {
+        let k = kpi_periods_from_row(&kpi_row(10, 8), 4, 3);
+        assert_eq!(
+            k.success_rate,
+            KpiPeriod {
+                current: Some(90.0),
+                previous: Some(80.0)
+            }
+        );
+        assert_eq!(
+            k.active_corridors,
+            KpiPeriod {
+                current: Some(4.0),
+                previous: Some(3.0)
+            }
+        );
+        assert_eq!(k.volume.previous, Some(500.0));
+        assert_eq!(
+            k.settlement_seconds,
+            KpiPeriod {
+                current: Some(2.5),
+                previous: None
+            }
+        );
+    }
+
+    #[test]
+    fn kpi_periods_without_history_have_no_previous() {
+        let k = kpi_periods_from_row(&kpi_row(10, 0), 4, 0);
+        assert_eq!(k.success_rate.previous, None);
+        assert_eq!(k.active_corridors.previous, None);
+        assert_eq!(k.volume.previous, None);
     }
 
     #[test]

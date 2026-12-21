@@ -1,7 +1,10 @@
 import { HttpClient } from "./http.js";
 import { AnchorsResource } from "./resources.js";
-import type { PayRaiderConfig } from "./types.js";
-import type { AnchorsAPIModuleParams, AnchorsAPIModuleResult } from "./types/anchors_api_module.js";
+import type {
+  PayRaiderConfig,
+  AnchorsAPIModuleParams,
+  AnchorsAPIModuleResult,
+} from "./types/index.js";
 import { SDKError } from "./sdk_error.js";
 
 export class AnchorsAPIModule {
@@ -40,7 +43,7 @@ export class AnchorsAPIModule {
       return {
         success: true,
         action: "list",
-        data: { anchors: response.data, total: response.pagination.total, executedAt },
+        data: { anchors: response.data, total: response.pagination.total ?? undefined, executedAt },
       };
     } catch (error) {
       if (error instanceof SDKError) throw error;

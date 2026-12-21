@@ -2,39 +2,26 @@ name: Gas Regression
 
 on:
   push:
-    branches: [main, develop]
-    paths:
-      - 'contracts/**'
-      - '!contracts/archive/**'
-      - 'scripts/check_gas_regression.py'
-      - 'scripts/tests/test_check_gas_regression.py'
-      - '.github/workflows/gas-regression.yml'
-      - 'docs/GAS_COSTS.md'
+    branches: [main]
   pull_request:
-    branches: [main, develop]
-    paths:
-      - 'contracts/**'
-      - '!contracts/archive/**'
-      - 'scripts/check_gas_regression.py'
-      - 'scripts/tests/test_check_gas_regression.py'
-      - '.github/workflows/gas-regression.yml'
-      - 'docs/GAS_COSTS.md'
+    branches: [main]
+
+permissions:
+  contents: write       # commit refreshed baseline on main
+  pull-requests: write  # gas diff comment
+  issues: write
 
 jobs:
-  gas-benchmarks:
+  gas-regression:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write # push the refreshed docs/GAS_COSTS.md baseline on main
-      pull-requests: write # post the gas diff table on PRs
-
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust
+      - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo registry
-        uses: actions/cache@v6
+        uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
@@ -50,7 +37,7 @@ jobs:
       - name: Test the regression checker
         run: python3 -m unittest discover -s scripts/tests -p 'test_check_gas_regression.py'
 
-      # Host-budget CPU instructions / memory bytes per payraider entrypoint.
+      # Host-budget CPU instructions / memory bytes per public contract entrypoint.
       # Deterministic, unlike wall-clock timings, so a tight threshold is safe.
       - name: Measure gas per entrypoint
         working-directory: ./contracts
@@ -79,6 +66,8 @@ jobs:
           if [ -f contracts/gas_diff.md ]; then cat contracts/gas_diff.md >> "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Comment gas diff on PR
+        # Informational only; forks and Dependabot get a read-only token.
+        continue-on-error: true
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/github-script@v7
         with:

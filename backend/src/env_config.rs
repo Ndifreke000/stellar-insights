@@ -11,6 +11,160 @@ use std::path::{Path, PathBuf};
 /// Required environment variables that must be set
 const REQUIRED_VARS: &[&str] = &["DATABASE_URL", "ENCRYPTION_KEY", "JWT_SECRET"];
 
+/// Every environment variable this application recognises. Any variable whose
+/// name matches one of the prefixes below but that does **not** appear in this
+/// list is treated as an unknown or misspelled variable and causes a startup
+/// failure (issue #3048).
+///
+/// Variables not starting with a known prefix (e.g. `HOME`, `PATH`, `TERM`)
+/// are silently ignored so that the check is not disrupted by standard OS or
+/// shell variables.
+const KNOWN_VARS: &[&str] = &[
+    // ── required ─────────────────────────────────────────────────────────────
+    "DATABASE_URL",
+    "ENCRYPTION_KEY",
+    "JWT_SECRET",
+    // ── network ──────────────────────────────────────────────────────────────
+    "STELLAR_NETWORK",
+    "SOROBAN_RPC_URL",
+    "RPC_MOCK_MODE",
+    "STELLAR_SOURCE_SECRET_KEY",
+    // ── server ───────────────────────────────────────────────────────────────
+    "SERVER_HOST",
+    "SERVER_PORT",
+    "RUST_LOG",
+    "REQUEST_TIMEOUT_SECONDS",
+    "MAX_IN_FLIGHT_REQUESTS",
+    "COMPRESSION_MIN_SIZE",
+    "CORS_ALLOWED_ORIGINS",
+    // ── database pool ─────────────────────────────────────────────────────────
+    "DB_POOL_MAX_CONNECTIONS",
+    "DB_POOL_MIN_CONNECTIONS",
+    "DB_POOL_CONNECT_TIMEOUT_SECONDS",
+    "DB_POOL_IDLE_TIMEOUT_SECONDS",
+    "DB_POOL_MAX_LIFETIME_SECONDS",
+    "DB_BUSY_TIMEOUT_MS",
+    "DB_WRITE_POOL_MAX_CONNECTIONS",
+    // ── RPC / circuit breaker ─────────────────────────────────────────────────
+    "RPC_MAX_RECORDS_PER_REQUEST",
+    "RPC_MAX_TOTAL_RECORDS",
+    "RPC_PAGINATION_DELAY_MS",
+    "RPC_CIRCUIT_BREAKER_FAILURE_THRESHOLD",
+    "RPC_CIRCUIT_BREAKER_SUCCESS_THRESHOLD",
+    "RPC_CIRCUIT_BREAKER_TIMEOUT_SECONDS",
+    "RPC_MAX_RETRIES",
+    "RPC_INITIAL_BACKOFF_MS",
+    "RPC_MAX_BACKOFF_MS",
+    // ── observability ─────────────────────────────────────────────────────────
+    "SLOW_QUERY_THRESHOLD_MS",
+    // ── cache ─────────────────────────────────────────────────────────────────
+    "CACHE_CORRIDOR_METRICS_TTL",
+    "CACHE_ANCHOR_DATA_TTL",
+    "CACHE_DASHBOARD_STATS_TTL",
+    // ── webhooks ──────────────────────────────────────────────────────────────
+    "WEBHOOK_DISPATCHER_MAX_RESTARTS",
+    "SLACK_WEBHOOK_URL",
+    // ── contracts ─────────────────────────────────────────────────────────────
+    "SNAPSHOT_CONTRACT_ID",
+    // ── SEP-10 ───────────────────────────────────────────────────────────────
+    "SEP10_SERVER_PUBLIC_KEY",
+    // ── external services ─────────────────────────────────────────────────────
+    "REDIS_URL",
+    "PRICE_FEED_PROVIDER",
+    "PRICE_FEED_API_KEY",
+    "TELEGRAM_BOT_TOKEN",
+];
+
+/// Variable-name prefixes that belong to this application. Any env var that
+/// starts with one of these prefixes is compared against [`KNOWN_VARS`]; vars
+/// with other prefixes are assumed to be OS/shell variables and are skipped.
+const APP_PREFIXES: &[&str] = &[
+    "DATABASE_",
+    "DB_",
+    "ENCRYPTION_",
+    "JWT_",
+    "STELLAR_",
+    "SOROBAN_",
+    "RPC_",
+    "SERVER_",
+    "REQUEST_",
+    "MAX_IN_FLIGHT",
+    "COMPRESSION_",
+    "CORS_",
+    "SLOW_QUERY_",
+    "CACHE_",
+    "WEBHOOK_",
+    "SLACK_",
+    "SNAPSHOT_",
+    "SEP10_",
+    "REDIS_",
+    "PRICE_FEED_",
+    "TELEGRAM_",
+    "RUST_LOG",
+];
+
+/// Scan the process environment for variables that look like they belong to
+/// this application (match [`APP_PREFIXES`]) but are not in [`KNOWN_VARS`].
+/// Returns each unrecognised name together with the closest known name (by
+/// edit distance) so the operator sees an actionable suggestion.
+///
+/// Call this from [`validate_env`] so the process aborts on startup rather
+/// than silently running with a misconfigured environment.
+pub fn check_unknown_vars() -> Vec<String> {
+    let known: std::collections::HashSet<&str> = KNOWN_VARS.iter().copied().collect();
+    let mut errors = Vec::new();
+    for (key, _) in std::env::vars() {
+        let is_app_var = APP_PREFIXES.iter().any(|prefix| key.starts_with(prefix));
+        if !is_app_var {
+            continue;
+        }
+        if known.contains(key.as_str()) {
+            continue;
+        }
+        // Find the closest known var to give the operator a hint.
+        let suggestion = closest_known_var(&key);
+        errors.push(format!(
+            "Unknown environment variable '{key}' (not recognised by this application). \
+             Did you mean '{suggestion}'?"
+        ));
+    }
+    errors.sort(); // deterministic order for tests
+    errors
+}
+
+/// Return the name from [`KNOWN_VARS`] with the smallest Levenshtein distance
+/// to `name`. Ties are broken by alphabetical order because `KNOWN_VARS` is
+/// sorted and `min_by_key` is stable-ordered.
+fn closest_known_var(name: &str) -> &'static str {
+    KNOWN_VARS
+        .iter()
+        .copied()
+        .min_by_key(|known| levenshtein(name, known))
+        .unwrap_or("DATABASE_URL")
+}
+
+/// Simple iterative Levenshtein distance (Wagner–Fischer).
+fn levenshtein(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let (m, n) = (a.len(), b.len());
+    let mut row: Vec<usize> = (0..=n).collect();
+    for i in 1..=m {
+        let mut prev = row[0];
+        row[0] = i;
+        for j in 1..=n {
+            let old = row[j];
+            row[j] = if a[i - 1] == b[j - 1] {
+                prev
+            } else {
+                1 + prev.min(row[j]).min(row[j - 1])
+            };
+            prev = old;
+        }
+    }
+    row[n]
+}
+
 /// Environment variables that should be validated if present
 const VALIDATED_VARS: &[(&str, fn(&str) -> bool)] = &[
     ("SERVER_PORT", validate_port),
@@ -142,6 +296,10 @@ pub fn validate_env() -> Result<()> {
     }
 
     let mut errors = Vec::new();
+
+    // Reject unknown / misspelled env vars that look like they belong to this
+    // application (issue #3048).
+    errors.extend(check_unknown_vars());
 
     // Check required variables
     for var in REQUIRED_VARS {
@@ -958,5 +1116,101 @@ mod tests {
             validate_encryption_key_strength(key_upper).is_ok(),
             "Should accept a valid 64-char uppercase hex key"
         );
+    }
+
+    // ── check_unknown_vars tests (issue #3048) ────────────────────────────────
+
+    #[test]
+    fn test_unknown_var_with_app_prefix_is_detected() {
+        let _guard = crate::lock_env_test();
+        std::env::set_var("DATABASE_TYPO_URL", "value");
+        let errors = check_unknown_vars();
+        assert!(
+            errors.iter().any(|e| e.contains("DATABASE_TYPO_URL")),
+            "Should flag unknown DATABASE_ prefixed var, got: {errors:?}"
+        );
+        std::env::remove_var("DATABASE_TYPO_URL");
+    }
+
+    #[test]
+    fn test_known_var_is_not_flagged() {
+        let _guard = crate::lock_env_test();
+        std::env::set_var("DATABASE_URL", "sqlite://test.db");
+        let errors = check_unknown_vars();
+        assert!(
+            !errors
+                .iter()
+                .any(|e| e.contains("DATABASE_URL") && !e.contains("DATABASE_TYPO")),
+            "Known var DATABASE_URL must not be flagged, got: {errors:?}"
+        );
+        std::env::remove_var("DATABASE_URL");
+    }
+
+    #[test]
+    fn test_non_app_prefix_var_is_ignored() {
+        let _guard = crate::lock_env_test();
+        // HOME and PATH have no app prefix; they must never be reported.
+        let errors = check_unknown_vars();
+        assert!(
+            !errors
+                .iter()
+                .any(|e| e.contains("HOME") || e.contains("PATH")),
+            "OS vars must not be flagged, got: {errors:?}"
+        );
+    }
+
+    #[test]
+    fn test_misspelled_rpc_var_is_detected_with_suggestion() {
+        let _guard = crate::lock_env_test();
+        // Simulate a common typo: RPC_MAX_RETREIS instead of RPC_MAX_RETRIES
+        std::env::set_var("RPC_MAX_RETREIS", "5");
+        let errors = check_unknown_vars();
+        let found = errors.iter().find(|e| e.contains("RPC_MAX_RETREIS"));
+        assert!(
+            found.is_some(),
+            "Misspelled RPC var should be detected, got: {errors:?}"
+        );
+        // The error should suggest the correct name
+        assert!(
+            found.unwrap().contains("RPC_MAX_RETRIES"),
+            "Error should suggest RPC_MAX_RETRIES, got: {found:?}"
+        );
+        std::env::remove_var("RPC_MAX_RETREIS");
+    }
+
+    #[test]
+    fn test_validate_env_fails_on_unknown_var() {
+        let _guard = crate::lock_env_test();
+        std::env::set_var("STELLAR_NETWORK", "testnet");
+        std::env::set_var("DATABASE_URL", "sqlite://test.db");
+        std::env::set_var(
+            "ENCRYPTION_KEY",
+            "a3f1c2e4b5d607890a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f",
+        );
+        std::env::set_var("JWT_SECRET", "a".repeat(48));
+        std::env::set_var("DB_POOL_TYPO_SIZE", "10");
+
+        let result = validate_env();
+        assert!(result.is_err(), "validate_env must fail on unknown var");
+        let msg = result.unwrap_err().to_string();
+        assert!(
+            msg.contains("DB_POOL_TYPO_SIZE"),
+            "Error must name the unknown var, got: {msg}"
+        );
+
+        std::env::remove_var("STELLAR_NETWORK");
+        std::env::remove_var("DATABASE_URL");
+        std::env::remove_var("ENCRYPTION_KEY");
+        std::env::remove_var("JWT_SECRET");
+        std::env::remove_var("DB_POOL_TYPO_SIZE");
+    }
+
+    #[test]
+    fn test_levenshtein_distance() {
+        assert_eq!(levenshtein("", ""), 0);
+        assert_eq!(levenshtein("abc", "abc"), 0);
+        assert_eq!(levenshtein("abc", "ab"), 1);
+        assert_eq!(levenshtein("DATABASE_URL", "DATABSE_URL"), 1);
+        assert_eq!(levenshtein("RPC_MAX_RETRIES", "RPC_MAX_RETREIS"), 2);
     }
 }

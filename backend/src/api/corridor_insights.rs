@@ -37,10 +37,76 @@ const MAX_THRESHOLD: f64 = 10.0;
 const MAX_DETECT_HOURS: usize = 72;
 /// Maximum anomalies returned by the cross-corridor feed.
 const MAX_FEED_LIMIT: usize = 200;
+/// Minimum sample size before a success rate is considered high-confidence.
+const MIN_CONFIDENT_SAMPLE: u64 = 30;
+/// Maximum Wilson interval width (in percentage points) still considered
+/// high-confidence.
+const MAX_CONFIDENT_INTERVAL_WIDTH: f64 = 0.10;
+/// z-score for a 95% confidence interval.
+const WILSON_Z: f64 = 1.959_963_984_540_054;
 
 pub(crate) fn validated_key(key: &str) -> ApiResult<()> {
     corridor_series::validate_corridor_key(key)
         .map_err(|msg| ApiError::bad_request("INVALID_CORRIDOR_FORMAT", msg))
+}
+
+/// Wilson score confidence interval for a binomial proportion.
+///
+/// Returns `(lower, upper)` clamped to `[0, 1]`. When `n == 0` the interval is
+/// the full `[0, 1]` range, reflecting total uncertainty.
+#[must_use]
+pub fn wilson_interval(successes: u64, n: u64) -> (f64, f64) {
+    if n == 0 {
+        return (0.0, 1.0);
+    }
+    let n_f = n as f64;
+    let p = (successes as f64 / n_f).clamp(0.0, 1.0);
+    let z2 = WILSON_Z * WILSON_Z;
+    let denom = 1.0 + z2 / n_f;
+    let center = (p + z2 / (2.0 * n_f)) / denom;
+    let margin = (WILSON_Z * ((p * (1.0 - p) / n_f) + z2 / (4.0 * n_f * n_f)).sqrt()) / denom;
+    let lower = (center - margin).clamp(0.0, 1.0);
+    let upper = (center + margin).clamp(0.0, 1.0);
+    (lower, upper)
+}
+
+/// Success rate with sample size and Wilson confidence interval.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, PartialEq)]
+pub struct SuccessRateConfidence {
+    /// Observed success rate in `[0, 1]`; `null` when there were no transactions.
+    pub success_rate: Option<f64>,
+    /// Number of transactions the rate is based on.
+    pub sample_size: u64,
+    /// Lower bound of the 95% Wilson interval in `[0, 1]`.
+    pub ci_lower: f64,
+    /// Upper bound of the 95% Wilson interval in `[0, 1]`.
+    pub ci_upper: f64,
+    /// `true` when the sample is large enough and the interval narrow enough
+    /// to trust the point estimate.
+    pub low_confidence: bool,
+}
+
+impl SuccessRateConfidence {
+    /// Build the confidence summary from a period summary.
+    #[must_use]
+    pub fn from_summary(summary: &PeriodSummary) -> Self {
+        let n = summary.total_transactions;
+        let successes = summary
+            .success_rate
+            .map(|r| (r.clamp(0.0, 1.0) * n as f64).round() as u64)
+            .unwrap_or(0)
+            .min(n);
+        let (ci_lower, ci_upper) = wilson_interval(successes, n);
+        let width = ci_upper - ci_lower;
+        let low_confidence = n < MIN_CONFIDENT_SAMPLE || width > MAX_CONFIDENT_INTERVAL_WIDTH;
+        Self {
+            success_rate: summary.success_rate,
+            sample_size: n,
+            ci_lower,
+            ci_upper,
+            low_confidence,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -76,6 +142,10 @@ pub struct CorridorTrendsResponse {
     pub current: PeriodSummary,
     pub previous: PeriodSummary,
     pub change: PeriodChange,
+    /// Success rate confidence interval for the current period.
+    pub current_success_confidence: SuccessRateConfidence,
+    /// Success rate confidence interval for the previous period.
+    pub previous_success_confidence: SuccessRateConfidence,
     pub generated_at: DateTime<Utc>,
 }
 
@@ -124,6 +194,8 @@ pub async fn build_trends(
 
     let current = summarize(current_rows);
     let previous = summarize(previous_rows);
+    let current_success_confidence = SuccessRateConfidence::from_summary(&current);
+    let previous_success_confidence = SuccessRateConfidence::from_summary(&previous);
     Ok(Some(CorridorTrendsResponse {
         corridor_key: corridor_key.to_string(),
         window,
@@ -134,6 +206,8 @@ pub async fn build_trends(
         change: compare(&current, &previous),
         current,
         previous,
+        current_success_confidence,
+        previous_success_confidence,
         generated_at: now,
     }))
 }
@@ -237,7 +311,10 @@ pub struct AnomalyReport {
     pub generated_at: DateTime<Utc>,
 }
 
-fn detection_config(threshold: Option<f64>, detect_hours: Option<usize>) -> ApiResult<DetectionConfig> {
+fn detection_config(
+    threshold: Option<f64>,
+    detect_hours: Option<usize>,
+) -> ApiResult<DetectionConfig> {
     let threshold = threshold.unwrap_or(corridor_anomalies::DEFAULT_THRESHOLD);
     if !threshold.is_finite() || !(MIN_THRESHOLD..=MAX_THRESHOLD).contains(&threshold) {
         return Err(ApiError::bad_request(

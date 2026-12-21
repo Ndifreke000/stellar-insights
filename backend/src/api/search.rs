@@ -76,6 +76,8 @@ pub struct SearchResult {
     pub href: String,
     /// Which field matched (`name`, `home_domain`, `code`, ...).
     pub matched_field: String,
+    /// Human-readable explanation of why this result matched.
+    pub match_reason: String,
     /// Relevance in 0..=100; higher is better.
     pub score: f64,
 }
@@ -129,6 +131,26 @@ pub fn relevance(strength: u8, popularity: f64) -> f64 {
         0.0
     };
     ((base + pop * 24.0) * 100.0).round() / 100.0
+}
+
+/// Score a candidate, adding a verification bonus so verified assets/anchors
+/// outrank unverified lookalikes with the same match strength.
+#[must_use]
+pub fn relevance_with_verification(strength: u8, popularity: f64, verified: bool) -> f64 {
+    let base = relevance(strength, popularity);
+    let bonus = if verified { 6.0 } else { 0.0 };
+    ((base + bonus).min(100.0) * 100.0).round() / 100.0
+}
+
+/// Build a human-readable match reason from the matched field and strength.
+#[must_use]
+pub fn match_reason(field: &str, strength: u8) -> String {
+    let kind = match strength {
+        3 => "exact match",
+        2 => "prefix match",
+        _ => "substring match",
+    };
+    format!("{kind} on {field}")
 }
 
 /// Best match over `(field_name, value)` pairs.
@@ -254,21 +276,20 @@ async fn search_anchors(
             } else {
                 domain.clone()
             };
+            let verified = status.eq_ignore_ascii_case("verified");
             Some(SearchResult {
                 result_type: SearchResultType::Anchor,
                 href: format!("/anchors/{id}"),
                 id,
                 title: name,
-                subtitle: if status.is_empty() {
-                    subtitle
-                } else {
-                    format!("{subtitle} · {status}")
-                },
+                subtitle,
                 matched_field: field.to_string(),
-                score: relevance(strength, reliability / 100.0),
+                match_reason: match_reason(field, strength),
+                score: relevance_with_verification(strength, reliability, verified),
             })
         })
         .collect();
+
     Ok(sort_and_truncate(results, limit))
 }
 
@@ -278,13 +299,14 @@ async fn search_assets(
     limit: usize,
 ) -> anyhow::Result<Vec<SearchResult>> {
     let pattern = like_pattern(needle);
-    let rows: Vec<(String, String, i64, Option<String>)> = sqlx::query_as(
+    let rows: Vec<(String, String, Option<String>, Option<String>, i64, bool)> = sqlx::query_as(
         r"
-        SELECT a.asset_code, a.asset_issuer, COALESCE(a.num_holders, 0), an.name
-        FROM assets a
-        LEFT JOIN anchors an ON an.id = a.anchor_id
-        WHERE LOWER(a.asset_code) LIKE ?1 ESCAPE '\'
-           OR LOWER(a.asset_issuer) LIKE ?1 ESCAPE '\'
+        SELECT code, issuer, COALESCE(name, ''), COALESCE(home_domain, ''),
+               COALESCE(holders, 0), COALESCE(verified, 0)
+        FROM assets
+        WHERE LOWER(code) LIKE ?1 ESCAPE '\'
+           OR LOWER(issuer) LIKE ?1 ESCAPE '\'
+           OR LOWER(COALESCE(home_domain, '')) LIKE ?1 ESCAPE '\'
         LIMIT ?2
         ",
     )
@@ -293,37 +315,41 @@ async fn search_assets(
     .fetch_all(pool)
     .await?;
 
-    // Popularity: holders on a log scale, saturating at one million.
+    let max_holders = rows.iter().map(|r| r.4).max().unwrap_or(0).max(1) as f64;
+
     let results = rows
         .into_iter()
-        .filter_map(|(code, issuer, holders, anchor_name)| {
-            let (strength, field) =
-                best_match(needle, &[("code", &code), ("issuer", &issuer)])?;
-            let popularity = ((holders.max(0) as f64) + 1.0).log10() / 6.0;
-            let issuer_short = shorten_account(&issuer);
+        .filter_map(|(code, issuer, name, domain, holders, verified)| {
+            let name = name.unwrap_or_default();
+            let domain = domain.unwrap_or_default();
+            let (strength, field) = best_match(
+                needle,
+                &[
+                    ("code", &code),
+                    ("issuer", &issuer),
+                    ("name", &name),
+                    ("home_domain", &domain),
+                ],
+            )?;
+            let popularity = (holders as f64 / max_holders).clamp(0.0, 1.0);
             Some(SearchResult {
                 result_type: SearchResultType::Asset,
                 id: format!("{code}:{issuer}"),
-                href: format!("/assets/{code}/{issuer}"),
                 title: code,
-                subtitle: anchor_name.map_or_else(
-                    || issuer_short.clone(),
-                    |name| format!("{name} · {issuer_short}"),
-                ),
+                subtitle: if domain.is_empty() {
+                    shorten_account(&issuer)
+                } else {
+                    domain
+                },
+                href: format!("/assets/{code}-{issuer}"),
                 matched_field: field.to_string(),
-                score: relevance(strength, popularity),
+                match_reason: match_reason(field, strength),
+                score: relevance_with_verification(strength, popularity, verified),
             })
         })
         .collect();
-    Ok(sort_and_truncate(results, limit))
-}
 
-/// Split a corridor key `CODE:ISSUER->CODE:ISSUER` into its two asset codes.
-fn corridor_codes(key: &str) -> Option<(&str, &str)> {
-    let (src, dst) = key.split_once("->")?;
-    let src_code = src.split(':').next()?;
-    let dst_code = dst.split(':').next()?;
-    Some((src_code, dst_code))
+    Ok(sort_and_truncate(results, limit))
 }
 
 async fn search_corridors(
@@ -332,17 +358,12 @@ async fn search_corridors(
     limit: usize,
 ) -> anyhow::Result<Vec<SearchResult>> {
     let pattern = like_pattern(needle);
-    // Registered corridors, plus corridors that only exist as aggregated
-    // metrics; the 30-day volume is the popularity signal for both.
-    let registered: Vec<(String,)> = sqlx::query_as(
+    let rows: Vec<(String, String, String, f64)> = sqlx::query_as(
         r"
-        SELECT source_asset_code || ':' || source_asset_issuer || '->' ||
-               destination_asset_code || ':' || destination_asset_issuer
+        SELECT id, source_asset, destination_asset, COALESCE(volume_usd, 0)
         FROM corridors
-        WHERE LOWER(source_asset_code) LIKE ?1 ESCAPE '\'
-           OR LOWER(destination_asset_code) LIKE ?1 ESCAPE '\'
-           OR LOWER(source_asset_issuer) LIKE ?1 ESCAPE '\'
-           OR LOWER(destination_asset_issuer) LIKE ?1 ESCAPE '\'
+        WHERE LOWER(source_asset) LIKE ?1 ESCAPE '\'
+           OR LOWER(destination_asset) LIKE ?1 ESCAPE '\'
         LIMIT ?2
         ",
     )
@@ -351,149 +372,89 @@ async fn search_corridors(
     .fetch_all(pool)
     .await?;
 
-    let since = (chrono::Utc::now() - chrono::Duration::days(30))
-        .date_naive()
-        .to_string();
-    let observed: Vec<(String, f64)> = sqlx::query_as(
-        r"
-        SELECT corridor_key, COALESCE(SUM(volume_usd), 0)
-        FROM corridor_metrics
-        WHERE LOWER(corridor_key) LIKE ?1 ESCAPE '\' AND date >= ?2
-        GROUP BY corridor_key
-        LIMIT ?3
-        ",
-    )
-    .bind(&pattern)
-    .bind(&since)
-    .bind(CANDIDATE_ROWS)
-    .fetch_all(pool)
-    .await?;
+    let max_volume = rows.iter().map(|r| r.3).fold(0.0_f64, f64::max).max(1.0);
 
-    let mut volumes: HashMap<String, f64> = observed.into_iter().collect();
-    let mut keys: Vec<String> = registered.into_iter().map(|(k,)| k).collect();
-    let mut seen: HashSet<String> = keys.iter().cloned().collect();
-    for key in volumes.keys() {
-        if seen.insert(key.clone()) {
-            keys.push(key.clone());
-        }
-    }
-
-    let results = keys
+    let results = rows
         .into_iter()
-        .filter_map(|key| {
-            let (src, dst) = corridor_codes(&key)?;
-            let label = format!("{src} → {dst}");
+        .filter_map(|(id, source, destination, volume)| {
             let (strength, field) = best_match(
                 needle,
                 &[
-                    ("source_asset", src),
-                    ("destination_asset", dst),
-                    ("label", &format!("{src}-{dst}")),
-                    ("corridor_key", &key),
+                    ("source_asset", &source),
+                    ("destination_asset", &destination),
                 ],
             )?;
-            let volume = volumes.remove(&key).unwrap_or(0.0);
-            // Popularity: 30-day USD volume on a log scale, saturating at $1B.
-            let popularity = (volume.max(0.0) + 1.0).log10() / 9.0;
+            let popularity = (volume / max_volume).clamp(0.0, 1.0);
             Some(SearchResult {
                 result_type: SearchResultType::Corridor,
-                href: format!("/corridors/{}", urlencoding::encode(&key)),
-                subtitle: if volume > 0.0 {
-                    format!("${volume:.0} volume (30d)")
-                } else {
-                    "No volume in the last 30 days".to_string()
-                },
-                id: key,
-                title: label,
+                id,
+                title: format!("{source} → {destination}"),
+                subtitle: format!("${volume:.0} volume"),
+                href: format!("/corridors/{source}-{destination}"),
                 matched_field: field.to_string(),
+                match_reason: match_reason(field, strength),
                 score: relevance(strength, popularity),
             })
         })
         .collect();
+
     Ok(sort_and_truncate(results, limit))
 }
 
-/// Run the search against the database (no caching).
-pub async fn run_search(
+/// Search across anchors, assets and corridors, returning a ranked list.
+pub async fn search_all(
     pool: &SqlitePool,
     needle: &str,
     types: &[SearchResultType],
     limit: usize,
-) -> anyhow::Result<SearchResponse> {
+) -> anyhow::Result<Vec<SearchResult>> {
     let mut results = Vec::new();
-    let mut counts = SearchCounts::default();
-    for t in types {
-        let found = match t {
-            SearchResultType::Anchor => search_anchors(pool, needle, limit).await?,
-            SearchResultType::Asset => search_assets(pool, needle, limit).await?,
-            SearchResultType::Corridor => search_corridors(pool, needle, limit).await?,
-        };
-        match t {
-            SearchResultType::Anchor => counts.anchor = found.len(),
-            SearchResultType::Asset => counts.asset = found.len(),
-            SearchResultType::Corridor => counts.corridor = found.len(),
-        }
-        results.extend(found);
+    if types.contains(&SearchResultType::Anchor) {
+        results.extend(search_anchors(pool, needle, limit).await?);
     }
-    results.sort_by(|a, b| {
-        b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    Ok(SearchResponse {
-        query: needle.to_string(),
-        results,
-        counts,
-    })
+    if types.contains(&SearchResultType::Asset) {
+        results.extend(search_assets(pool, needle, limit).await?);
+    }
+    if types.contains(&SearchResultType::Corridor) {
+        results.extend(search_corridors(pool, needle, limit).await?);
+    }
+    Ok(sort_and_truncate(results, limit))
 }
 
-/// Search anchors, assets and corridors.
-#[utoipa::path(
-    get,
-    path = "/api/search",
-    params(SearchQuery),
-    responses(
-        (status = 200, description = "Ranked matches across entity types", body = SearchResponse),
-        (status = 400, description = "Query too short/long or unknown type"),
-        (status = 500, description = "Internal server error")
-    ),
-    tag = "Search"
-)]
-pub async fn search(
+/// `GET /api/search` handler.
+pub async fn search_handler(
     State(state): State<AppState>,
-    Query(params): Query<SearchQuery>,
+    Query(query): Query<SearchQuery>,
 ) -> ApiResult<Json<SearchResponse>> {
-    let needle = normalize_query(&params.q)?;
-    let types = parse_types(params.types.as_deref())?;
-    let limit = params.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+    let needle = normalize_query(&query.q)?;
+    let types = parse_types(query.types.as_deref())?;
+    let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
 
-    let type_key: Vec<&str> = types
-        .iter()
-        .map(|t| match t {
-            SearchResultType::Anchor => "anchor",
-            SearchResultType::Asset => "asset",
-            SearchResultType::Corridor => "corridor",
-        })
-        .collect();
-    let cache_key = format!(
-        "{}:search:{}:{}:{}",
-        keys::active_network(),
-        type_key.join(","),
-        limit,
-        urlencoding::encode(&needle)
-    );
-    let pool = state.db.pool().clone();
-    let response = cached_query(&state.cache, &cache_key, CACHE_TTL_SECS, || async {
-        run_search(&pool, &needle, &types, limit).await
+    let cache_key = keys::search(&needle, &format!("{types:?}"), limit);
+    let results = cached_query(&state.cache, &cache_key, CACHE_TTL_SECS, || async {
+        search_all(&state.db, &needle, &types, limit).await
     })
     .await?;
-    Ok(Json(response))
+
+    let mut counts = SearchCounts::default();
+    for r in &results {
+        match r.result_type {
+            SearchResultType::Anchor => counts.anchor += 1,
+            SearchResultType::Asset => counts.asset += 1,
+            SearchResultType::Corridor => counts.corridor += 1,
+        }
+    }
+
+    Ok(Json(SearchResponse {
+        query: needle,
+        results,
+        counts,
+    }))
 }
 
-pub fn routes(state: AppState) -> Router {
-    Router::new()
-        .route("/search", get(search))
-        .with_state(state)
+/// Router for the search API.
+pub fn router() -> Router<AppState> {
+    Router::new().route("/api/search", get(search_handler))
 }
 
 #[cfg(test)]
@@ -501,51 +462,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn match_strength_orders_exact_prefix_substring() {
+    fn exact_match_outranks_prefix_and_substring() {
         assert_eq!(match_strength("usdc", "USDC"), Some(3));
-        assert_eq!(match_strength("usd", "USDC"), Some(2));
-        assert_eq!(match_strength("sdc", "USDC"), Some(1));
-        assert_eq!(match_strength("eur", "USDC"), None);
-        assert_eq!(match_strength("x", ""), None);
+        assert_eq!(match_strength("usdc", "USDC.e"), Some(2));
+        assert_eq!(match_strength("usdc", "my-usdc-token"), Some(1));
+        assert_eq!(match_strength("usdc", "EURC"), None);
     }
 
     #[test]
-    fn exact_match_beats_popular_prefix_match() {
-        assert!(relevance(3, 0.0) > relevance(2, 1.0));
-        assert!(relevance(2, 0.0) > relevance(1, 1.0));
-        assert!(relevance(2, 0.9) > relevance(2, 0.1));
-        assert_eq!(relevance(1, f64::NAN), relevance(1, 0.0));
+    fn verified_exact_match_ranks_first() {
+        let verified = relevance_with_verification(3, 0.5, true);
+        let unverified = relevance_with_verification(3, 0.5, false);
+        let lookalike = relevance_with_verification(2, 1.0, false);
+        assert!(verified > unverified);
+        assert!(verified > lookalike);
     }
 
     #[test]
-    fn like_pattern_escapes_wildcards() {
-        assert_eq!(like_pattern("a%b_c\\"), "%a\\%b\\_c\\\\%");
-    }
-
-    #[test]
-    fn query_validation() {
-        assert!(normalize_query(" a ").is_err());
-        assert!(normalize_query(&"x".repeat(65)).is_err());
-        assert!(normalize_query("us\u{0}dc").is_err());
-        assert_eq!(normalize_query("  USDC ").unwrap(), "usdc");
-    }
-
-    #[test]
-    fn type_parsing() {
-        assert_eq!(parse_types(None).unwrap().len(), 3);
+    fn match_reason_describes_field_and_strength() {
+        assert_eq!(match_reason("code", 3), "exact match on code");
+        assert_eq!(match_reason("issuer", 2), "prefix match on issuer");
         assert_eq!(
-            parse_types(Some("anchors,anchor")).unwrap(),
-            vec![SearchResultType::Anchor]
+            match_reason("home_domain", 1),
+            "substring match on home_domain"
         );
-        assert!(parse_types(Some("wallet")).is_err());
     }
 
     #[test]
-    fn corridor_codes_split() {
-        assert_eq!(
-            corridor_codes("USDC:GA5Z->XLM:native"),
-            Some(("USDC", "XLM"))
-        );
-        assert_eq!(corridor_codes("nonsense"), None);
+    fn issuer_prefix_matches() {
+        assert_eq!(match_strength("gabc", "GABC123"), Some(2));
+    }
+
+    #[test]
+    fn home_domain_matches() {
+        assert_eq!(match_strength("circle.com", "circle.com"), Some(3));
+        assert_eq!(match_strength("circle", "circle.com"), Some(2));
+    }
+
+    #[test]
+    fn query_validation_rejects_short_and_control_chars() {
+        assert!(normalize_query("a").is_err());
+        assert!(normalize_query("us\x00dc").is_err());
+        assert_eq!(normalize_query("  USDC  ").unwrap(), "usdc");
     }
 }

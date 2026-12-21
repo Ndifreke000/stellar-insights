@@ -5,7 +5,7 @@
 
 use crate::database::Database;
 use anyhow::{anyhow, Context, Result};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use std::sync::Arc;
@@ -137,22 +137,8 @@ impl VerificationRewardsService {
         let is_match = snapshot.hash == request.submitted_hash;
 
         // Calculate potential reward points
-        let mut calculated_points = if is_match {
-            let mut points = BASE_REWARD_POINTS;
-
-            // Add early verification bonus
-            if self.is_early_verification(&snapshot.created_at)? {
-                points += EARLY_VERIFICATION_BONUS;
-                debug!(
-                    "Early verification bonus applied: +{}",
-                    EARLY_VERIFICATION_BONUS
-                );
-            }
-
-            points
-        } else {
-            FAILED_VERIFICATION_PENALTY
-        };
+        let mut calculated_points =
+            calculate_reward_points(is_match, &snapshot.created_at, Utc::now())?;
 
         // Anti-sybil check: cluster clustering and cluster daily reward cap
         let cluster_id = self.get_or_create_cluster(user_id).await?;
@@ -162,7 +148,13 @@ impl VerificationRewardsService {
         let mut review_reason = String::new();
 
         if is_match && calculated_points > 0 {
-            if cluster_cap.current_day_rewards + calculated_points > cluster_cap.daily_reward_cap {
+            let within_cluster_cap = capped_reward_points(
+                cluster_cap.current_day_rewards,
+                cluster_cap.daily_reward_cap,
+                calculated_points,
+            ) == calculated_points;
+
+            if !within_cluster_cap {
                 flagged_for_review = true;
                 review_reason = format!(
                     "Cluster reward cap exceeded ({}/{} daily points)",
@@ -501,26 +493,10 @@ impl VerificationRewardsService {
         .context("Snapshot not found")?;
 
         Ok(SnapshotRecord {
-            id: row.try_get("id")?,
             hash: row.try_get("hash")?,
             epoch: row.try_get("epoch")?,
             created_at: row.try_get("created_at")?,
         })
-    }
-
-    fn is_early_verification(&self, snapshot_created_at: &str) -> Result<bool> {
-        // Parse the timestamp and check if verification is within 1 hour
-        let created = chrono::DateTime::parse_from_rfc3339(snapshot_created_at)
-            .or_else(|_| {
-                chrono::NaiveDateTime::parse_from_str(snapshot_created_at, "%Y-%m-%d %H:%M:%S")
-                    .map(|dt| dt.and_utc().fixed_offset())
-            })
-            .context("Failed to parse snapshot timestamp")?;
-
-        let now = Utc::now();
-        let duration = now.signed_duration_since(created);
-
-        Ok(duration.num_hours() < 1)
     }
 
     async fn record_verification(
@@ -862,6 +838,55 @@ impl VerificationRewardsService {
     }
 }
 
+fn calculate_reward_points(
+    is_match: bool,
+    snapshot_created_at: &str,
+    now: DateTime<Utc>,
+) -> Result<i32> {
+    if !is_match {
+        return Ok(FAILED_VERIFICATION_PENALTY);
+    }
+
+    let mut points = BASE_REWARD_POINTS;
+    if is_early_verification(snapshot_created_at, now)? {
+        points += EARLY_VERIFICATION_BONUS;
+        debug!(
+            "Early verification bonus applied: +{}",
+            EARLY_VERIFICATION_BONUS
+        );
+    }
+
+    Ok(points)
+}
+
+fn is_early_verification(snapshot_created_at: &str, now: DateTime<Utc>) -> Result<bool> {
+    // Parse the timestamp and check if verification is within 1 hour
+    let created = chrono::DateTime::parse_from_rfc3339(snapshot_created_at)
+        .or_else(|_| {
+            chrono::NaiveDateTime::parse_from_str(snapshot_created_at, "%Y-%m-%d %H:%M:%S")
+                .map(|dt| dt.and_utc().fixed_offset())
+        })
+        .context("Failed to parse snapshot timestamp")?;
+
+    Ok(now.signed_duration_since(created).num_hours() < 1)
+}
+
+fn capped_reward_points(
+    current_day_rewards: i32,
+    daily_reward_cap: i32,
+    requested_points: i32,
+) -> i32 {
+    if requested_points <= 0 {
+        return 0;
+    }
+
+    if current_day_rewards.saturating_add(requested_points) <= daily_reward_cap {
+        requested_points
+    } else {
+        0
+    }
+}
+
 struct ClusterCapStatus {
     daily_reward_cap: i32,
     current_day_rewards: i32,
@@ -869,8 +894,6 @@ struct ClusterCapStatus {
 
 #[derive(Debug)]
 struct SnapshotRecord {
-    #[allow(dead_code)]
-    id: String,
     hash: String,
     epoch: i64,
     created_at: String,
@@ -886,4 +909,88 @@ pub struct VerificationRecord {
     pub is_match: bool,
     pub reward_points: i32,
     pub verified_at: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn reward_points_include_early_bonus_only_for_recent_snapshots() {
+        let now = Utc::now();
+        let early = now.to_rfc3339();
+        let almost_an_hour = (now - chrono::Duration::minutes(59)).to_rfc3339();
+        let one_hour = (now - chrono::Duration::hours(1)).to_rfc3339();
+        let old = (now - chrono::Duration::hours(2)).to_rfc3339();
+
+        assert_eq!(
+            calculate_reward_points(true, &early, now).unwrap(),
+            BASE_REWARD_POINTS + EARLY_VERIFICATION_BONUS
+        );
+        assert_eq!(
+            calculate_reward_points(true, &almost_an_hour, now).unwrap(),
+            BASE_REWARD_POINTS + EARLY_VERIFICATION_BONUS
+        );
+        assert_eq!(
+            calculate_reward_points(true, &one_hour, now).unwrap(),
+            BASE_REWARD_POINTS
+        );
+        assert_eq!(
+            calculate_reward_points(true, &old, now).unwrap(),
+            BASE_REWARD_POINTS
+        );
+    }
+
+    #[test]
+    fn failed_or_invalid_verification_never_earns_points() {
+        let now = Utc::now();
+        let early = now.to_rfc3339();
+
+        assert_eq!(
+            calculate_reward_points(false, &early, now).unwrap(),
+            FAILED_VERIFICATION_PENALTY
+        );
+        assert!(calculate_reward_points(true, "not-a-timestamp", now).is_err());
+    }
+
+    #[test]
+    fn cluster_cap_allows_exact_fit_and_withholds_overflow() {
+        assert_eq!(capped_reward_points(85, 100, 15), 15);
+        assert_eq!(capped_reward_points(90, 100, 15), 0);
+        assert_eq!(capped_reward_points(100, 100, 1), 0);
+        assert_eq!(capped_reward_points(0, 0, 0), 0);
+    }
+
+    proptest! {
+        #![proptest_config(proptest::test_runner::Config {
+            cases: 1000,
+            ..proptest::test_runner::Config::default()
+        })]
+
+        #[test]
+        fn cluster_reward_pool_never_exceeds_daily_cap(
+            cap in 0i32..=10_000,
+            initial in 0i32..=10_000,
+            requests in prop::collection::vec(0i32..=200, 0..64),
+        ) {
+            let starting_rewards = initial % (cap + 1);
+            let mut current = starting_rewards;
+            let mut awarded_total = 0i64;
+
+            for requested in requests {
+                let awarded = capped_reward_points(current, cap, requested);
+                prop_assert!(awarded >= 0);
+                prop_assert!(awarded <= requested);
+                prop_assert!(awarded == 0 || awarded == requested);
+
+                current = current.saturating_add(awarded);
+                awarded_total += i64::from(awarded);
+                prop_assert!(current <= cap);
+            }
+
+            prop_assert!(current <= cap);
+            prop_assert!(awarded_total <= i64::from(cap - starting_rewards));
+        }
+    }
 }

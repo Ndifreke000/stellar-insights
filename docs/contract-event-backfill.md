@@ -96,6 +96,24 @@ Read the `error` field from the status endpoint, fix the cause (RPC availability
 locks and so on), then submit the same range again. Idempotent writes and gap detection
 mean ledgers that were already indexed are skipped.
 
+### Ranges older than RPC retention (Galexie)
+
+RPC keeps events only for its retention window. Ranges older than that are flagged
+`unrecoverable_via_rpc` unless a Galexie ledger-meta export is configured:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GALEXIE_BUCKET_URL` | unset | HTTP(S) base URL of the export; `s3://bucket/prefix` and `gs://bucket/prefix` map to the public S3/GCS endpoints |
+| `GALEXIE_LEDGERS_PER_FILE` | `1` | Galexie `ledgers_per_file` |
+| `GALEXIE_FILES_PER_PARTITION` | `64000` | Galexie `files_per_partition` |
+
+The backend downloads the zstd-compressed `LedgerCloseMetaBatch` objects for the range,
+decodes them with `stellar-xdr`, and extracts `Contract`-type Soroban events (from
+`TransactionMeta` V3 Soroban meta and V4 per-operation events). The events and the range's
+coverage are written in one transaction, so the range is only marked covered after a
+successful write. A missing object, a 429/5xx or a network error is retryable: the range stays
+flagged and can be submitted again.
+
 ## Known limitations / follow-ups
 
 - **Reorgs:** Stellar has deterministic finality, so there are no chain reorganisations in the

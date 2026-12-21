@@ -46,7 +46,7 @@ impl IndexingService {
         let records: Vec<PaymentRow> = payments
             .into_iter()
             .filter_map(|p| {
-                let amount = p.amount.parse::<f64>().ok()?;
+                let amount = crate::models::Amount::parse(&p.amount)?;
                 let created_at = DateTime::parse_from_rfc3339(&p.created_at)
                     .ok()?
                     .with_timezone(&chrono::Utc);

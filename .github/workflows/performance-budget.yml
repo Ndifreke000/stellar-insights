@@ -41,6 +41,16 @@ jobs:
       - name: Check bundle size budgets
         run: node scripts/analyze-bundle.mjs
 
+      - name: Report bundle size diffs on PR
+        if: github.event_name == 'pull_request'
+        run: |
+          node scripts/analyze-bundle.mjs --report > bundle-report.md || true
+          {
+            echo '### Bundle size report'
+            echo ''
+            cat bundle-report.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload build stats
         if: always()
         uses: actions/upload-artifact@v4

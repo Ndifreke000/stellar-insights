@@ -3,10 +3,16 @@
  *
  * The server sets an httpOnly cookie; the readable copy lives in a meta tag
  * and the X-CSRF-Token response header on GET /api/* requests.
+ *
+ * This module is the single source of truth for CSRF token handling. All
+ * mutating requests should obtain their token via `getCsrfToken()` (or
+ * `refreshCsrfToken()` when a fresh token is required) and send it in the
+ * `X-CSRF-Token` header.
  */
 
 export const CSRF_TOKEN_REFRESHED_EVENT = 'csrf-token-refreshed';
 export const CSRF_REFRESH_PATH = '/api/example';
+export const CSRF_HEADER_NAME = 'X-CSRF-Token';
 
 export function getCsrfTokenFromMeta(): string | null {
   return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? null;
@@ -53,11 +59,24 @@ export async function refreshCsrfToken(): Promise<string> {
     throw new Error('Failed to refresh CSRF token');
   }
 
-  const token = response.headers.get('X-CSRF-Token');
+  const token = response.headers.get(CSRF_HEADER_NAME);
   if (!token) {
     throw new Error('CSRF token missing from refresh response');
   }
 
   updateCsrfTokenMeta(token);
   return token;
+}
+
+/**
+ * Return the CSRF header for a mutating request, refreshing the token if none
+ * is currently available. Throws when no token can be obtained so that
+ * mutations without a token are rejected rather than sent unprotected.
+ */
+export async function getCsrfHeaders(): Promise<Record<string, string>> {
+  const token = getCsrfToken() ?? (await refreshCsrfToken());
+  if (!token) {
+    throw new Error('CSRF token unavailable');
+  }
+  return { [CSRF_HEADER_NAME]: token };
 }

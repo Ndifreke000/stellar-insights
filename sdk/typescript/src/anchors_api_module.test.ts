@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { AnchorsAPIModule, SDKError } from "../src/index.js";
 import * as resources from "../src/resources.js";
-import type { Anchor } from "../src/types.js";
+import type { Anchor, PaginatedResponse } from "../src/types/index.js";
 
 const mockAnchor: Anchor = {
   id: "anchor-1",
@@ -16,7 +16,7 @@ const mockAnchor: Anchor = {
   },
 };
 
-const mockList = { data: [mockAnchor], pagination: { page: 1, limit: 20, total: 1, pages: 1 } };
+const mockList = { data: [mockAnchor], pagination: { limit: 20, total: 1, has_next: false, has_prev: false, next_cursor: null, prev_cursor: null, offset: 0, next_offset: null, prev_offset: null } };
 
 describe("AnchorsAPIModule", () => {
   beforeEach(() => {

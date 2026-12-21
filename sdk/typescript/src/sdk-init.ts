@@ -1,4 +1,4 @@
-import type { PayRaiderConfig } from "./types.js";
+import type { PayRaiderConfig } from "./types/index.js";
 
 /**
  * SDK initialization configuration with network awareness

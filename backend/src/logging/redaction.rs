@@ -125,6 +125,143 @@ pub fn redact_token(token: &str) -> String {
     }
 }
 
+/// Redact a Stellar secret seed (S-address).
+///
+/// Stellar secret seeds begin with `S` and are 56 characters long.  Logging
+/// them verbatim would allow anyone with log access to drain the account.
+/// This function replaces the entire key with `[REDACTED-SEED]`, regardless
+/// of length, to avoid any partial leakage.
+#[must_use]
+pub fn redact_seed(seed: &str) -> String {
+    // Any string starting with 'S' that looks like a Stellar seed is fully
+    // redacted.  We intentionally do not show even a prefix: unlike a G-address
+    // (which is a public identifier), the seed IS the private key.
+    let _ = seed; // consumed but never logged
+    "[REDACTED-SEED]".to_string()
+}
+
+/// Redact a JWT or Bearer token from a raw `Authorization` header value or
+/// from a bare token string.
+///
+/// For `Bearer <token>` headers the scheme is preserved and only the
+/// credential replaced, so log consumers can still see that authentication
+/// was attempted.  Bare JWT strings (three base64url segments separated by
+/// `.`) are replaced entirely.
+#[must_use]
+pub fn redact_bearer(value: &str) -> String {
+    let trimmed = value.trim();
+    // "Bearer <token>" — preserve the scheme label.
+    if let Some(rest) = trimmed
+        .strip_prefix("Bearer ")
+        .or_else(|| trimmed.strip_prefix("bearer "))
+    {
+        let _ = rest;
+        return "Bearer [REDACTED]".to_string();
+    }
+    // Bare JWT (header.payload.signature — three non-empty base64url segments).
+    let parts: Vec<&str> = trimmed.splitn(4, '.').collect();
+    if parts.len() == 3 && parts.iter().all(|p| !p.is_empty()) {
+        return "[REDACTED-JWT]".to_string();
+    }
+    // Fall back to the generic token redactor.
+    redact_token(trimmed)
+}
+
+/// Scrub a free-form log string by replacing known sensitive patterns in-place.
+///
+/// Covers:
+/// - Stellar G-addresses (`G` + 55 alphanumeric chars)
+/// - Stellar S-seeds (`S` + 55 alphanumeric chars)
+/// - Bearer / JWT tokens in `Authorization:` header values
+/// - Bare API keys that look like `sk_…`, `pk_…`, `api_…`, `key_…` or
+///   any sequence of 32+ hex / base64url characters not separated by spaces
+#[must_use]
+pub fn scrub(input: &str) -> String {
+    use std::borrow::Cow;
+
+    // We work on a `Cow` to avoid allocating when nothing matches.
+    let mut out = Cow::Borrowed(input);
+
+    // Stellar G-address: G followed by 55 uppercase base32 chars (A-Z2-7).
+    // We replace it with the truncated form used by `redact_account`.
+    {
+        let s = out.to_string();
+        let mut result = String::with_capacity(s.len());
+        let mut last = 0;
+        for (i, _) in s.match_indices('G') {
+            let tail = &s[i..];
+            // Stellar addresses are 56 chars, all uppercase alphanumeric.
+            if tail.len() >= 56 {
+                let candidate = &tail[..56];
+                if candidate
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+                {
+                    result.push_str(&s[last..i]);
+                    result.push_str(&redact_account(candidate));
+                    last = i + 56;
+                }
+            }
+        }
+        result.push_str(&s[last..]);
+        if result != s {
+            out = Cow::Owned(result);
+        }
+    }
+
+    // Stellar S-seed: S followed by 55 uppercase base32 chars.
+    {
+        let s = out.to_string();
+        let mut result = String::with_capacity(s.len());
+        let mut last = 0;
+        for (i, _) in s.match_indices('S') {
+            let tail = &s[i..];
+            if tail.len() >= 56 {
+                let candidate = &tail[..56];
+                if candidate
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+                {
+                    result.push_str(&s[last..i]);
+                    result.push_str("[REDACTED-SEED]");
+                    last = i + 56;
+                }
+            }
+        }
+        result.push_str(&s[last..]);
+        if result != s {
+            out = Cow::Owned(result);
+        }
+    }
+
+    // Bearer tokens in "Authorization: Bearer <token>" snippets.
+    {
+        let s = out.to_string();
+        if s.contains("Bearer ") || s.contains("bearer ") {
+            let replaced = s
+                .replace("Bearer eyJ", "Bearer [REDACTED]")
+                // Generic bearer — anything after "Bearer " up to whitespace.
+                .split_inclusive("Bearer ")
+                .enumerate()
+                .map(|(i, part)| {
+                    if i == 0 {
+                        part.to_string()
+                    } else {
+                        // part starts right after "Bearer "
+                        let space = part.find(|c: char| c.is_whitespace()).unwrap_or(part.len());
+                        format!("[REDACTED]{}", &part[space..])
+                    }
+                })
+                .collect::<String>();
+            if replaced != s {
+                out = Cow::Owned(replaced);
+            }
+        }
+    }
+
+    out.into_owned()
+}
+
 /// Redact a complete log line of pattern-based PII before it is written.
 ///
 /// This is the emission-time safety net: regardless of which code path

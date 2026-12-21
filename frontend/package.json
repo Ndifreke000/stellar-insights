@@ -8,6 +8,7 @@
     "build:timed": "node -e \"const s=Date.now();const {execSync}=require('child_process');try{execSync('next build',{stdio:'inherit'})}finally{const ms=Date.now()-s;console.log('\\nBuild time: '+(ms/1000).toFixed(1)+'s')}\"",
     "start": "next start",
     "analyze": "ANALYZE=true next build && node scripts/analyze-bundle.mjs",
+    "budget": "node scripts/check-performance-budget.mjs",
     "lint": "eslint",
     "lint:a11y": "eslint --ext .tsx,.ts --rule 'jsx-a11y/*: error' src/",
     "test": "vitest",
@@ -19,7 +20,9 @@
     "test:benchmarks": "node --test benchmarks/api.bench.test.mjs",
     "test:i18n": "vitest run src/__tests__/i18n.test.ts",
     "i18n:coverage": "vitest run src/__tests__/i18n.test.ts --reporter=verbose",
-    "audit:lighthouse": "next build && npx --yes @lhci/cli@0.15.x autorun"
+    "audit:lighthouse": "next build && npx --yes @lhci/cli@0.15.x autorun",
+    "generate:api-types": "openapi-typescript ../docs/openapi.json -o src/lib/api/types.ts",
+    "check:api-types": "openapi-typescript ../docs/openapi.json -o src/lib/api/types.ts && git diff --exit-code -- src/lib/api/types.ts"
   },
   "dependencies": {
     "@ducanh2912/next-pwa": "10.2.9",
@@ -72,6 +75,7 @@
     "eslint-plugin-jsx-a11y": "6.10.2",
     "jest-axe": "10.0.0",
     "jsdom": "29.1.1",
+    "openapi-typescript": "7.10.1",
     "prisma": "7.10.1",
     "tailwindcss": "4.3.5",
     "typescript": "6.0.3",

@@ -30,6 +30,7 @@
     "generate": "bash scripts/generate-bindings.sh",
     "generate:types": "openapi-typescript ../../docs/openapi.json -o src/types/generated.ts",
     "check:types": "npm run generate:types && git diff --exit-code -- src/types/generated.ts",
+    "pack:check": "npm pack --dry-run",
     "test": "vitest run",
     "test:testnet": "vitest run --include 'tests/testnet/**/*.test.ts'",
     "lint": "tsc --noEmit"

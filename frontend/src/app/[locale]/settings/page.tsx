@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
@@ -9,6 +9,11 @@ import { ShortcutCustomizer } from "@/components/keyboard-shortcuts/ShortcutCust
 import { ProgressiveWebApp } from "@/components/ProgressiveWebApp";
 import { useOfflineStatus } from "@/hooks/useOfflineStatus";
 import { WifiOff, Wifi, ShieldCheck } from "lucide-react";
+import {
+  getPreferences,
+  updatePreferences,
+  type UserPreferences,
+} from "@/lib/preferences-api";
 
 function OfflineStatusBadge() {
   const { isOnline, offlineSince } = useOfflineStatus();
@@ -34,10 +39,75 @@ function OfflineStatusBadge() {
 
 export default function SettingsPage() {
   const t = useTranslations("layout.sidebar");
+  const [preferences, setPreferences] = useState<UserPreferences | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const latestPreferences = useRef<UserPreferences | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    getPreferences()
+      .then((loaded) => {
+        if (cancelled) return;
+        latestPreferences.current = loaded;
+        setPreferences(loaded);
+      })
+      .catch(() => {
+        if (!cancelled) setSyncError("Could not load your saved preferences.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const persistPreferences = useCallback(
+    async (next: UserPreferences) => {
+      const previous = latestPreferences.current;
+      latestPreferences.current = next;
+      setPreferences(next);
+      setSyncError(null);
+      setIsSyncing(true);
+      try {
+        const saved = await updatePreferences(next);
+        latestPreferences.current = saved;
+        setPreferences(saved);
+      } catch {
+        latestPreferences.current = previous;
+        setPreferences(previous);
+        setSyncError("Could not save preferences. Your previous settings were restored.");
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    []
+  );
+
+  const handleToggle = useCallback(
+    (key: keyof UserPreferences, value: boolean) => {
+      const base = latestPreferences.current ?? preferences;
+      if (!base) return;
+      void persistPreferences({ ...base, [key]: value });
+    },
+    [persistPreferences, preferences]
+  );
 
   return (
     <div className="max-w-4xl mx-auto space-y-8">
-      <h1 className="text-3xl font-bold">{t("settings")}</h1>
+      <div className="flex items-center justify-between">
+        <h1 className="text-3xl font-bold">{t("settings")}</h1>
+        {isSyncing && (
+          <span className="text-xs text-muted-foreground">Syncing…</span>
+        )}
+      </div>
+
+      {syncError && (
+        <div
+          role="alert"
+          className="rounded-lg bg-error/10 px-4 py-3 text-sm text-error"
+        >
+          {syncError}
+        </div>
+      )}
 
       {/* Theme customization */}
       <div className="glass-card p-6 rounded-2xl">
@@ -49,6 +119,51 @@ export default function SettingsPage() {
       <div className="glass-card p-6 rounded-2xl">
         <h2 className="text-lg font-semibold mb-4">Language</h2>
         <LanguageSwitcher />
+      </div>
+
+      {/* Synced preferences */}
+      <div className="glass-card p-6 rounded-2xl space-y-4">
+        <h2 className="text-lg font-semibold">Synced Preferences</h2>
+        <p className="text-sm text-muted-foreground">
+          These preferences are stored on your account and follow you across devices.
+        </p>
+        {preferences ? (
+          <div className="space-y-3">
+            <label className="flex items-center justify-between gap-4 text-sm">
+              <span>Email notifications</span>
+              <input
+                type="checkbox"
+                checked={preferences.emailNotifications}
+                onChange={(e) =>
+                  handleToggle("emailNotifications", e.target.checked)
+                }
+                className="h-4 w-4"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-4 text-sm">
+              <span>Push notifications</span>
+              <input
+                type="checkbox"
+                checked={preferences.pushNotifications}
+                onChange={(e) =>
+                  handleToggle("pushNotifications", e.target.checked)
+                }
+                className="h-4 w-4"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-4 text-sm">
+              <span>Price alerts</span>
+              <input
+                type="checkbox"
+                checked={preferences.priceAlerts}
+                onChange={(e) => handleToggle("priceAlerts", e.target.checked)}
+                className="h-4 w-4"
+              />
+            </label>
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">Loading preferences…</p>
+        )}
       </div>
 
       {/* Offline / PWA */}

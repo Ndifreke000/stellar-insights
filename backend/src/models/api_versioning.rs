@@ -219,6 +219,18 @@ impl Default for VersioningConfig {
                     allow_accept_negotiation: false,
                     deprecation: None,
                 },
+                // v1 corridors has a v2 successor (#2994): point clients at it
+                // in the `Link: rel="successor-version"` header.
+                RouteVersionMetadata {
+                    path_prefix: "/api/v1/corridors".to_string(),
+                    version: Some(ApiVersionId::V1),
+                    lifecycle: VersionLifecycle::Deprecated,
+                    allow_accept_negotiation: false,
+                    deprecation: Some(DeprecationNotice {
+                        successor_uri: Some("/api/v2/corridors".to_string()),
+                        ..v1_notice.clone()
+                    }),
+                },
                 // Explicit v1 routes (deprecated, RFC 9745 + RFC 8594 headers).
                 RouteVersionMetadata {
                     path_prefix: "/api/v1".to_string(),

@@ -206,19 +206,16 @@ fn validate_access_token(token: &str, secret: &str) -> Result<Claims, AuthError>
     use jsonwebtoken::{decode, DecodingKey, Validation};
 
     let validation = Validation::default();
+    let key = DecodingKey::from_secret(secret.as_bytes()).map_err(|_| AuthError::InvalidToken)?;
 
-    decode::<Claims>(
-        token,
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &validation,
-    )
-    .map(|data| {
-        if data.claims.token_type != "access" {
-            return Err(AuthError::InvalidToken);
-        }
-        Ok(data.claims)
-    })
-    .map_err(|_| AuthError::InvalidToken)?
+    decode::<Claims>(token, &key, &validation)
+        .map(|data| {
+            if data.claims.token_type != "access" {
+                return Err(AuthError::InvalidToken);
+            }
+            Ok(data.claims)
+        })
+        .map_err(|_| AuthError::InvalidToken)?
 }
 
 /// Authentication errors

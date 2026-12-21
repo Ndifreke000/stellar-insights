@@ -2,6 +2,9 @@
 # CRITICAL: NEVER COMMIT THESE FILES!
 # ============================================
 
+# PR / local change summaries
+pr-changes.md
+
 # Rust build artifacts - NEVER commit!
 **/target/
 target/
@@ -128,3 +131,9 @@ CHANGES_2800_2802.md
 
 # Internal change-log notes (not part of the tracked repo)
 docs/changes-2809-2812.md
+
+# Local change summary (not for commit)
+CHANGES_3010_3013.md
+CHANGES_2805_2808.md
+
+CHANGES_3014_3017.md

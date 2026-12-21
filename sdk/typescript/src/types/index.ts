@@ -1,3 +1,24 @@
+/**
+ * All public types of the SDK.
+ *
+ * `generated.ts` holds the types generated from docs/openapi.json and is never
+ * edited by hand (`npm run generate:types`). This file re-exports it and holds
+ * everything the OpenAPI spec does not describe: config, SDK modules and
+ * Soroban contract types. Some API types below differ from the generated ones
+ * and are kept as they are so existing consumers do not break; prefer
+ * `ApiSchemas` for new code. Add new types here, not in a new file.
+ */
+import type { components } from "./generated.js";
+
+// ─── Generated API types ─────────────────────────────────────────────────────
+
+export type {
+  paths as ApiPaths,
+  components as ApiComponents,
+  operations as ApiOperations,
+} from "./generated.js";
+export type ApiSchemas = components["schemas"];
+
 // ─── Config ──────────────────────────────────────────────────────────────────
 
 export interface PayRaiderConfig {
@@ -51,24 +72,41 @@ export interface PlatformInfo {
 // ─── Pagination ───────────────────────────────────────────────────────────────
 
 export interface PaginationParams {
+  /** Deprecated page number; prefer `cursor`. */
   page?: number;
   limit?: number;
   sort?: string;
   order?: "asc" | "desc";
   /** Opaque cursor from a previous response's `pagination.next_cursor`. */
   cursor?: string;
-  /** Deprecated offset pagination; prefer `cursor`. */
+  /** Deprecated offset paging; prefer `cursor`. */
   offset?: number;
+}
+
+/** Mirrors the backend `PageMeta` envelope included in every list response. */
+export interface PageMeta {
+  limit: number;
+  total: number | null;
+  has_next: boolean;
+  has_prev: boolean;
+  next_cursor: string | null;
+  prev_cursor: string | null;
+  /** Deprecated; null for cursor-paged endpoints such as contract events. */
+  offset: number | null;
+  next_offset: number | null;
+  prev_offset: number | null;
+}
+
+export interface PageLinks {
+  self: string;
+  next: string | null;
+  prev: string | null;
 }
 
 export interface PaginatedResponse<T> {
   data: T[];
-  pagination: {
-    page: number;
-    limit: number;
-    total: number;
-    pages: number;
-  };
+  pagination: PageMeta;
+  links?: PageLinks;
 }
 
 // ─── Error ────────────────────────────────────────────────────────────────────
@@ -175,7 +213,7 @@ export interface PreflightRequest {
   min_success_rate?: number;
 }
 
-export type PreflightDecision = "proceed" | "caution" | "hold" | "unknown";
+export type PreflightDecision = ApiSchemas["PreflightDecision"];
 export type PreflightCheckStatus = "pass" | "warn" | "fail";
 
 /** Machine-readable reason a preflight check did not pass. */
@@ -225,11 +263,7 @@ export interface PreflightResponse {
   evaluated_at: string;
 }
 
-export interface PreflightItemError {
-  /** "INVALID_ASSET" | "INVALID_AMOUNT" | "INVALID_THRESHOLD" */
-  code: string;
-  message: string;
-}
+export type PreflightItemError = ApiSchemas["PreflightItemError"];
 
 /** Outcome for one batch item. Exactly one of `result` and `error` is set. */
 export interface PreflightBatchItem {
@@ -288,9 +322,7 @@ export interface ApiKey {
   last_used_at?: string;
 }
 
-export interface CreateApiKeyRequest {
-  name: string;
-}
+export type CreateApiKeyRequest = ApiSchemas["CreateApiKeyRequest"];
 
 export interface CreateApiKeyResponse extends ApiKey {
   key: string; // only returned on creation
@@ -375,6 +407,35 @@ export interface VerifiedAsset {
   verification_date?: string;
 }
 
+// ─── Contract Events ─────────────────────────────────────────────────────────
+
+/** Indexed smart-contract event as returned by `/api/analytics/contract-events`. */
+export interface ContractEvent {
+  id: string;
+  contract_id: string;
+  event_type: string;
+  epoch?: number | null;
+  hash?: string | null;
+  timestamp?: number | null;
+  ledger: number;
+  transaction_hash: string;
+  created_at: string;
+  verification_status?: string | null;
+  op_index: number;
+  event_index: number;
+}
+
+/** Query parameters accepted by the contract-events list endpoint. */
+export interface ContractEventListParams {
+  /** Page size; the backend clamps this to 1..=1000. */
+  limit?: number;
+  /** Opaque cursor from a previous response's `pagination.next_cursor`. */
+  cursor?: string;
+  event_type?: string;
+  verification_status?: string;
+  contract_ids?: string[];
+}
+
 // ─── Soroban Contract Types ───────────────────────────────────────────────
 
 export interface ProposalStatus {
@@ -437,4 +498,238 @@ export interface SnapshotMetadata {
   submitter: string; // Address
   ledger_sequence: number;
   expires_at: bigint | null;
+}
+
+// ─── Analytics module ──────────────────────────────────────────────────────────
+
+export interface AnalyticsAPIModuleParams {
+  event: string;
+  payload: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AnalyticsAPIModuleResult {
+  success: true;
+  data: {
+    recordedEvent: string;
+    timestamp: string;
+    properties: Record<string, unknown>;
+    metadata?: Record<string, unknown>;
+  };
+}
+
+// ─── Anchors module ────────────────────────────────────────────────────────────
+
+export type AnchorAction = "list" | "get" | "getByAccount";
+
+export interface AnchorsAPIModuleParams {
+  action: AnchorAction;
+  /** Required for action "get" */
+  anchorId?: string;
+  /** Required for action "getByAccount" */
+  account?: string;
+  /** Optional pagination for action "list" */
+  page?: number;
+  limit?: number;
+}
+
+export interface AnchorsAPIModuleResult {
+  success: true;
+  action: AnchorAction;
+  data: {
+    anchor?: Anchor;
+    anchors?: Anchor[];
+    total?: number;
+    executedAt: string;
+  };
+}
+
+// ─── Authentication module ─────────────────────────────────────────────────────
+
+export type AuthenticationAction =
+  | "login"
+  | "refresh"
+  | "logout"
+  | "getSession"
+  | "sep10Challenge"
+  | "sep10Verify";
+
+export interface AuthenticationModuleParams {
+  action: AuthenticationAction;
+  email?: string;
+  password?: string;
+  refreshToken?: string;
+  autoRefresh?: boolean;
+  account?: string;
+  homeDomain?: string;
+  clientDomain?: string;
+  memo?: string;
+  /** Base64-encoded signed SEP-10 transaction XDR */
+  transaction?: string;
+}
+
+export interface StoredAuthSession {
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt: number;
+  authMethod: "credentials" | "sep10";
+  account?: string;
+}
+
+export interface TokenStorage {
+  getSession(): Promise<StoredAuthSession | null>;
+  setSession(session: StoredAuthSession): Promise<void>;
+  clearSession(): Promise<void>;
+}
+
+export interface AuthenticationModuleResult {
+  success: true;
+  action: AuthenticationAction;
+  authenticated: boolean;
+  data: {
+    executedAt: string;
+    session?: StoredAuthSession;
+    challenge?: {
+      transaction: string;
+      networkPassphrase: string;
+    };
+    tokens?: AuthTokens | { token: string; expires_in: number };
+  };
+}
+
+export type AuthEventType = "login" | "logout" | "refresh" | "sep10" | "error";
+
+export type AuthEventListener = (
+  event: AuthEventType,
+  payload?: Record<string, unknown>,
+) => void;
+
+// ─── Network context ───────────────────────────────────────────────────────────
+
+export type StellarNetwork = "mainnet" | "testnet";
+
+export interface NetworkContextManagementParams {
+  /** Override the active network for this context resolution */
+  network?: StellarNetwork;
+  /** Optional client name for observability */
+  clientName?: string;
+}
+
+export interface NetworkContextManagementResult {
+  success: true;
+  network: StellarNetwork;
+  data: {
+    baseUrl: string;
+    headers: Record<string, string>;
+    environment: "browser" | "node" | "react-native";
+    clientName?: string;
+    configuredAt: string;
+  };
+}
+
+export type NetworkChangeListener = (
+  network: StellarNetwork,
+  previousNetwork: StellarNetwork,
+) => void;
+
+// ─── Request cancellation ──────────────────────────────────────────────────────
+
+export interface CancellableRequestParams {
+  /** Unique key identifying the request to cancel */
+  requestKey: string;
+  /** Optional timeout in ms before the request is auto-cancelled */
+  timeoutMs?: number;
+}
+
+export interface CancellableRequestResult {
+  success: true;
+  requestKey: string;
+  cancelled: boolean;
+  data: {
+    registeredAt: string;
+    timeoutMs?: number;
+  };
+}
+
+// ─── Request deduplication ─────────────────────────────────────────────────────
+
+export interface RequestDeduplicationParams<T = unknown> {
+  /** Unique key identifying the request (e.g. URL + serialized params) */
+  requestKey: string;
+  /** Async function that performs the actual request */
+  fetcher: () => Promise<T>;
+  /** When true, bypass deduplication and always execute fetcher */
+  skipDeduplication?: boolean;
+}
+
+export interface RequestDeduplicationResult<T = unknown> {
+  success: true;
+  requestKey: string;
+  /** True when this call reused an in-flight request for the same key */
+  deduplicated: boolean;
+  data: T;
+}
+
+export interface RequestDeduplicationMetrics {
+  totalRequests: number;
+  deduplicationHits: number;
+  inFlightCount: number;
+}
+
+// ─── Retry with backoff ────────────────────────────────────────────────────────
+
+export interface RetryWithBackoffParams<T = unknown> {
+  /** Async operation to execute with retries */
+  operation: () => Promise<T>;
+  /** Maximum retry attempts after the initial try (default: 3) */
+  maxRetries?: number;
+  /** Initial backoff delay in ms (default: 500) */
+  initialDelayMs?: number;
+  /** Cap for backoff delay in ms; a longer Retry-After fails fast (default: 30000) */
+  maxDelayMs?: number;
+  /** Use full-jitter backoff (default: true). Retry-After, when sent, always wins */
+  jitter?: boolean;
+  /** HTTP status codes that should trigger a retry */
+  retryableStatuses?: number[];
+  /** Optional custom retry predicate */
+  shouldRetry?: (error: unknown, attempt: number) => boolean;
+  /** Optional label for observability */
+  operationKey?: string;
+}
+
+export interface RetryWithBackoffResult<T = unknown> {
+  success: true;
+  data: T;
+  attempts: number;
+  retried: boolean;
+  totalDelayMs: number;
+  operationKey?: string;
+}
+
+export interface RetryWithBackoffMetrics {
+  totalExecutions: number;
+  totalRetries: number;
+  totalFailures: number;
+}
+
+// ─── TypeScriptTypes module ────────────────────────────────────────────────────
+
+export interface TypeScriptTypesParams {
+  /** Name of the type definition set to validate or describe */
+  typeName: string;
+  /** Whether to include detailed field-level metadata */
+  verbose?: boolean;
+  /** Additional metadata to attach to the result */
+  metadata?: Record<string, unknown>;
+}
+
+export interface TypeScriptTypesResult {
+  success: true;
+  data: {
+    typeName: string;
+    resolvedAt: string;
+    fieldCount: number;
+    verbose?: boolean;
+    metadata?: Record<string, unknown>;
+  };
 }

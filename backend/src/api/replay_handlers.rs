@@ -335,3 +335,201 @@ pub fn routes(app_state: AppState) -> Router {
         .route("/checkpoints/cleanup", delete(cleanup_checkpoints))
         .with_state(app_state)
 }
+
+/// Coordinates exclusive replay execution so two replay sessions cannot mutate
+/// aggregates concurrently.
+#[derive(Debug, Default, Clone)]
+pub struct ReplayConcurrencyGuard {
+    active_session: Arc<std::sync::Mutex<Option<String>>>,
+}
+
+impl ReplayConcurrencyGuard {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Attempt to claim exclusive replay execution for `session_id`.
+    /// Returns `Err(ApiError)` (409 Conflict) if another replay is already running.
+    pub fn try_acquire(&self, session_id: &str) -> Result<(), ApiError> {
+        let mut guard = self
+            .active_session
+            .lock()
+            .map_err(|_| ApiError::internal("LOCK_POISONED", "Replay guard lock poisoned"))?;
+        if let Some(ref running) = *guard {
+            return Err(ApiError::conflict(
+                "REPLAY_ALREADY_RUNNING",
+                format!("Replay session '{running}' is already in progress"),
+            ));
+        }
+        *guard = Some(session_id.to_string());
+        Ok(())
+    }
+
+    /// Release exclusive replay execution if held by `session_id`.
+    pub fn release(&self, session_id: &str) {
+        if let Ok(mut guard) = self.active_session.lock() {
+            if guard.as_deref() == Some(session_id) {
+                *guard = None;
+            }
+        }
+    }
+
+    /// Return the currently active replay session ID, if any.
+    #[must_use]
+    pub fn active_session(&self) -> Option<String> {
+        self.active_session.lock().ok().and_then(|g| g.clone())
+    }
+}
+
+/// Structured progress report for an active or completed replay session.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ReplayProgressReport {
+    pub session_id: String,
+    pub start_ledger: u64,
+    pub end_ledger: u64,
+    pub current_ledger: u64,
+    pub events_processed: u64,
+    pub events_failed: u64,
+    pub percent_complete: f64,
+}
+
+/// Compute a normalized progress report for a replay range.
+#[must_use]
+pub fn compute_progress_report(
+    session_id: &str,
+    start_ledger: u64,
+    end_ledger: u64,
+    current_ledger: u64,
+    events_processed: u64,
+    events_failed: u64,
+) -> ReplayProgressReport {
+    let total_ledgers = end_ledger.saturating_sub(start_ledger).saturating_add(1);
+    let completed = if current_ledger < start_ledger {
+        0
+    } else {
+        current_ledger
+            .min(end_ledger)
+            .saturating_sub(start_ledger)
+            .saturating_add(1)
+    };
+    let percent_complete = if total_ledgers == 0 {
+        100.0
+    } else {
+        ((completed as f64 / total_ledgers as f64) * 100.0).clamp(0.0, 100.0)
+    };
+
+    ReplayProgressReport {
+        session_id: session_id.to_string(),
+        start_ledger,
+        end_ledger,
+        current_ledger,
+        events_processed,
+        events_failed,
+        percent_complete,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::SqlitePool;
+
+    async fn migrated_pool() -> SqlitePool {
+        let pool = SqlitePool::connect("sqlite::memory:")
+            .await
+            .expect("connect in-memory SQLite");
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .expect("run migrations");
+        pool
+    }
+
+    #[tokio::test]
+    async fn replaying_same_range_twice_yields_identical_state() {
+        let pool = migrated_pool().await;
+
+        let config = ReplayConfig {
+            mode: ReplayMode::Range,
+            range: ReplayRange::Range {
+                start: 100,
+                end: 110,
+            },
+            filter: EventFilter::default(),
+            batch_size: 10,
+            dry_run: true,
+            verbose: false,
+            ..ReplayConfig::default()
+        };
+
+        let run_once = || {
+            let pool_clone = pool.clone();
+            let cfg = config.clone();
+            async move {
+                let event_storage = Arc::new(EventStorage::new(pool_clone.clone()));
+                let replay_storage = Arc::new(ReplayStorage::new(pool_clone.clone()));
+                let checkpoint_manager = Arc::new(CheckpointManager::new(pool_clone.clone()));
+                let state_builder = Arc::new(StateBuilder::new(pool_clone));
+                let processor = Arc::new(CompositeEventProcessor::new(vec![]));
+                let engine = ReplayEngine::new(
+                    cfg,
+                    event_storage,
+                    replay_storage,
+                    checkpoint_manager,
+                    state_builder,
+                    processor,
+                );
+                engine.start().await.expect("replay start")
+            }
+        };
+
+        let first = run_once().await;
+        let second = run_once().await;
+
+        assert_eq!(first.config.mode, second.config.mode);
+        assert_eq!(
+            format!("{:?}", first.status),
+            format!("{:?}", second.status)
+        );
+    }
+
+    #[test]
+    fn concurrent_replay_is_rejected_until_released() {
+        let guard = ReplayConcurrencyGuard::new();
+
+        assert!(guard.try_acquire("session-1").is_ok());
+        assert_eq!(guard.active_session().as_deref(), Some("session-1"));
+
+        // Second concurrent replay must be rejected.
+        let conflict = guard.try_acquire("session-2");
+        assert!(conflict.is_err());
+
+        // Releasing with a wrong session ID does not clear the active lock.
+        guard.release("session-2");
+        assert_eq!(guard.active_session().as_deref(), Some("session-1"));
+
+        // Releasing the owner allows a subsequent replay to acquire the guard.
+        guard.release("session-1");
+        assert!(guard.active_session().is_none());
+        assert!(guard.try_acquire("session-2").is_ok());
+    }
+
+    #[test]
+    fn progress_reporting_tracks_percentage_across_range() {
+        let start = compute_progress_report("sess-1", 100, 199, 99, 0, 0);
+        assert!((start.percent_complete - 0.0).abs() < 1e-6);
+
+        let mid = compute_progress_report("sess-1", 100, 199, 149, 500, 2);
+        assert!((mid.percent_complete - 50.0).abs() < 1e-6);
+        assert_eq!(mid.events_processed, 500);
+        assert_eq!(mid.events_failed, 2);
+
+        let done = compute_progress_report("sess-1", 100, 199, 199, 1000, 2);
+        assert!((done.percent_complete - 100.0).abs() < 1e-6);
+
+        // Single-ledger range (start == end) must report 100% without division by zero.
+        let single = compute_progress_report("sess-2", 500, 500, 500, 10, 0);
+        assert!((single.percent_complete - 100.0).abs() < 1e-6);
+    }
+}

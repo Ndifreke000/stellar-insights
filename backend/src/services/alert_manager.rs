@@ -1,21 +1,15 @@
 use crate::database::Database;
 use crate::models::alerts::AlertHistory;
-use reqwest::Client;
 use std::sync::Arc;
 
 pub struct AlertManager {
     db: Arc<Database>,
-    #[allow(dead_code)]
-    http_client: Client,
 }
 
 impl AlertManager {
     #[must_use]
     pub fn new(db: Arc<Database>) -> Self {
-        Self {
-            db,
-            http_client: Client::new(),
-        }
+        Self { db }
     }
 
     pub async fn evaluate_corridor_metrics(

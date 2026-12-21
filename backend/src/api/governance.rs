@@ -111,7 +111,7 @@ pub struct HasVotedResponse {
     ),
     tag = "Governance"
 )]
-async fn create_proposal(
+pub async fn create_proposal(
     State(service): State<Arc<GovernanceService>>,
     sep10_user: axum::Extension<Sep10User>,
     Json(request): Json<CreateProposalRequest>,
@@ -141,7 +141,7 @@ async fn create_proposal(
     ),
     tag = "Governance"
 )]
-async fn activate_proposal(
+pub async fn activate_proposal(
     State(service): State<Arc<GovernanceService>>,
     Path(id): Path<String>,
     sep10_user: axum::Extension<Sep10User>,
@@ -176,7 +176,7 @@ async fn activate_proposal(
     ),
     tag = "Governance"
 )]
-async fn list_proposals(
+pub async fn list_proposals(
     State(service): State<Arc<GovernanceService>>,
     OriginalUri(uri): OriginalUri,
     Query(query): Query<ListProposalsQuery>,
@@ -212,23 +212,23 @@ async fn list_proposals(
     ),
     tag = "Governance"
 )]
-async fn get_proposal(
+pub async fn get_proposal(
     State(service): State<Arc<GovernanceService>>,
     Path(id): Path<String>,
 ) -> Result<Response, GovernanceError> {
-    let (proposal, cache_age) = service
-        .get_proposal_cached(&id)
-        .await
-        .map_err(|e| {
-            // Only a missing row is a 404; a broken database must surface as
-            // a 500 rather than masquerading as "Proposal not found".
-            if matches!(e.downcast_ref::<sqlx::Error>(), Some(sqlx::Error::RowNotFound)) {
-                GovernanceError::NotFound("Proposal not found".to_string())
-            } else {
-                tracing::error!(error = %e, proposal_id = %id, "Failed to load proposal");
-                GovernanceError::DatabaseError("Failed to load proposal".to_string())
-            }
-        })?;
+    let (proposal, cache_age) = service.get_proposal_cached(&id).await.map_err(|e| {
+        // Only a missing row is a 404; a broken database must surface as
+        // a 500 rather than masquerading as "Proposal not found".
+        if matches!(
+            e.downcast_ref::<sqlx::Error>(),
+            Some(sqlx::Error::RowNotFound)
+        ) {
+            GovernanceError::NotFound("Proposal not found".to_string())
+        } else {
+            tracing::error!(error = %e, proposal_id = %id, "Failed to load proposal");
+            GovernanceError::DatabaseError("Failed to load proposal".to_string())
+        }
+    })?;
 
     let mut response = (StatusCode::OK, Json(proposal)).into_response();
     let age_str = cache_age.unwrap_or(0).to_string();
@@ -254,7 +254,7 @@ async fn get_proposal(
     ),
     tag = "Governance"
 )]
-async fn refresh_tally(
+pub async fn refresh_tally(
     State(service): State<Arc<GovernanceService>>,
     Path(id): Path<String>,
     _sep10_user: axum::Extension<Sep10User>,
@@ -287,7 +287,7 @@ async fn refresh_tally(
     ),
     tag = "Governance"
 )]
-async fn cast_vote(
+pub async fn cast_vote(
     State(service): State<Arc<GovernanceService>>,
     Path(id): Path<String>,
     sep10_user: axum::Extension<Sep10User>,
@@ -319,7 +319,7 @@ async fn cast_vote(
     ),
     tag = "Governance"
 )]
-async fn get_votes(
+pub async fn get_votes(
     State(service): State<Arc<GovernanceService>>,
     Path(id): Path<String>,
     Query(query): Query<VotesQuery>,
@@ -347,7 +347,7 @@ async fn get_votes(
     ),
     tag = "Governance"
 )]
-async fn has_voted(
+pub async fn has_voted(
     State(service): State<Arc<GovernanceService>>,
     Path((id, address)): Path<(String, String)>,
 ) -> Result<Response, GovernanceError> {
@@ -374,7 +374,7 @@ async fn has_voted(
     ),
     tag = "Governance"
 )]
-async fn add_comment(
+pub async fn add_comment(
     State(service): State<Arc<GovernanceService>>,
     Path(id): Path<String>,
     sep10_user: axum::Extension<Sep10User>,
@@ -403,7 +403,7 @@ async fn add_comment(
     ),
     tag = "Governance"
 )]
-async fn get_comments(
+pub async fn get_comments(
     State(service): State<Arc<GovernanceService>>,
     Path(id): Path<String>,
     Query(query): Query<CommentsQuery>,
@@ -435,7 +435,7 @@ pub struct DiscrepancyQuery {
     ),
     tag = "Governance"
 )]
-async fn get_reconciliation_discrepancies(
+pub async fn get_reconciliation_discrepancies(
     State(service): State<Arc<GovernanceService>>,
     Query(query): Query<DiscrepancyQuery>,
 ) -> Result<Response, GovernanceError> {
@@ -460,7 +460,7 @@ async fn get_reconciliation_discrepancies(
     ),
     tag = "Governance"
 )]
-async fn reconcile_proposal(
+pub async fn reconcile_proposal(
     State(service): State<Arc<GovernanceService>>,
     Path(id): Path<String>,
 ) -> Result<Response, GovernanceError> {

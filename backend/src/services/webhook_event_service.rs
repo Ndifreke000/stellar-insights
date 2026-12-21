@@ -177,23 +177,10 @@ impl WebhookEventService {
         Ok(matching_webhooks)
     }
 
-    /// Apply filters to determine if webhook should be triggered
+    /// Apply filters to determine if webhook should be triggered.
+    /// See `crate::webhooks::filter` for the operator grammar (#2988).
     fn apply_filters(&self, payload: &serde_json::Value, filters: &serde_json::Value) -> bool {
-        // Simple filter implementation - can be extended
-        if let Some(filter_obj) = filters.as_object() {
-            for (key, expected_value) in filter_obj {
-                if let Some(payload_value) = payload.get(key) {
-                    // Simple equality check for now
-                    if payload_value != expected_value {
-                        return false;
-                    }
-                } else {
-                    // Filter key not found in payload
-                    return false;
-                }
-            }
-        }
-        true
+        crate::webhooks::filter::matches(payload, filters)
     }
 }
 
@@ -223,5 +210,17 @@ mod tests {
         });
 
         assert!(!service.apply_filters(&payload, &mismatched_filters));
+    }
+
+    #[tokio::test]
+    async fn test_filter_operators() {
+        let pool = sqlx::SqlitePool::connect(":memory:").await.unwrap();
+        let service = WebhookEventService::new(pool);
+        let payload = json!({ "corridor_key": "USDC->XLM", "metrics": { "success_rate": 92 } });
+        assert!(service.apply_filters(&payload, &json!({ "metrics.success_rate": { "lt": 95 } })));
+        assert!(!service.apply_filters(
+            &payload,
+            &json!({ "corridor_key": { "in": ["EURC->XLM"] } })
+        ));
     }
 }

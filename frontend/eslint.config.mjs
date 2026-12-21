@@ -26,6 +26,25 @@ const eslintConfig = defineConfig([
     },
   },
   {
+    // Production pages/components must never render fabricated data (#2997).
+    // Mock generators live under src/__tests__/fixtures and are test-only.
+    files: ["src/app/**/*.{ts,tsx}", "src/components/**/*.{ts,tsx}"],
+    ignores: ["**/*.test.{ts,tsx}", "**/__tests__/**"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["**/__tests__/**", "@/__tests__/**", "**/fixtures/**", "**/*mock*", "**/*Mock*"],
+              message: "Mock fixtures are test-only; production code must use real API data.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     rules: {
       "no-console": "off",
       // Allow intentionally-unused bindings (e.g. required callback/positional

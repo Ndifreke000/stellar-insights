@@ -1,11 +1,16 @@
 "use client";
 
 import React, { useState } from "react";
+import { notFound } from "next/navigation";
 import { MainLayout } from "@/components/layout";
 import TimeRangeSelector from "@/components/ui/TimeRangeSelector";
 import { startOfDay } from "date-fns";
 
 export default function TimeRangeDemoPage() {
+  if (process.env.NODE_ENV === "production") {
+    notFound();
+  }
+
   const [start, setStart] = useState<Date | null>(startOfDay(new Date()));
   const [end, setEnd] = useState<Date | null>(new Date());
 

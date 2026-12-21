@@ -3,10 +3,20 @@ name: Nightly E2E - Self-Serve Funnel
 # SEP-10 sign-in → create API key → preflight with key, end to end against a
 # real running backend. Covers the self-serve funnel described in issue
 # #2646; see tests/e2e/sep10-apikey-preflight.test.ts.
+#
+# Also runs a fast smoke subset of the frontend Playwright specs (preflight,
+# corridor detail, alert creation) on pull requests so regressions on the
+# core flows are caught before merge (issue #3077).
 on:
   schedule:
     - cron: '0 3 * * *' # Nightly at 3 AM UTC
   workflow_dispatch: {}
+  pull_request:
+    paths:
+      - 'frontend/**'
+      - 'tests/e2e/**'
+      - 'playwright.config.ts'
+      - '.github/workflows/e2e-nightly.yml'
 
 jobs:
   e2e:
@@ -93,6 +103,11 @@ jobs:
         env:
           API_BASE_URL: http://localhost:8080
         run: npx playwright test --project=backend-e2e
+
+      - name: Run frontend smoke E2E tests
+        env:
+          API_BASE_URL: http://localhost:8080
+        run: npx playwright test --project=frontend-smoke --grep @smoke
 
       - name: Upload Playwright report
         if: always()
