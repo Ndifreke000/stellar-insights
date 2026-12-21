@@ -1,9 +1,9 @@
-import type { PayRaiderConfig } from "./types.js";
 import type {
+  PayRaiderConfig,
   RetryWithBackoffMetrics,
   RetryWithBackoffParams,
   RetryWithBackoffResult,
-} from "./types/retry_with_backoff.js";
+} from "./types/index.js";
 import { PayRaiderError } from "./http.js";
 import { SDKError } from "./sdk_error.js";
 import {

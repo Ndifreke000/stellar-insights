@@ -1,5 +1,8 @@
-import type { PayRaiderConfig } from "./types.js";
-import type { AnalyticsAPIModuleParams, AnalyticsAPIModuleResult } from "./types/analytics_api_module.js";
+import type {
+  PayRaiderConfig,
+  AnalyticsAPIModuleParams,
+  AnalyticsAPIModuleResult,
+} from "./types/index.js";
 import { SDKError } from "./sdk_error.js";
 
 export class AnalyticsAPIModule {

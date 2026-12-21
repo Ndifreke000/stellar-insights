@@ -1,5 +1,5 @@
 import type { HttpClient } from "./http.js";
-import type { PaginationParams } from "./types.js";
+import type { PaginationParams } from "./types/index.js";
 
 export interface PaginatedResult<T> {
   data: T[];

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PayRaider } from "./index.js";
-import type { PreflightResponse } from "./types.js";
+import type { PreflightResponse } from "./types/index.js";
 
 function stubFetch(body: unknown, status = 200) {
   const fetchMock = vi.fn().mockResolvedValue({

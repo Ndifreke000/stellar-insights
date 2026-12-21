@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { AnchorsAPIModule, SDKError } from "../src/index.js";
 import * as resources from "../src/resources.js";
-import type { Anchor } from "../src/types.js";
+import type { Anchor, PaginatedResponse } from "../src/types/index.js";
 
 const mockAnchor: Anchor = {
   id: "anchor-1",
