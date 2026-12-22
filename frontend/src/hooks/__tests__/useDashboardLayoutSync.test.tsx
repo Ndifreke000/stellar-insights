@@ -7,7 +7,9 @@ import { toServerLayout, withLocalSizes } from "@/lib/preferences-api";
 
 function wrapper() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const Wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  Wrapper.displayName = "QueryClientWrapper";
+  return Wrapper;
 }
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
