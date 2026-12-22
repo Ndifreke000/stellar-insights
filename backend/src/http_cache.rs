@@ -147,8 +147,12 @@ pub fn cached_json_response<T: Serialize>(
     let last_modified = resolve_last_modified(resource_key, &etag);
     let cache_control = format!("public, max-age={ttl_seconds}");
 
-    let not_modified = if_none_match_matches(request_headers, &etag)
-        || if_modified_since_matches(request_headers, last_modified);
+    // RFC 7232 §6: If-Modified-Since must be ignored when If-None-Match is present.
+    let not_modified = if request_headers.contains_key(IF_NONE_MATCH) {
+        if_none_match_matches(request_headers, &etag)
+    } else {
+        if_modified_since_matches(request_headers, last_modified)
+    };
 
     if not_modified {
         let mut response = Response::new(Body::empty());

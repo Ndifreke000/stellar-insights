@@ -10,14 +10,17 @@ through a single helper, `cached_json_response`. A handler that calls it returns
 | Header          | Value                                                        |
 |-----------------|--------------------------------------------------------------|
 | `Cache-Control` | `public, max-age=<ttl>`                                      |
-| `ETag`          | Strong ETag: `"<sha256 of JSON body, hex>"`                  |
+| `ETag`          | Weak ETag: `W/"<sha256 of uncompressed JSON body, hex>"`     |
 | `Last-Modified` | When the ETag for this resource key was last seen to change  |
+| `Vary`          | `Accept-Encoding`                                            |
 | `Content-Type`  | `application/json`                                           |
 
-It returns `304 Not Modified` with an empty body, keeping the same headers, when either:
+It returns `304 Not Modified` with an empty body, keeping the same headers, when:
 
-- `If-None-Match` matches the current ETag (it accepts weak `W/` prefixes, comma lists and `*`), or
-- `If-Modified-Since` is at or after `Last-Modified`.
+- `If-None-Match` is present and matches the current ETag (weak `W/` prefixes, comma lists and `*` are accepted), or
+- `If-None-Match` is absent and `If-Modified-Since` is at or after `Last-Modified`.
+
+Per RFC 7232 §6, `If-Modified-Since` is ignored whenever `If-None-Match` is sent.
 
 ## Endpoints that use it
 
@@ -86,5 +89,5 @@ curl -si -H "If-None-Match: $ETAG" http://localhost:8080/api/v1/corridors | head
   grow on endpoints with high-cardinality query keys.
 - The ETag is computed after serialization, so a `304` saves bandwidth but not the database
   or cache lookup.
-- The server does not send `Vary` headers. Add `Vary: Accept-Encoding` if compression varies
-  by client.
+- The ETag is weak because it is computed over the uncompressed body. Responses carry
+  `Vary: Accept-Encoding`, so caches key on the negotiated encoding.
