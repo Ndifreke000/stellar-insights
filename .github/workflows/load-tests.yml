@@ -105,8 +105,11 @@ jobs:
         if: github.event.inputs.test_type == 'quick' || github.event_name == 'schedule'
         working-directory: backend/load-tests
         run: |
+          mkdir -p results
           k6 run --vus 20 --duration 2m corridors-load-test.js
-      
+          # Thresholds gate the job: a breach of docs/API_SLOS.md fails this step.
+          k6 run -e DURATION=2m --out json=results/preflight.json preflight-load-test.js
+
       - name: Run full load test suite
         if: github.event.inputs.test_type == 'full' || github.event_name == 'release'
         working-directory: backend/load-tests
@@ -115,6 +118,7 @@ jobs:
           k6 run --out json=results/corridors.json corridors-load-test.js
           k6 run --out json=results/anchors.json anchors-load-test.js
           k6 run --out json=results/rpc.json rpc-endpoints-load-test.js
+          k6 run --out json=results/preflight.json preflight-load-test.js
       
       - name: Run stress test
         if: github.event.inputs.test_type == 'stress'

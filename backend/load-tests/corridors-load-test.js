@@ -18,11 +18,13 @@ export const options = {
     { duration: '5m', target: 100 },  // Stay at 100 users for 5 minutes
     { duration: '2m', target: 0 },    // Ramp down to 0 users over 2 minutes
   ],
+  // SLO-based gates from docs/API_SLOS.md (/corridors row). Breaching any of
+  // these fails the k6 run and therefore the load-tests workflow.
   thresholds: {
-    'http_req_duration': ['p(95)<500', 'p(99)<1000'],  // 95% of requests under 500ms, 99% under 1s
-    'http_req_failed': ['rate<0.01'],                   // Error rate under 1%
-    'errors': ['rate<0.01'],                            // Custom error rate under 1%
-    'corridor_response_time': ['p(95)<500'],            // 95% of corridor requests under 500ms
+    'http_req_duration': ['p(95)<5000', 'p(99)<10000'],  // p95 < 5s, p99 < 10s
+    'http_req_failed': ['rate<0.005'],                    // Error rate < 0.5%
+    'errors': ['rate<0.005'],                             // Custom error rate < 0.5%
+    'corridor_response_time': ['p(95)<5000'],             // p95 < 5s
   },
   ext: {
     loadimpact: {
