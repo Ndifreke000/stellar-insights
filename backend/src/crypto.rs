@@ -136,6 +136,66 @@ impl CryptoService {
         Self::new(key).expect("valid test key")
     }
 
+    /// Version tag written into every new ciphertext.
+    pub fn key_version(&self) -> u32 {
+        self.service.key_version()
+    }
+
+    /// Rebuild the service with a key ring: `version` becomes the primary key
+    /// used for new writes, and each `(old_version, old_key_hex)` in
+    /// `previous` stays available for decrypting data written before rotation.
+    pub fn with_key_ring(
+        primary_key_hex: &str,
+        version: u32,
+        previous: &[(u32, String)],
+    ) -> Result<Self> {
+        let mut service = EncryptionService::new_with_version(primary_key_hex, version)
+            .map_err(|e| anyhow!("{e}"))?;
+        for (old_version, old_key_hex) in previous {
+            if *old_version == version {
+                return Err(anyhow!(
+                    "previous key version {old_version} collides with the primary key version"
+                ));
+            }
+            service = service
+                .with_previous_key(*old_version, old_key_hex)
+                .map_err(|e| anyhow!("{e}"))?;
+        }
+        Ok(Self {
+            service: std::sync::Arc::new(service),
+        })
+    }
+
+    /// Parse `ENCRYPTION_KEY_PREVIOUS` (`version:hex,version:hex`).
+    fn parse_previous_keys(raw: &str) -> Result<Vec<(u32, String)>> {
+        raw.split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| -> Result<(u32, String)> {
+                let (version, key_hex) = entry.split_once(':').ok_or_else(|| {
+                    anyhow!("ENCRYPTION_KEY_PREVIOUS entries must be `version:hex`")
+                })?;
+                let version = version
+                    .trim()
+                    .parse::<u32>()
+                    .map_err(|_| anyhow!("ENCRYPTION_KEY_PREVIOUS has a non-numeric version"))?;
+                Ok((version, key_hex.trim().to_string()))
+            })
+            .collect()
+    }
+
+    /// If `stored` was encrypted under a key other than the primary one,
+    /// decrypt it and return a fresh ciphertext under the primary key.
+    /// Returns `Ok(None)` when it is already current.
+    pub fn rotate(&self, stored: &str) -> Result<Option<String>> {
+        let data: EncryptedData = stored.parse().map_err(|e| anyhow!("{e}"))?;
+        if data.key_version == self.key_version() {
+            return Ok(None);
+        }
+        let plaintext = self.service.decrypt(&data).map_err(|e| anyhow!("{e}"))?;
+        self.encrypt(&plaintext).map(Some)
+    }
+
     /// Build the field-encryption service from the real `ENCRYPTION_KEY`
     /// (Vault or env var), refusing the well-known placeholder value the
     /// same way `AuthService::new` refuses a placeholder `JWT_SECRET`.
@@ -163,7 +223,28 @@ impl CryptoService {
              generate a real random key"
         );
 
-        Self::new(&key).unwrap_or_else(|e| panic!("Invalid ENCRYPTION_KEY: {e}"))
+        // Rotation config (see docs/architecture/key-rotation.md):
+        //   ENCRYPTION_KEY_VERSION  version tag of the current ENCRYPTION_KEY (default 1)
+        //   ENCRYPTION_KEY_PREVIOUS retired keys still needed for reads, `v:hex,v:hex`
+        let version: u32 = std::env::var("ENCRYPTION_KEY_VERSION")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| {
+                v.trim()
+                    .parse::<u32>()
+                    .unwrap_or_else(|_| panic!("ENCRYPTION_KEY_VERSION must be a positive integer"))
+            })
+            .unwrap_or(1);
+        let previous = std::env::var("ENCRYPTION_KEY_PREVIOUS")
+            .ok()
+            .map(|raw| {
+                Self::parse_previous_keys(&raw)
+                    .unwrap_or_else(|e| panic!("Invalid ENCRYPTION_KEY_PREVIOUS: {e}"))
+            })
+            .unwrap_or_default();
+
+        Self::with_key_ring(&key, version, &previous)
+            .unwrap_or_else(|e| panic!("Invalid ENCRYPTION_KEY: {e}"))
     }
 
     pub fn encrypt(&self, plaintext: &str) -> Result<String> {

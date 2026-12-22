@@ -98,7 +98,41 @@ If issues occur after removing JWT_SECRET_OLD:
 
 ---
 
-## 2. ENCRYPTION_KEY Rotation (Requires Downtime)
+## 2. ENCRYPTION_KEY Rotation
+
+### Zero-Downtime Rotation (2FA secrets)
+
+Ciphertext written by `CryptoService` (TOTP secrets in `user_2fa_secrets`) carries
+a key version: `version:nonce:ciphertext`. Rotation uses that tag so old and new
+keys can coexist while the data is re-encrypted in the background.
+
+Configuration:
+
+| Variable | Meaning |
+|----------|---------|
+| `ENCRYPTION_KEY` | Hex key used for **new** writes (current primary) |
+| `ENCRYPTION_KEY_VERSION` | Version tag of the primary key (default `1`) |
+| `ENCRYPTION_KEY_PREVIOUS` | Retired keys still needed for reads, `version:hex,version:hex` |
+
+Procedure:
+
+1. Generate the new key: `openssl rand -hex 32`.
+2. Set `ENCRYPTION_KEY_PREVIOUS=<old_version>:<old_key>` and set `ENCRYPTION_KEY=<new_key>`,
+   `ENCRYPTION_KEY_VERSION=<old_version + 1>`. Restart the backend (rolling restart is fine).
+   Reads work for both versions; new writes use the new key.
+3. The background job (`twofa::spawn_secret_rotation_job`) starts automatically while
+   `ENCRYPTION_KEY_PREVIOUS` is set. It runs a sweep at startup and hourly, re-encrypting
+   each row still on an old version. Each update is guarded on the old ciphertext, so
+   concurrent re-enrollment is never overwritten. Rows that fail to decrypt are logged
+   as `warn` and skipped.
+4. Watch the logs for `re-encrypted 2FA secrets under current key` until the sweep
+   stops reporting rows. Confirm no `could not be re-encrypted` warnings remain.
+5. Remove `ENCRYPTION_KEY_PREVIOUS` and restart. Only do this after step 4 is clean,
+   because any row still on the old version becomes unreadable.
+
+Not covered by this path: the legacy `nonce:ciphertext` format from
+`crypto::encrypt_data` (OAuth client secrets and tokens, webhook secrets, user API keys)
+carries no key version. Those values still require the downtime migration below.
 
 ### Architecture
 
