@@ -81,3 +81,42 @@ jobs:
           body: "OWASP ZAP scan against staging found ${{ steps.parse.outputs.alerts }} alerts. See workflow artifacts for details."
           to: ${{ secrets.MAIL_TO }}
           from: ${{ secrets.MAIL_FROM }}
+
+      # Runs last so artifacts, the issue and the email are produced before the job fails.
+      # Fails on High (riskcode 3) findings whose pluginid is not in .github/zap/baseline.json.
+      # Fails closed when the scan produced no usable report.
+      - name: Gate on new high-severity ZAP findings
+        if: env.HAS_STAGING_URL == 'true'
+        run: |
+          BASELINE=.github/zap/baseline.json
+
+          if [ ! -f zap-report.json ]; then
+            echo "::error::ZAP produced no zap-report.json; failing the gate."
+            exit 1
+          fi
+          if ! jq -e '.site | type == "array"' zap-report.json >/dev/null 2>&1; then
+            echo "::error::zap-report.json is not a valid ZAP report."
+            exit 1
+          fi
+          if ! jq -e '.accepted | type == "array"' "$BASELINE" >/dev/null 2>&1; then
+            echo "::error::$BASELINE is missing or malformed."
+            exit 1
+          fi
+
+          NEW_HIGH=$(jq -r --slurpfile base "$BASELINE" '
+            ($base[0].accepted | map(.pluginid | tostring)) as $accepted
+            | [.site[].alerts[]? | select((.riskcode | tostring) == "3")
+                | {pluginid: (.pluginid | tostring), alert: .alert}]
+            | unique_by(.pluginid)
+            | map(select(.pluginid as $id | any($accepted[]; . == $id) | not))
+            | .[] | "\(.pluginid)\t\(.alert)"' zap-report.json)
+
+          if [ -n "$NEW_HIGH" ]; then
+            while IFS=$'\t' read -r id name; do
+              echo "::error::New high-severity ZAP finding (pluginid $id): $name"
+            done <<< "$NEW_HIGH"
+            echo "Fix the finding, or accept it by adding its pluginid to $BASELINE with a reason."
+            exit 1
+          fi
+
+          echo "No new high-severity ZAP findings beyond the baseline."

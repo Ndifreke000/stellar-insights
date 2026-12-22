@@ -54,7 +54,7 @@ Below, "PR" means the workflow runs on `pull_request`. "Paths" means it already 
 | `changelog.yml` | `v*` tag, dispatch |
 | `backup-database.yml` | daily and weekly cron, dispatch |
 | `e2e-nightly.yml` | nightly cron, dispatch |
-| `zap-scan.yml` | nightly cron, dispatch |
+| `zap-scan.yml` | nightly cron, dispatch (fails on new High findings not in `.github/zap/baseline.json`) |
 | `load-tests.yml` | dispatch, cron, release |
 | `terraform-validate.yml` | dispatch |
 | `vault-deploy.yml`, `vault-deploy-approle.yml` | dispatch |
