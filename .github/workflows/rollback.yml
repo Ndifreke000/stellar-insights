@@ -11,6 +11,11 @@ on:
         options:
           - staging
           - production
+      dry_run:
+        description: 'Dry run: resolve and validate the rollback plan on staging without changing anything'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   id-token: write
@@ -20,8 +25,93 @@ env:
   AWS_REGION: us-east-1
 
 jobs:
+  dry-run:
+    name: Rollback dry run (staging)
+    if: github.event.inputs.dry_run == 'true'
+    runs-on: ubuntu-latest
+    environment: staging
+
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/terraform-executor
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Read-only: uses only list/describe calls and never calls create-deployment or stop-deployment.
+      - name: Resolve and validate rollback plan
+        id: plan
+        run: |
+          ACTIVE=$(aws deploy list-deployments \
+            --application-name "payraider-staging" \
+            --deployment-group-name "payraider-staging-dg" \
+            --include-only-statuses "InProgress" "Queued" \
+            --query 'deployments[0]' \
+            --output text 2>/dev/null || echo "None")
+
+          CURRENT_REV=$(aws ecs describe-services \
+            --cluster "payraider-staging" \
+            --services "payraider-service" \
+            --query 'services[0].taskDefinition' \
+            --output text)
+
+          CURRENT_NUM="${CURRENT_REV##*:}"
+          if ! [[ "$CURRENT_NUM" =~ ^[0-9]+$ ]]; then
+            echo "::error::Could not parse current task definition revision from '${CURRENT_REV}'"
+            exit 1
+          fi
+
+          PREV_NUM=$((CURRENT_NUM - 1))
+          if [ "$PREV_NUM" -lt 1 ]; then
+            echo "::error::No previous task definition revision to roll back to"
+            exit 1
+          fi
+
+          PREV_ARN=$(aws ecs describe-task-definition \
+            --task-definition "payraider-staging:${PREV_NUM}" \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)
+
+          APPSPEC=$(jq -cn \
+            --arg TD "$PREV_ARN" \
+            --arg CN "payraider" \
+            '{version: 0.0, Resources: [{TargetService: {Type: "AWS::ECS::Service", Properties: {TaskDefinition: $TD, LoadBalancerInfo: {ContainerName: $CN, ContainerPort: 8080}}}}]}')
+
+          # Fails the job if the generated AppSpec is not the shape the rollback job sends
+          echo "$APPSPEC" | jq -e '.Resources[0].TargetService.Properties.TaskDefinition | startswith("arn:aws:ecs:")' > /dev/null
+
+          {
+            echo "current_revision=${CURRENT_NUM}"
+            echo "target_revision=${PREV_NUM}"
+            echo "target_arn=${PREV_ARN}"
+            echo "active_deployment=${ACTIVE}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Current revision: ${CURRENT_NUM}"
+          echo "Target revision: ${PREV_NUM} (${PREV_ARN})"
+          echo "Active deployment: ${ACTIVE}"
+          echo "AppSpec: ${APPSPEC}"
+          echo "Dry run complete. No deployment was created or stopped."
+
+      - name: Dry run summary
+        if: always()
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Rollback Dry Run (no changes made)
+
+          | Field | Value |
+          |-------|-------|
+          | **Environment** | \`staging\` |
+          | **Current Revision** | \`${{ steps.plan.outputs.current_revision || 'unknown' }}\` |
+          | **Target Revision** | \`${{ steps.plan.outputs.target_revision || 'unknown' }}\` |
+          | **Target Task Definition ARN** | \`${{ steps.plan.outputs.target_arn || 'unknown' }}\` |
+          | **Active Deployment (would be stopped)** | \`${{ steps.plan.outputs.active_deployment || 'unknown' }}\` |
+          | **Actor** | @${{ github.actor }} |
+          EOF
+
   rollback:
     name: Rollback
+    if: github.event.inputs.dry_run != 'true'
     runs-on: ubuntu-latest
     environment: ${{ github.event.inputs.environment }}
 
