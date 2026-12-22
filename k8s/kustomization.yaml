@@ -6,7 +6,7 @@ namespace: payraider
 resources:
 - namespace.yaml
 - config/configmap.yaml
-- config/secret-template.yaml
+- config/external-secret.yaml
 - backend/deployment.yaml
 - backend/service.yaml
 - backend/hpa.yaml

@@ -71,7 +71,7 @@ echo "=== Checking for Common Issues ==="
 
 # Check for hardcoded secrets
 echo "Checking for hardcoded secrets..."
-if grep -r "CHANGE_ME" . --include="*.yaml" | grep -v "secret-template.yaml" | grep -v "validate.sh"; then
+if grep -r "CHANGE_ME" . --include="*.yaml" | grep -v "validate.sh"; then
     echo -e "${RED}✗ Found hardcoded secrets (CHANGE_ME)${NC}"
     exit 1
 else

@@ -59,7 +59,7 @@ replicas from a live WAL-mode database.
 - **Credentials**: the ECS task role, scoped to that environment's prefix only
   (`aws_iam_role_policy.task_litestream_access`). On k8s, either IRSA (preferred,
   if running on EKS) or static keys in the `payraider-secrets` Secret — see
-  `k8s/config/secret-template.yaml`.
+  `k8s/config/external-secret.yaml` (values synced from Vault by External Secrets Operator).
 
 ### Restoring from Litestream
 
