@@ -1,0 +1,46 @@
+# Cilium-only companion to network-policy.yaml.
+# Native NetworkPolicy cannot match hostnames, so the backend's HTTPS egress to
+# Stellar Horizon/RPC is allowed here by FQDN. Everything else stays denied by
+# the default-deny policy in network-policy.yaml.
+#
+# Requires the Cilium CNI. Intentionally NOT listed in kustomization.yaml so the
+# base kustomize build still applies on non-Cilium clusters. Apply explicitly on
+# Cilium clusters only:
+#   kubectl apply -f k8s/network-policy-cilium.yaml -n payraider
+# Without it, the backend has no internet egress (fail-closed).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: payraider-backend-egress-fqdn
+  namespace: payraider
+  labels:
+    app: payraider
+spec:
+  endpointSelector:
+    matchLabels:
+      component: backend
+  egress:
+  # Let Cilium observe DNS answers so the toFQDNs rule below can resolve to IPs.
+  - toEndpoints:
+    - matchLabels:
+        k8s:io.kubernetes.pod.namespace: kube-system
+        k8s-app: kube-dns
+    toPorts:
+    - ports:
+      - port: "53"
+        protocol: ANY
+      rules:
+        dns:
+        - matchPattern: "*"
+  # HTTPS to Stellar Horizon/RPC: only the known Stellar endpoints.
+  # stellar.api.onfinality.io is the mainnet RPC from k8s/config/configmap.yaml.
+  - toFQDNs:
+    - matchName: "horizon.stellar.org"
+    - matchName: "horizon-testnet.stellar.org"
+    - matchName: "soroban-testnet.stellar.org"
+    - matchName: "stellar.api.onfinality.io"
+    - matchPattern: "*.stellar.org"
+    toPorts:
+    - ports:
+      - port: "443"
+        protocol: TCP

@@ -47,10 +47,13 @@ The payraider application is deployed as a containerized microservices architect
     - `/api/*` → backend service
 
 - **Network Policy** (`network-policy.yaml`): Microsegmentation
-  - Restricts traffic between pods
+  - `default-deny` isolates every pod in the namespace for ingress and egress
   - Allows ingress controller to reach frontend/backend
-  - Allows backend to reach database and redis
-  - Default deny for east-west traffic
+  - Allows backend to reach redis and DNS
+  - Backend HTTPS egress to Stellar Horizon/RPC is in `network-policy-cilium.yaml`
+    (Cilium `toFQDNs`). It requires the Cilium CNI and is not part of kustomize;
+    apply it with `kubectl apply -f k8s/network-policy-cilium.yaml -n payraider`.
+    Without it the backend cannot reach Stellar endpoints.
 
 - **Service Accounts** (`*/serviceaccount.yaml`): RBAC (role-based access control)
   - Per-service service accounts for least-privilege access
@@ -423,12 +426,18 @@ kubectl set env deployment/payraider-backend \
 ## Security Hardening
 
 ### Network Policies
-Microsegmentation is enforced via network-policy.yaml:
+Microsegmentation is enforced via `network-policy.yaml` (default deny ingress/egress)
+and, on Cilium clusters, `network-policy-cilium.yaml` (FQDN egress to Stellar endpoints):
 
 ```bash
+# Apply (Cilium clusters: also apply the CiliumNetworkPolicy)
+kubectl apply -f k8s/network-policy.yaml
+kubectl apply -f k8s/network-policy-cilium.yaml -n payraider
+
 # Verify network policy
 kubectl get networkpolicy -n payraider
 kubectl describe networkpolicy default-deny -n payraider
+kubectl get ciliumnetworkpolicy -n payraider
 ```
 
 ### RBAC
