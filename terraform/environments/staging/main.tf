@@ -1,8 +1,12 @@
 terraform {
   required_version = ">= 1.5"
 
+  # Partial backend config: the bucket is supplied at init time so the
+  # account ID is never hardcoded (a literal placeholder would be sent to
+  # S3 as-is). Locking is always on via dynamodb_table; state path is fixed
+  # per environment by `key`. See terraform/README.md "Initialize Terraform Backend".
+  #   terraform init -backend-config="bucket=payraider-terraform-state-<ACCOUNT_ID>"
   backend "s3" {
-    bucket         = "payraider-terraform-state-ACCOUNT_ID"
     key            = "staging/terraform.tfstate"
     region         = "us-east-1"
     dynamodb_table = "terraform-locks"

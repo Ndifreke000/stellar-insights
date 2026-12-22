@@ -203,10 +203,18 @@ for multiple replicas to safely use the same database file -- see
 
 ```bash
 cd terraform/environments/dev
-terraform init -backend-config="key=dev/terraform.tfstate"
+terraform init \
+  -backend-config="bucket=payraider-terraform-state-$(aws sts get-caller-identity --query Account --output text)"
 terraform plan
 terraform apply
 ```
+
+Each environment's state lives at its own S3 key (`dev/terraform.tfstate`,
+`staging/terraform.tfstate`, `production/terraform.tfstate`) in the same
+bucket, and every backend takes a lock in the `terraform-locks` DynamoDB table. A second `plan` or
+`apply` against the same environment fails with a lock error until the first
+one finishes; this is the protection against concurrent applies corrupting
+state.
 
 ### Staging (`terraform/environments/staging/`)
 
