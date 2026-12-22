@@ -97,16 +97,49 @@ spec:
             description: "{{ $value | humanize }} payment failures per second"
 
         - alert: LedgerIngestionLag
+          # ingestion_lag_ledgers is set after each getLedgers batch (ingestion/ledger.rs).
+          # 60 ledgers is ~5 minutes at the ~5s Stellar ledger close time.
+          # The previous expression used ledger_ingestion_last_timestamp_seconds, which
+          # the backend never exports, so this alert could never fire.
           expr: |
-            (time() - ledger_ingestion_last_timestamp_seconds) > 300
-          # Originally 5m (5 cycles at 60s scrape interval). Recalculated to maintain
-          # 5 evaluation cycles at 15s interval: 5 cycles * 15s = 75s, rounded up to 2m
-          for: 2m
+            ingestion_lag_ledgers > 60
+          for: 5m
           labels:
             severity: warning
           annotations:
-            summary: "Ledger ingestion lag detected (>5 minutes)"
-            description: "Last ledger ingestion was {{ $value | humanizeDuration }} ago"
+            summary: "Ledger ingestion lag detected (>60 ledgers, ~5 minutes)"
+            description: "Ingestion is {{ $value | humanize }} ledgers behind the network head"
+            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/runbooks/ingestion-and-backup-alerts.md#ledgeringestionlag"
+
+    - name: payraider.jobs
+      interval: 1m
+      rules:
+        - alert: ContractEventListenerStalled
+          # job_last_success_timestamp is set by JobMetricsCollector on every successful
+          # poll of the contract event listener (jobs/contract_event_listener.rs).
+          # The poll interval defaults to 10s, so 10 minutes without a success is a stall.
+          # If the job has never succeeded, the series does not exist and this stays silent.
+          expr: |
+            (time() - job_last_success_timestamp{job_name="contract-event-listener"}) > 600
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Contract event listener has not succeeded in over 10 minutes"
+            description: "Last successful run was {{ $value | humanizeDuration }} ago; contract events may be missing"
+            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/runbooks/ingestion-and-backup-alerts.md#contracteventlistenerstalled"
+
+        - alert: BackgroundJobConsecutiveFailures
+          # job_consecutive_failures resets to 0 on each success (observability/job_metrics.rs).
+          expr: |
+            max by (job_name) (job_consecutive_failures) >= 3
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Background job {{ $labels.job_name }} has failed 3 or more runs in a row"
+            description: "{{ $value | humanize }} consecutive failures; check job logs for the error_type"
+            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/runbooks/ingestion-and-backup-alerts.md#backgroundjobconsecutivefailures"
 
     - name: payraider.auth-security
       interval: 30s
@@ -132,6 +165,18 @@ spec:
     - name: payraider.backups
       interval: 1m
       rules:
+        - alert: BackupRunFailed
+          # backup_runs_total{result} is incremented once per scheduled run (backup.rs).
+          # "panic" means the backup task panicked; "failure" means it returned an error.
+          expr: |
+            sum(increase(backup_runs_total{result=~"failure|panic"}[1h])) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: "Scheduled database backup failed or panicked"
+            description: "{{ $value | humanize }} backup run(s) failed in the last hour; check logs for 'Scheduled backup failed'"
+            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/runbooks/ingestion-and-backup-alerts.md#backuprunfailed"
+
         - alert: BackupVerificationFailed
           expr: |
             sum(increase(backup_verifications_total{result!="success"}[1d])) > 0
@@ -140,8 +185,12 @@ spec:
           annotations:
             summary: "A local database snapshot failed verification"
             description: "backup.rs reported checksum or integrity failures in the last 24h"
+            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/runbooks/ingestion-and-backup-alerts.md#backupverificationfailed"
 
         - alert: BackupStale
+          # Guarded by > 0 because the gauge starts at 0 before the first verified backup.
+          # Consequence: a deployment that has never produced a verified backup is not
+          # alerted here. Watch backup_runs_total for that case.
           expr: |
             (time() - backup_last_success_timestamp_seconds) > 26 * 3600
             and backup_last_success_timestamp_seconds > 0
@@ -150,3 +199,4 @@ spec:
           annotations:
             summary: "No verified database snapshot in over 26 hours"
             description: "Last verified snapshot was {{ $value | humanizeDuration }} ago"
+            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/runbooks/ingestion-and-backup-alerts.md#backupstale"

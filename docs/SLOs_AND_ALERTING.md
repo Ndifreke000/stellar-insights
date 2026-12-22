@@ -336,6 +336,26 @@ groups:
           runbook_url: "https://docs.example.com/runbooks/cascading-failure"
 ```
 
+### 2.1 Deployed Rules: Ingestion, Listener, Jobs and Backups
+
+The block above is an illustrative threshold set. The rules that are actually deployed
+are in `k8s/monitoring/prometheus-rules.yaml`. Each one links to its runbook in
+[`docs/runbooks/ingestion-and-backup-alerts.md`](runbooks/ingestion-and-backup-alerts.md).
+
+| Alert | Metric (exported by backend) | Fires when | Severity |
+| --- | --- | --- | --- |
+| `LedgerIngestionLag` | `ingestion_lag_ledgers` | > 60 ledgers behind for 5m (~5 min) | warning |
+| `ContractEventListenerStalled` | `job_last_success_timestamp{job_name="contract-event-listener"}` | no successful poll for > 10m | warning |
+| `BackgroundJobConsecutiveFailures` | `job_consecutive_failures` | >= 3 consecutive failures for 5m | warning |
+| `BackupRunFailed` | `backup_runs_total{result=~"failure\|panic"}` | any failed or panicked run in 1h | critical |
+| `BackupVerificationFailed` | `backup_verifications_total{result!="success"}` | any verification failure in 24h | critical |
+| `BackupStale` | `backup_last_success_timestamp_seconds` | no verified backup for > 26h | critical |
+
+Known gaps:
+- `ingestion_lag_ledgers` only updates after a successful `getLedgers` call. A hung ingestion
+  loop does not move it, so a full stall is only caught when the last value was already above the threshold.
+- `BackupStale` and `ContractEventListenerStalled` stay silent until the first success is recorded.
+
 ---
 
 ## 3. Alert Routing and Notification Channels
