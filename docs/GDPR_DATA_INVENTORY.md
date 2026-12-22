@@ -49,6 +49,7 @@ archive files. This is the crypto-shredding mechanism for backups.
 | SQLite | `sessions` | `ip_address`, `device_user_agent` (DEK-encrypted), `refresh_token_jti` | ≤7 days / revoked | deleted + DEK shredded |
 | SQLite | `user_2fa_secrets`, `user_2fa_backup_codes` | TOTP secrets, backup codes | account lifetime | deleted |
 | SQLite | `user_consents` | consent records | account lifetime | deleted |
+| SQLite | `consent_audit_log` | consent change history, `ip_address`, `user_agent` | account lifetime | deleted |
 | SQLite | `data_export_requests` | export metadata, `download_token` | until expiry | deleted |
 | SQLite | `data_deletion_requests` | request record | legal record | kept, marked `completed` |
 | SQLite | `data_processing_log` | processing audit | account lifetime | deleted |
@@ -59,6 +60,9 @@ archive files. This is the crypto-shredding mechanism for backups.
 | SQLite | `webhooks` | callback `url`, `secret` | account lifetime | deleted |
 | SQLite | `token_revocations` | revoked JTIs | until expiry | deleted |
 | SQLite | `snapshot_verifications`, `user_rewards` | user-linked verification/reward rows | account lifetime | deleted |
+| SQLite | `verifier_account_clusters`, `verification_review_queue` | sybil cluster membership, review queue entries | account lifetime | deleted |
+| SQLite | `user_preferences` | user preference settings | account lifetime | deleted |
+| SQLite | `erasure_jobs`, `erasure_steps` | `user_id` on erasure attempts; certificate `subject_hash` | legal record | kept (erasure accountability); `user_id` is the only identifier |
 | SQLite | `device_tokens` | push `device_token` (keyed by `account`) | until unregistered | deleted |
 | SQLite | `admin_audit_log`, `vault_audit_log`, `audit_log` | actor `user_id` | audit retention | **anonymized** (`user_id='erased'`) |
 | SQLite | `user_data_keys` | wrapped DEK | until erasure | destroyed (crypto-shred) |
@@ -93,6 +97,9 @@ documentoring what was anonymized rather than deleted.
 - `api_keys` rows are keyed by `wallet_address`, which is not linked to
   `user_id` in the schema; erasure cannot reach them without a
   user→wallet mapping. Tracked as a schema limitation.
+- `telegram_subscriptions` holds `chat_id` and `username` but has no
+  `user_id` link, so user-id erasure cannot reach it. Not covered until a
+  user→chat mapping exists.
 - `services/gdpr.rs::execute_deletion` (feature `gdpr`, off by default)
   contains an older, narrower deletion path and is not wired to the
   scheduler; the erasure engine in `services/erasure.rs` is authoritative.
