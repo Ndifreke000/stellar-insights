@@ -6,7 +6,7 @@ The payraider application is deployed as a containerized microservices architect
 
 ### Core Services
 - **Backend API** (`backend/`): Soroban RPC indexer and analytics API
-  - Deployment: 2 replicas (configurable via HPA: min 2, max 8 with 70% CPU threshold)
+  - Deployment: exactly 1 replica, no HPA. SQLite permits one writer and the data PVC is ReadWriteOnce. `backend/single-writer-policy.yaml` denies any replica count above 1 (including `kubectl scale`). See `docs/adr/0001-sqlite-vs-postgres.md`.
   - Port: 8080 (container), 80 (service ClusterIP)
   - Persistent volume: Required for local state
   - PDB: Minimum 1 available replica during disruptions
@@ -144,7 +144,7 @@ k8s/overlays/
 ├── dev/           # Development: single replica, small resources
 ├── staging/       # Staging: 2 replicas, moderate resources, real testnet
 ├── testnet/       # Testnet: 2 replicas, production-like setup on testnet
-├── mainnet/       # Mainnet: HA setup with HPA, production resources
+├── mainnet/       # Mainnet: frontend HPA, single backend writer, production resources
 └── production/    # Production: full HA with monitoring (not committed)
 ```
 
@@ -246,21 +246,21 @@ kubectl get ingress -n payraider
 ## Scaling and High Availability
 
 ### Horizontal Pod Autoscaling
-HPA policies are configured for backend and frontend:
+The backend is **not** autoscaled. It runs exactly one replica because SQLite
+permits a single writer (see `docs/adr/0001-sqlite-vs-postgres.md`). The base
+manifests contain no HPA for it, and `backend/single-writer-policy.yaml`
+rejects any replica count above 1, including `kubectl scale`. Scaling the backend
+requires an architecture change, not a config change.
 
 ```bash
-# View HPA status
+# Confirm the backend is pinned to one replica
+kubectl get deployment payraider-backend -n payraider -o jsonpath='{.spec.replicas}'
+
+# View frontend HPA status
 kubectl get hpa -n payraider
-
-# Manual scaling (temporary override of HPA)
-kubectl scale deployment payraider-backend --replicas=5 -n payraider
-
-# Monitor autoscaling
-kubectl describe hpa payraider-backend -n payraider
 ```
 
 Scaling thresholds:
-- Backend: 2-8 replicas, scale at 70% CPU utilization
 - Frontend: 2-5 replicas, scale at 80% CPU utilization
 
 ### Pod Disruption Budgets
@@ -483,7 +483,7 @@ kubectl rollout status deployment/payraider-backend -n payraider
 ## FAQ
 
 **Q: How do I scale the application?**
-A: HPA automatically scales based on CPU utilization. For manual control: `kubectl scale deployment payraider-backend --replicas=N -n payraider`
+A: The frontend HPA scales on CPU utilization. The backend is pinned to one replica (SQLite single writer); `kubectl scale` to any higher count is rejected by the admission policy.
 
 **Q: How do I update environment variables?**
 A: Update ConfigMaps in `config/configmap.yaml`, then redeploy or restart pods: `kubectl rollout restart deployment/payraider-backend -n payraider`

@@ -1,0 +1,40 @@
+# Enforces the SQLite single-writer constraint (docs/adr/0001-sqlite-vs-postgres.md)
+# at admission time. The backend-data PVC is ReadWriteOnce and every replica
+# would open its own writer on the same file, so no backend Deployment may run
+# more than one replica. This also covers `kubectl scale` and any HPA, because
+# both write through the deployments/scale subresource.
+#
+# Requires Kubernetes 1.30+ (ValidatingAdmissionPolicy GA).
+# Lifting this constraint is an architecture change (Postgres or a true
+# multi-writer design), not a manifest edit: remove this policy in that PR.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: payraider-backend-single-writer
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: ["apps"]
+      apiVersions: ["v1"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["deployments"]
+    - apiGroups: ["apps"]
+      apiVersions: ["v1"]
+      operations: ["UPDATE"]
+      resources: ["deployments/scale"]
+  matchConditions:
+  - name: is-payraider-backend
+    expression: "object.metadata.name.endsWith('payraider-backend')"
+  validations:
+  - expression: "!has(object.spec.replicas) || object.spec.replicas <= 1"
+    messageExpression: "'payraider-backend is a SQLite single-writer: replicas must be <= 1 (ADR 0001), got ' + string(object.spec.replicas)"
+    reason: Invalid
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: payraider-backend-single-writer
+spec:
+  policyName: payraider-backend-single-writer
+  validationActions: ["Deny"]

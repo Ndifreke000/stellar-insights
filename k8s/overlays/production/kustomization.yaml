@@ -15,4 +15,4 @@ images:
 - name: payraider/frontend
   newTag: v1.0.0
 
-# Production uses base configuration (3 backend replicas, 2 frontend replicas)
+# Production uses base configuration (1 backend replica: SQLite single-writer, ADR 0001; frontend replicas per base)

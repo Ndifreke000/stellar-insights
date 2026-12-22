@@ -1,7 +1,17 @@
 # Horizontal Scaling
 
-This page covers how the backend runs as multiple replicas behind a load balancer, what each replica
-shares, and how to scale and verify it.
+> **Status: the backend is pinned to a single replica.** SQLite permits one writer, and the data
+> volume is a `ReadWriteOnce` PVC, so running more replicas would give each pod its own copy of the
+> database. `k8s/backend/single-writer-policy.yaml` denies any backend replica count above 1 at
+> admission, including `kubectl scale`. There is no HPA for the backend. See
+> [ADR 0001](adr/0001-sqlite-vs-postgres.md).
+>
+> The coordination mechanisms below (Redis locks, leader election, fan-out) are implemented and
+> are what a multi-replica deployment would rely on. They are not active in production until the
+> database limitation at the bottom of this page is resolved.
+
+This page covers how the backend would run as multiple replicas behind a load balancer, what each
+replica shares, and how to scale and verify it.
 
 ## Architecture
 
@@ -77,27 +87,23 @@ its own WebSocket clients, flushes the cache and closes the DB, within `terminat
 
 ## Scaling procedures
 
+Not available today. Scaling the backend above one replica is rejected by
+`k8s/backend/single-writer-policy.yaml`. Lifting that policy is only valid together with a
+multi-writer database (see the limitation below). The policy must be removed in the same change.
+
+Once that is done, the procedure would be:
+
 ```bash
-# Manual scale (the HPA reconciles back into its 3–10 range)
-kubectl -n payraider scale deployment payraider-backend --replicas=5
-
-# Adjust autoscaling bounds
-kubectl -n payraider patch hpa payraider-backend \
-  -p '{"spec":{"minReplicas":3,"maxReplicas":15}}'
-
-# Watch the rollout / autoscaler
+kubectl -n payraider scale deployment payraider-backend --replicas=3
 kubectl -n payraider rollout status deployment/payraider-backend
-kubectl -n payraider get hpa payraider-backend -w
 ```
 
-Before raising `maxReplicas`, check that the database connection limit covers
+Before raising the replica count, check that the database connection limit covers
 `replicas × DB_POOL_MAX_CONNECTIONS` (20 per pod by default) plus headroom.
 
 ## Verifying a multi-replica deployment
 
 ```bash
-kubectl -n payraider scale deployment payraider-backend --replicas=3
-
 # 1. Leader election: exactly one replica should log "Acquired leadership" for webhook-dispatcher
 kubectl -n payraider logs -l component=backend --prefix | grep -E 'leadership|Leader-only'
 

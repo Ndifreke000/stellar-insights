@@ -591,7 +591,7 @@ ws.onmessage = (event) => {
 
 ### Kubernetes
 
-- Backend deployment with HPA (neutered to 1/1 -- SQLite single-writer, see ADR 0001) and a persistent volume (PVC) for the SQLite database
+- Backend deployment pinned to 1 replica with no HPA (SQLite single-writer, enforced by a ValidatingAdmissionPolicy, see ADR 0001) and a persistent volume (PVC) for the SQLite database
 - Frontend deployment with HPA and PDB
 - Litestream sidecar replicating the SQLite database to S3
 - Redis deployment

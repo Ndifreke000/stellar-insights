@@ -9,9 +9,9 @@ resources:
 - config/secret-template.yaml
 - backend/deployment.yaml
 - backend/service.yaml
-- backend/hpa.yaml
 - backend/serviceaccount.yaml
 - backend/pvc.yaml
+- backend/single-writer-policy.yaml
 - frontend/deployment.yaml
 - frontend/service.yaml
 - frontend/hpa.yaml
