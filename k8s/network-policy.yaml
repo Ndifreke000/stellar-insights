@@ -1,3 +1,18 @@
+# Default deny: every pod in this namespace is isolated for ingress and egress
+# unless one of the policies below explicitly allows the traffic.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: payraider
+  labels:
+    app: payraider
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -25,7 +40,7 @@ spec:
   - from:
     - namespaceSelector:
         matchLabels:
-          name: ingress-nginx
+          kubernetes.io/metadata.name: ingress-nginx
     ports:
     - protocol: TCP
       port: 8080
@@ -33,17 +48,21 @@ spec:
   - from:
     - namespaceSelector:
         matchLabels:
-          name: monitoring
+          kubernetes.io/metadata.name: monitoring
     ports:
     - protocol: TCP
       port: 9090
-  # Explicit egress rules — all other outbound connections denied by default. Mainnet: replace HTTPS CIDR with confirmed Stellar Foundation ranges.
+  # Explicit egress rules — all other outbound connections denied by default.
+  # HTTPS to Stellar Horizon/RPC is NOT allowed here: native NetworkPolicy cannot
+  # match hostnames, and a port-only rule would open 443 to every destination
+  # (the exfiltration path from issue #2577). Hostname-based egress lives in
+  # network-policy-cilium.yaml (Cilium CNI only).
   egress:
   # DNS: required for service discovery
   - to:
     - namespaceSelector:
         matchLabels:
-          name: kube-system
+          kubernetes.io/metadata.name: kube-system
     ports:
     - protocol: UDP
       port: 53
@@ -57,17 +76,6 @@ spec:
     ports:
     - protocol: TCP
       port: 6379
-  # HTTPS to Stellar Horizon/RPC: restricted to known Stellar Foundation endpoints.
-  # Uses Cilium toFQDNs to allow only the required hostnames and deny all other
-  # outbound HTTPS traffic (closes the exfiltration path described in issue #2577).
-  - toFQDNs:
-    - matchName: "horizon.stellar.org"
-    - matchName: "horizon-testnet.stellar.org"
-    - matchName: "soroban-testnet.stellar.org"
-    - matchPattern: "*.stellar.org"
-    ports:
-    - protocol: TCP
-      port: 443
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -88,7 +96,7 @@ spec:
   - from:
     - namespaceSelector:
         matchLabels:
-          name: ingress-nginx
+          kubernetes.io/metadata.name: ingress-nginx
     ports:
     - protocol: TCP
       port: 3000
@@ -97,7 +105,7 @@ spec:
   - to:
     - namespaceSelector:
         matchLabels:
-          name: kube-system
+          kubernetes.io/metadata.name: kube-system
     ports:
     - protocol: UDP
       port: 53
@@ -138,7 +146,7 @@ spec:
   - to:
     - namespaceSelector:
         matchLabels:
-          name: kube-system
+          kubernetes.io/metadata.name: kube-system
     ports:
     - protocol: UDP
       port: 53
