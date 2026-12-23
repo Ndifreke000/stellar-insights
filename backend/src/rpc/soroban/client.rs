@@ -1,6 +1,6 @@
 //! Soroban / Stellar JSON-RPC endpoints of [`StellarRpcClient`].
 
-use crate::observability::tracing::inject_trace_context;
+use crate::observability::tracing::send_traced;
 use crate::rpc::error::RpcError;
 use crate::rpc::metrics;
 use crate::rpc::stellar::*;
@@ -32,8 +32,7 @@ impl StellarRpcClient {
             "id": 1
         });
 
-        let response = inject_trace_context(self.client.post(&self.rpc_url).json(&payload))
-            .send()
+        let response = send_traced(self.client.post(&self.rpc_url).json(&payload), "soroban")
             .await
             .map_err(|e| RpcError::NetworkError(e.to_string()))?;
 
@@ -110,8 +109,7 @@ impl StellarRpcClient {
             "id": 1,
             "params": params
         });
-        let response = inject_trace_context(self.client.post(&self.rpc_url).json(&payload))
-            .send()
+        let response = send_traced(self.client.post(&self.rpc_url).json(&payload), "soroban")
             .await
             .map_err(|e| RpcError::NetworkError(e.to_string()))?;
         if !response.status().is_success() {

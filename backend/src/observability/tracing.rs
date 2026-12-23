@@ -407,6 +407,35 @@ pub fn inject_trace_context(builder: reqwest::RequestBuilder) -> reqwest::Reques
     builder
 }
 
+/// Sends an outbound request (RPC or webhook) inside a client span.
+///
+/// The `traceparent` header is injected from that span's context, so the
+/// downstream service sees this span as the parent of its own work.
+/// `peer` names the remote side (for example `"horizon"` or `"webhook"`).
+pub async fn send_traced(
+    builder: reqwest::RequestBuilder,
+    peer: &'static str,
+) -> reqwest::Result<reqwest::Response> {
+    use tracing::Instrument as _;
+
+    let span = tracing::info_span!(
+        "outbound_request",
+        otel.kind = "client",
+        peer.service = peer
+    );
+    let cx = span.context();
+    let mut carrier = std::collections::HashMap::new();
+    global::get_text_map_propagator(|propagator| {
+        propagator.inject_context(&cx, &mut carrier);
+    });
+
+    let mut builder = builder;
+    for (key, value) in carrier {
+        builder = builder.header(key, value);
+    }
+    builder.send().instrument(span).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -474,3 +503,50 @@ pub use crate::logging::redaction::{
     redact_account, redact_amount, redact_email, redact_hash, redact_ip, redact_token,
     redact_user_id, Redacted,
 };
+
+#[cfg(test)]
+mod outbound_tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn send_traced_sends_traceparent_on_outbound_request() {
+        global::set_text_map_propagator(TraceContextPropagator::new());
+        let provider = opentelemetry_sdk::trace::SdkTracerProvider::builder().build();
+        let subscriber = tracing_subscriber::registry()
+            .with(tracing_opentelemetry::layer().with_tracer(provider.tracer("outbound-test")));
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        // Mock HTTP peer: records requests, makes no real network calls.
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/hook"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+
+        let client = reqwest::Client::new();
+        let response = send_traced(client.post(format!("{}/hook", server.uri())), "webhook")
+            .await
+            .expect("request should be sent");
+        assert!(response.status().is_success());
+
+        let received = server.received_requests().await.expect("recording enabled");
+        assert_eq!(received.len(), 1);
+        let traceparent = received[0]
+            .headers
+            .get("traceparent")
+            .expect("traceparent header present")
+            .to_str()
+            .expect("ascii header");
+
+        // Format: version-traceid-spanid-flags (W3C Trace Context).
+        let parts: Vec<&str> = traceparent.split('-').collect();
+        assert_eq!(parts.len(), 4, "malformed traceparent: {traceparent}");
+        assert_eq!(parts[0], "00");
+        assert_eq!(parts[1].len(), 32);
+        assert_ne!(parts[1], "0".repeat(32));
+        assert_eq!(parts[2].len(), 16);
+    }
+}

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
 
+use crate::observability::tracing::send_traced;
 use crate::webhooks::queue::{WebhookJob, WebhookQueueManager};
 use crate::webhooks::{WebhookEventEnvelope, WebhookService};
 use crate::webhooks::{WebhookSignature, MAX_DISPATCH_RETRIES};
@@ -166,7 +167,7 @@ impl WebhookDispatcher {
             .header("Content-Type", "application/json")
             .body(body.clone());
 
-        let response = request.send().await?;
+        let response = send_traced(request, "webhook").await?;
 
         // Log delivery result
         let resp_status = response.status();
