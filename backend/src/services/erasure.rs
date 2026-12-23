@@ -84,6 +84,7 @@ const DELETE_TABLES: &[(&str, &str)] = &[
     ("user_2fa_backup_codes", "user_id"),
     ("user_2fa_secrets", "user_id"),
     ("user_consents", "user_id"),
+    ("consent_audit_log", "user_id"),
     ("data_export_requests", "user_id"),
     ("data_processing_log", "user_id"),
     ("alert_rules", "user_id"),
@@ -97,6 +98,8 @@ const DELETE_TABLES: &[(&str, &str)] = &[
     ("webhooks", "user_id"),
     ("token_revocations", "user_id"),
     ("snapshot_verifications", "user_id"),
+    ("verifier_account_clusters", "user_id"),
+    ("verification_review_queue", "user_id"),
     ("user_rewards", "user_id"),
     ("user_preferences", "user_id"),
     // device_tokens keys on `account`, not `user_id`.
