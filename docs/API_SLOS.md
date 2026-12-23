@@ -21,6 +21,16 @@ the targets are, independent of how they're enforced.
 |---|---|---|
 | `/anchors` | < 0.5% (warning), < 2% (critical) | p95 < 5s, p99 < 10s (critical) |
 | `/corridors` | < 0.5% (warning), < 2% (critical) | p95 < 5s, p99 < 10s (critical) |
+| `/api/v1/preflight` | < 1% | p50 < 200ms, p95 < 500ms, p99 < 1s |
+
+## Load test gates
+
+[`backend/load-tests/`](../backend/load-tests) enforces the `/corridors` and
+`/api/v1/preflight` rows above as k6 thresholds. The `load-tests` workflow
+([`.github/workflows/load-tests.yml`](../.github/workflows/load-tests.yml))
+runs them on the weekly schedule, on release, and on manual dispatch, and a
+breach fails the job. The preflight row is stricter than the `/corridors` row
+because preflight is on the self-serve funnel's critical path (issue #2652).
 
 ## Dependency targets
 
