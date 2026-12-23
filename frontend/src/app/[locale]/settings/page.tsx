@@ -7,6 +7,7 @@ import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { ThemeCustomizer } from "@/components/ThemeCustomizer";
 import { ShortcutCustomizer } from "@/components/keyboard-shortcuts/ShortcutCustomizer";
 import { ProgressiveWebApp } from "@/components/ProgressiveWebApp";
+import { SessionsSection } from "@/components/settings/SessionsSection";
 import { useOfflineStatus } from "@/hooks/useOfflineStatus";
 import { WifiOff, Wifi, ShieldCheck } from "lucide-react";
 import {
@@ -187,6 +188,11 @@ export default function SettingsPage() {
       {/* Keyboard shortcuts */}
       <div className="glass-card p-6 rounded-2xl">
         <ShortcutCustomizer />
+      </div>
+
+      {/* Active sessions */}
+      <div className="glass-card p-6 rounded-2xl">
+        <SessionsSection />
       </div>
 
       {/* Privacy & GDPR */}

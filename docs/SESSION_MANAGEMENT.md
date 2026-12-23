@@ -101,6 +101,8 @@ Authorization: Bearer <access_token>
 Response: 204 No Content
 ```
 
+Returns 404 when the session does not exist, has expired or is revoked, or belongs to another user.
+
 ### Revoke All Other Sessions
 ```
 POST /api/auth/sessions/revoke-others
@@ -112,6 +114,24 @@ Response:
 }
 ```
 Revokes all sessions except the current one (useful for "log out from other devices").
+
+### Revoke All Sessions
+```
+POST /api/auth/sessions/revoke-all
+Authorization: Bearer <access_token>
+
+Response:
+{
+  "message": "All sessions revoked"
+}
+```
+Revokes every session for the user, including the session the request was made from. That access token is rejected on its next request.
+
+### Revoked Sessions Are Rejected
+Every authenticated request checks the session named by the token's `session_id` claim. A request is rejected with `401 Unauthorized` when that session has been revoked (by any of the endpoints above) or has no session row. The check runs on the next request, so a revoked device is signed out without waiting for its access token to expire. Tokens without a `session_id` are not checked against the sessions table.
+
+### Settings UI
+The account settings page (`/settings`) has an "Active Sessions" section. It lists the signed-in devices, marks the current one, and offers "Revoke" for each other device, "Sign out other sessions" and "Sign out all sessions". Signing out all sessions clears the list, because the current token is then rejected.
 
 ## Database Schema
 
@@ -138,6 +158,8 @@ Access tokens include:
 - `session_id`: The associated session ID
 - Standard JWT claims (sub, exp, iat, etc.)
 
+Tokens are signed with the active JWT key and carry its `kid` header. Session checks apply to any token that names a session, whichever key signed it. See [JWT_KEY_ROTATION.md](./JWT_KEY_ROTATION.md).
+
 Refresh tokens include:
 - `session_id`: The associated session ID
 - `sid`: Refresh token JTI (for validation)
@@ -150,6 +172,7 @@ When a refresh token is used, the session's `last_activity_at` is updated.
 2. **Device Tracking**: IP and user agent stored for forensic/audit purposes (see audit log).
 3. **Idle Timeout**: Configurable per-session to support different use cases (web sessions vs. mobile apps).
 4. **Multi-Session Support**: Users can have multiple sessions; revoking one does not affect others.
+5. **Revocation Takes Effect on the Next Request**: A revoked session is rejected by the authentication middleware, not only at refresh time.
 
 ## Configuration
 

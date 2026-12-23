@@ -112,6 +112,16 @@ pub async fn auth_middleware(
         }
     }
 
+    // A revoked session rejects every token issued under it, on its next request
+    if let Some(ref session_id) = claims.session_id {
+        if is_session_revoked(&revocation_store, session_id)
+            .await
+            .map_err(|_| AuthError::InvalidToken)?
+        {
+            return Err(AuthError::InvalidToken);
+        }
+    }
+
     let auth_user = AuthUser {
         user_id: claims.sub,
         username: claims.username,
@@ -148,6 +158,13 @@ pub async fn resolve_optional_auth_user(
         }
     }
 
+    if let Some(ref session_id) = claims.session_id {
+        match is_session_revoked(revocation_store, session_id).await {
+            Ok(false) => {}
+            Ok(true) | Err(_) => return None,
+        }
+    }
+
     Some(AuthUser {
         user_id: claims.sub,
         username: claims.username,
@@ -175,6 +192,22 @@ pub(crate) async fn is_token_revoked(
     .await?;
 
     Ok(revoked)
+}
+
+/// Returns true when the session is revoked, or when no session row exists
+/// for `session_id`. Tokens are only issued under a session row, so a missing
+/// row means the session is gone and the token must not be accepted.
+pub(crate) async fn is_session_revoked(
+    store: &TokenRevocationStore,
+    session_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let active: Option<bool> =
+        sqlx::query_scalar("SELECT revoked_at IS NULL FROM sessions WHERE id = ?")
+            .bind(session_id)
+            .fetch_optional(store.0.as_ref())
+            .await?;
+
+    Ok(active != Some(true))
 }
 
 /// Insert a revocation record so the given jti is rejected until expires_at.
@@ -237,5 +270,135 @@ impl IntoResponse for AuthError {
         });
 
         (status, axum::Json(body)).into_response()
+    }
+}
+
+#[cfg(test)]
+mod session_revocation_tests {
+    use super::*;
+    use crate::auth::key_ring::{KeyRing, DEFAULT_KID};
+    use axum::{body::Body, http::Request, middleware, routing::get, Router};
+    use chrono::Duration;
+    use tower::ServiceExt;
+    use uuid::Uuid;
+
+    const SECRET: &str = "session_revocation_test_secret_32_bytes_min";
+
+    async fn migrated_pool() -> SqlitePool {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO users (id, username, password_hash, created_at, updated_at) \
+             VALUES ('user-1', 'alice', 'x', datetime('now'), datetime('now'))",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool
+    }
+
+    async fn insert_session(pool: &SqlitePool, session_id: &str) {
+        sqlx::query(
+            "INSERT INTO sessions (id, user_id, refresh_token_jti, ip_address, created_at, \
+             last_activity_at, expires_at) \
+             VALUES (?, 'user-1', ?, '127.0.0.1', datetime('now'), datetime('now'), \
+             datetime('now', '+1 day'))",
+        )
+        .bind(session_id)
+        .bind(format!("jti-{session_id}"))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    fn access_token(session_id: &str) -> String {
+        let claims = Claims {
+            sub: "user-1".to_string(),
+            username: "alice".to_string(),
+            exp: (Utc::now() + Duration::hours(1)).timestamp(),
+            iat: Utc::now().timestamp(),
+            token_type: "access".to_string(),
+            jti: Some(Uuid::new_v4().to_string()),
+            session_id: Some(session_id.to_string()),
+            sid: None,
+            is_admin: false,
+        };
+        KeyRing::new(DEFAULT_KID, SECRET)
+            .unwrap()
+            .encode(&claims)
+            .unwrap()
+    }
+
+    fn app(pool: SqlitePool) -> Router {
+        Router::new()
+            .route("/protected", get(|| async { "ok" }))
+            .layer(middleware::from_fn(auth_middleware))
+            .layer(Extension(JwtSecret(Arc::new(
+                KeyRing::new(DEFAULT_KID, SECRET).unwrap(),
+            ))))
+            .layer(Extension(TokenRevocationStore(Arc::new(pool))))
+    }
+
+    async fn status_for(app: &Router, token: &str) -> StatusCode {
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/protected")
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+    }
+
+    #[tokio::test]
+    async fn revoked_session_is_rejected_on_next_request() {
+        let pool = migrated_pool().await;
+        insert_session(&pool, "session-a").await;
+        let app = app(pool.clone());
+        let token = access_token("session-a");
+
+        assert_eq!(status_for(&app, &token).await, StatusCode::OK);
+
+        sqlx::query("UPDATE sessions SET revoked_at = datetime('now') WHERE id = 'session-a'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        assert_eq!(status_for(&app, &token).await, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn revoking_one_session_leaves_other_sessions_working() {
+        let pool = migrated_pool().await;
+        insert_session(&pool, "session-a").await;
+        insert_session(&pool, "session-b").await;
+        let app = app(pool.clone());
+
+        sqlx::query("UPDATE sessions SET revoked_at = datetime('now') WHERE id = 'session-a'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            status_for(&app, &access_token("session-a")).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            status_for(&app, &access_token("session-b")).await,
+            StatusCode::OK
+        );
+    }
+
+    #[tokio::test]
+    async fn token_for_missing_session_is_rejected() {
+        let pool = migrated_pool().await;
+        let app = app(pool);
+        assert_eq!(
+            status_for(&app, &access_token("no-such-session")).await,
+            StatusCode::UNAUTHORIZED
+        );
     }
 }

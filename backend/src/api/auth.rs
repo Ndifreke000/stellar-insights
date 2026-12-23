@@ -590,6 +590,32 @@ pub async fn jwks(State(auth_service): State<Arc<AuthService>>) -> Response {
         .into_response()
 }
 
+/// POST /api/auth/sessions/revoke-all - Revoke every session, including this one
+#[utoipa::path(
+    post,
+    path = "/api/auth/sessions/revoke-all",
+    responses(
+        (status = 200, description = "All sessions revoked"),
+        (status = 401, description = "Unauthorized")
+    ),
+    tag = "Auth"
+)]
+pub async fn revoke_all_sessions(
+    State(auth_service): State<Arc<AuthService>>,
+    auth_user: AuthUser,
+) -> Result<Response, AuthApiError> {
+    auth_service
+        .session_service()
+        .revoke_all_sessions(&auth_user.user_id)
+        .await
+        .map_err(|_| AuthApiError::InternalError)?;
+
+    let body = json!({
+        "message": "All sessions revoked"
+    });
+    Ok((StatusCode::OK, Json(body)).into_response())
+}
+
 /// Create auth routes
 pub fn routes(auth_service: Arc<AuthService>) -> Router {
     // Public: no token exists yet to check.
@@ -611,6 +637,7 @@ pub fn routes(auth_service: Arc<AuthService>) -> Router {
             "/api/auth/sessions/revoke-others",
             post(revoke_other_sessions),
         )
+        .route("/api/auth/sessions/revoke-all", post(revoke_all_sessions))
         .layer(axum::middleware::from_fn(
             crate::auth_middleware::auth_middleware,
         ));
