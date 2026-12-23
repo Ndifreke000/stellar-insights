@@ -9,6 +9,35 @@ use uuid::Uuid;
 
 type HmacSha1 = Hmac<Sha1>;
 
+/// Interval between re-encryption sweeps while a key rotation is in progress.
+const SECRET_ROTATION_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Background job that drains TOTP secrets off retired key versions.
+///
+/// Only started when `ENCRYPTION_KEY_PREVIOUS` is set, i.e. a rotation is in
+/// progress. Runs a sweep immediately, then hourly, until the process exits.
+/// Once every row is on the primary key, operators can drop the previous keys.
+pub fn spawn_secret_rotation_job(service: std::sync::Arc<TwoFAService>) {
+    if std::env::var("ENCRYPTION_KEY_PREVIOUS")
+        .map(|v| v.trim().is_empty())
+        .unwrap_or(true)
+    {
+        return;
+    }
+
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(SECRET_ROTATION_INTERVAL);
+        loop {
+            interval.tick().await;
+            match service.rotate_stored_secrets().await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(rotated = n, "re-encrypted 2FA secrets under current key"),
+                Err(e) => tracing::error!(error = %e, "2FA secret re-encryption sweep failed"),
+            }
+        }
+    });
+}
+
 // TOTP parameters: 30-second time step, 6-digit codes
 const TOTP_TIME_STEP_SECONDS: u64 = 30;
 const TOTP_DIGIT_COUNT: usize = 6;
@@ -36,6 +65,44 @@ pub struct TwoFAService {
 impl TwoFAService {
     pub fn new(pool: SqlitePool, crypto: crate::crypto::CryptoService) -> Self {
         Self { pool, crypto }
+    }
+
+    /// Re-encrypt every stored TOTP secret that is still under a retired
+    /// key version. Returns the number of rows rewritten.
+    ///
+    /// Safe to run while traffic is live: each row is updated only if its
+    /// ciphertext is unchanged since it was read, so a concurrent
+    /// re-enrollment is never overwritten. Rows that cannot be decrypted
+    /// are logged and skipped rather than aborting the sweep.
+    pub async fn rotate_stored_secrets(&self) -> Result<u64> {
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT user_id, encrypted_secret FROM user_2fa_secrets")
+                .fetch_all(&self.pool)
+                .await?;
+
+        let mut rotated = 0;
+        for (user_id, encrypted) in rows {
+            let new_value = match self.crypto.rotate(&encrypted) {
+                Ok(Some(value)) => value,
+                Ok(None) => continue,
+                Err(e) => {
+                    tracing::warn!(user_id = %user_id, error = %e, "2FA secret could not be re-encrypted; skipping");
+                    continue;
+                }
+            };
+
+            let result = sqlx::query(
+                "UPDATE user_2fa_secrets SET encrypted_secret = ? WHERE user_id = ? AND encrypted_secret = ?",
+            )
+            .bind(&new_value)
+            .bind(&user_id)
+            .bind(&encrypted)
+            .execute(&self.pool)
+            .await?;
+            rotated += result.rows_affected();
+        }
+
+        Ok(rotated)
     }
 
     /// Generate TOTP secret and return otpauth URI for QR code + raw secret

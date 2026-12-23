@@ -457,6 +457,8 @@ pub fn routes(
     // ENCRYPTION_KEY (Vault or env), same as jwt_secret is resolved below.
     let crypto = crate::crypto::CryptoService::from_env();
     let twofa_service = Arc::new(crate::twofa::TwoFAService::new(pool.clone(), crypto));
+    // No-op unless ENCRYPTION_KEY_PREVIOUS is set (key rotation in progress).
+    crate::twofa::spawn_secret_rotation_job(twofa_service.clone());
     let twofa_routes = Router::new().nest("/auth/2fa", crate::api::twofa::routes(twofa_service));
 
     // 11. Login/refresh/logout/session-management routes. AuthService was
