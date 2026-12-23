@@ -475,7 +475,7 @@ pub fn routes(
     let field_selection = Arc::new(FieldSelectionParameter::new(FieldSelectionConfig::default()));
     let version_policy = Arc::new(ApiVersionPolicy::default());
     let admin_ip_whitelist = IpWhitelistConfig::from_env().ok().map(Arc::new);
-    let jwt_secret_ext = crate::auth_middleware::JwtSecret(Arc::from(auth_service.jwt_secret()));
+    let jwt_secret_ext = crate::auth_middleware::JwtSecret(auth_service.key_ring());
     let revocation_store_ext =
         crate::auth_middleware::TokenRevocationStore(Arc::new(auth_service.db_pool().clone()));
 

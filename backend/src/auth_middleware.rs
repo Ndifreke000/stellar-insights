@@ -11,9 +11,9 @@ use std::sync::Arc;
 
 use crate::auth::Claims;
 
-/// JWT secret shared via extension
+/// JWT signing keys (active and retired) shared via extension
 #[derive(Clone)]
-pub struct JwtSecret(pub Arc<str>);
+pub struct JwtSecret(pub Arc<crate::auth::key_ring::KeyRing>);
 
 /// SQLite pool for token revocation lookups, shared via extension
 #[derive(Clone)]
@@ -85,7 +85,7 @@ where
 
 /// Auth middleware - validates JWT and checks token revocation
 pub async fn auth_middleware(
-    Extension(JwtSecret(jwt_secret)): Extension<JwtSecret>,
+    Extension(JwtSecret(key_ring)): Extension<JwtSecret>,
     Extension(revocation_store): Extension<TokenRevocationStore>,
     mut req: Request,
     next: Next,
@@ -100,7 +100,7 @@ pub async fn auth_middleware(
         .strip_prefix("Bearer ")
         .ok_or(AuthError::InvalidToken)?;
 
-    let claims = validate_access_token(token, jwt_secret.as_ref())?;
+    let claims = validate_access_token(token, &key_ring)?;
 
     // Check revocation table if the token carries a jti
     if let Some(ref jti) = claims.jti {
@@ -139,7 +139,7 @@ pub async fn resolve_optional_auth_user(
         .and_then(|h| h.to_str().ok())
         .and_then(|h| h.strip_prefix("Bearer "))?;
 
-    let claims = validate_access_token(token, jwt_secret.0.as_ref()).ok()?;
+    let claims = validate_access_token(token, &jwt_secret.0).ok()?;
 
     if let Some(ref jti) = claims.jti {
         match is_token_revoked(revocation_store, jti).await {
@@ -201,21 +201,18 @@ pub async fn revoke_token(
     Ok(())
 }
 
-/// Validate access token
-fn validate_access_token(token: &str, secret: &str) -> Result<Claims, AuthError> {
-    use jsonwebtoken::{decode, DecodingKey, Validation};
-
-    let validation = Validation::default();
-    let key = DecodingKey::from_secret(secret.as_bytes()).map_err(|_| AuthError::InvalidToken)?;
-
-    decode::<Claims>(token, &key, &validation)
-        .map(|data| {
-            if data.claims.token_type != "access" {
-                return Err(AuthError::InvalidToken);
-            }
-            Ok(data.claims)
-        })
-        .map_err(|_| AuthError::InvalidToken)?
+/// Validate access token against the key named by its `kid` header
+fn validate_access_token(
+    token: &str,
+    key_ring: &crate::auth::key_ring::KeyRing,
+) -> Result<Claims, AuthError> {
+    let claims = key_ring
+        .decode::<Claims>(token, Utc::now())
+        .map_err(|_| AuthError::InvalidToken)?;
+    if claims.token_type != "access" {
+        return Err(AuthError::InvalidToken);
+    }
+    Ok(claims)
 }
 
 /// Authentication errors
