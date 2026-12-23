@@ -10,10 +10,13 @@ use uuid::Uuid;
 use crate::cache_invalidation::CacheInvalidationService;
 use crate::database::Database;
 use crate::models::corridor::{CorridorMetrics, HourlyCorridorMetrics, VolumeTrend};
+use crate::services::aggregation_finality::{self, BUCKET_HOURLY};
 use crate::services::analytics::{compute_metrics_from_payments, filter_merged_accounts};
 
 const MAX_RETRIES: i32 = 3;
 const RETRY_DELAY_SECS: u64 = 60;
+/// Max queued recompute jobs drained per scheduler tick.
+const RECOMPUTE_BATCH_SIZE: i64 = 100;
 
 #[derive(Debug, Clone)]
 pub struct AggregationConfig {
@@ -93,6 +96,11 @@ impl AggregationService {
             // Check for pending retries first
             if let Err(e) = self.process_pending_retries().await {
                 error!("Failed to process pending retries: {}", e);
+            }
+
+            // Re-derive buckets touched by late ledger corrections (#3102)
+            if let Err(e) = self.process_recompute_queue().await {
+                error!("Failed to process aggregation recompute queue: {}", e);
             }
 
             // Run new aggregation
@@ -225,6 +233,68 @@ impl AggregationService {
                 Err(e)
             }
         }
+    }
+
+    /// Drain the recompute queue that `aggregation_finality::upsert_ledger`
+    /// fills when a final ledger is rewritten. Returns the number of jobs
+    /// completed. A failing job stops the drain and stays queued, so it is
+    /// retried on the next tick rather than being skipped.
+    pub async fn process_recompute_queue(&self) -> Result<usize> {
+        let pool = self.db.aggregation_db().pool().clone();
+        let jobs = aggregation_finality::pending_recomputes(&pool, RECOMPUTE_BATCH_SIZE).await?;
+        let mut completed = 0;
+        for job in jobs {
+            // Daily buckets are derived from hourly rows, and
+            // `affected_buckets` enqueues the hourly siblings alongside them.
+            if job.bucket_kind == BUCKET_HOURLY {
+                self.recompute_hourly_bucket(job.bucket_start)
+                    .await
+                    .with_context(|| {
+                        format!(
+                            "Failed to recompute hourly bucket {}",
+                            job.bucket_start.to_rfc3339()
+                        )
+                    })?;
+            }
+            aggregation_finality::mark_recomputed(&pool, job.id).await?;
+            completed += 1;
+        }
+        if completed > 0 {
+            info!("Recomputed {} queued aggregation bucket(s)", completed);
+            self.invalidate_after_aggregation().await;
+        }
+        Ok(completed)
+    }
+
+    /// Rebuild one hourly bucket from raw payments: delete its rows, then
+    /// store the fresh aggregate. Refuses to write when the bucket may exceed
+    /// `batch_size`, so a truncated bucket is never stored.
+    async fn recompute_hourly_bucket(&self, bucket_start: DateTime<Utc>) -> Result<()> {
+        let bucket_end = bucket_start + Duration::hours(1);
+        let payments = self
+            .db
+            .fetch_payments_by_timerange(bucket_start, bucket_end, self.config.batch_size)
+            .await
+            .context("Failed to fetch payments for recomputation")?;
+        if i64::try_from(payments.len()).unwrap_or(i64::MAX) >= self.config.batch_size {
+            anyhow::bail!(
+                "bucket {} has {} payments (batch_size {}); refusing partial recompute",
+                bucket_start.to_rfc3339(),
+                payments.len(),
+                self.config.batch_size
+            );
+        }
+
+        // Same merged-account exclusion as the regular run, so both paths agree.
+        let merged_accounts = self.fetch_merged_accounts().await?;
+        let (payments, _excluded) = filter_merged_accounts(&payments, &merged_accounts);
+
+        let corridor_metrics = compute_metrics_from_payments(&payments);
+        let hourly_metrics = self.group_by_hour_bucket(corridor_metrics, bucket_start);
+
+        self.db.delete_hourly_corridor_metrics_at(bucket_start).await?;
+        self.store_hourly_metrics(hourly_metrics).await?;
+        Ok(())
     }
 
     /// Execute the actual aggregation logic

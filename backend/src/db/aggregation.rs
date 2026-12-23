@@ -193,6 +193,26 @@ impl AggregationDb {
         Ok(())
     }
 
+    /// Delete the hourly rows for one bucket ahead of a recomputation. Upserts
+    /// accumulate counters, so a recompute must start from an empty bucket.
+    pub async fn delete_hourly_corridor_metrics_at(
+        &self,
+        hour_bucket: DateTime<Utc>,
+    ) -> Result<u64> {
+        let res = sqlx::query("DELETE FROM corridor_metrics_hourly WHERE hour_bucket = ?")
+            .bind(hour_bucket.to_rfc3339())
+            .execute(&self.pool)
+            .await
+            .context("Failed to delete hourly corridor metrics for bucket")?;
+        Ok(res.rows_affected())
+    }
+
+    /// Connection pool shared with the aggregation tables.
+    #[must_use]
+    pub const fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
     /// Fetch hourly metrics by time range
     pub async fn fetch_hourly_metrics_by_timerange(
         &self,

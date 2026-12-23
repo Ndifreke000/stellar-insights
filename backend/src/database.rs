@@ -1120,6 +1120,21 @@ impl Database {
         .await
     }
 
+    /// Deletes the hourly rows for one bucket ahead of a recomputation.
+    #[tracing::instrument(skip(self), fields(hour_bucket = %hour_bucket))]
+    pub async fn delete_hourly_corridor_metrics_at(
+        &self,
+        hour_bucket: chrono::DateTime<chrono::Utc>,
+    ) -> Result<u64> {
+        self.execute_with_timing("delete_hourly_corridor_metrics_at", async {
+            self.aggregation_db()
+                .delete_hourly_corridor_metrics_at(hour_bucket)
+                .await
+                .context("Failed to delete hourly corridor metrics for bucket")
+        })
+        .await
+    }
+
     /// Fetches hourly metrics within a specific timerange.
     #[tracing::instrument(skip(self), fields(start_time = %start_time, end_time = %end_time))]
     pub async fn fetch_hourly_metrics_by_timerange(
