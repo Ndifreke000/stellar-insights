@@ -221,6 +221,29 @@ psql $DB_URL
 
 See [DATABASE_MIGRATIONS.md](./DATABASE_MIGRATIONS.md#rollback-procedures) for detailed migration rollback steps.
 
+## Rollback Workflow (`rollback.yml`)
+
+The **Rollback Deployment** workflow (GitHub Actions → Run workflow) does one of two things:
+
+- **Active deployment exists** (`InProgress` or `Queued`): stops it with auto-rollback enabled.
+- **No active deployment**: creates a CodeDeploy deployment that points the ECS service at the previous task definition revision (current revision − 1) and waits for it to succeed.
+
+### Dry Run (staging)
+
+Use a dry run to check the rollback plan before you need it in an incident.
+
+1. Go to **Actions → Rollback Deployment → Run workflow**.
+2. Set `environment` to `staging` (the dry-run job always targets staging, whatever is selected) and set `dry_run` to `true`.
+3. Check the **Rollback Dry Run** job summary. It shows the current revision, the target revision and ARN, and the active deployment that a real run would stop.
+
+A dry run only calls read-only AWS APIs (`aws deploy list-deployments`, `aws ecs describe-services`, `aws ecs describe-task-definition`). It never calls `create-deployment` or `stop-deployment`, and it does not change any service. The job fails if the previous revision cannot be found, if the current revision cannot be parsed, or if the generated AppSpec is malformed.
+
+A dry run covers the plan only. It does not prove that CodeDeploy accepts the AppSpec or that the target task definition starts healthy. To test those, run a real rollback on staging with `dry_run` set to `false`.
+
+### Production Rollback
+
+Run the same workflow with `environment` set to `production` and `dry_run` set to `false`. The `rollback` job runs only when `dry_run` is not `true`.
+
 ## Monitoring & Debugging
 
 ### During Deployment
