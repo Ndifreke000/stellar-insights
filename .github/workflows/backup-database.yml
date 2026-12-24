@@ -65,7 +65,7 @@ jobs:
 
       - name: Checkout code
         if: steps.config.outputs.configured == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Resolve target
         if: steps.config.outputs.configured == 'true'
@@ -90,7 +90,7 @@ jobs:
 
       - name: Configure AWS credentials
         if: steps.config.outputs.configured == 'true'
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/backup-verifier
           aws-region: ${{ env.AWS_REGION }}
@@ -117,7 +117,7 @@ jobs:
 
       - name: Upload report
         if: always() && steps.config.outputs.configured == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: backup-verification-${{ steps.target.outputs.environment }}
           path: backup-verification/
@@ -126,7 +126,7 @@ jobs:
 
       - name: Open or update tracking issue on failure
         if: failure() && github.event_name == 'schedule'
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const title = '[Backup] Database backup verification failing';
@@ -171,7 +171,7 @@ jobs:
       # people to ignore these before.
       - name: Close tracking issue on success
         if: success() && steps.config.outputs.configured == 'true' && github.event_name == 'schedule'
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const title = '[Backup] Database backup verification failing';
