@@ -15,17 +15,28 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { API_BASE_URL } from "@/lib/api/api";
-import { generateExcel } from "@/lib/export-utils";
+import {
+  buildExportUrl,
+  fetchExport,
+  formatUnits,
+  isQuotaError,
+  quotaErrorMessage,
+  saveBlob,
+  ExportError,
+  type ExportCost,
+  type ExportDataset,
+  type ServerExportFormat,
+} from "@/lib/analytics-export";
 
 interface ExportDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  type: "corridors" | "anchors" | "payments";
+  type: ExportDataset;
   title: string;
 }
 
 export function ExportDialog({ isOpen, onClose, type, title }: ExportDialogProps) {
-  const [format, setFormat] = useState<"csv" | "json" | "excel">("csv");
+  const [format, setFormat] = useState<ServerExportFormat>("csv");
   const [dateRange, setDateRange] = useState<"7d" | "30d" | "90d" | "custom">("30d");
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
@@ -33,85 +44,54 @@ export function ExportDialog({ isOpen, onClose, type, title }: ExportDialogProps
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  const [cost, setCost] = useState<ExportCost | null>(null);
 
-  const handleExport = async () => {
-    setIsExporting(true);
-    setProgress(10);
+  const resetResult = () => {
+    setProgress(0);
     setError(null);
     setSuccess(false);
+    setCost(null);
+  };
+
+  const handleClose = () => {
+    if (!isExporting) resetResult();
+    onClose();
+  };
+
+  const getRange = (): { start: Date | null; end: Date | null } => {
+    if (dateRange === "custom") {
+      return { start: new Date(customStart), end: new Date(customEnd) };
+    }
+    const start = new Date();
+    start.setDate(start.getDate() - parseInt(dateRange, 10));
+    return { start, end: null };
+  };
+
+  const handleExport = async () => {
+    resetResult();
+    setIsExporting(true);
+    setProgress(10);
 
     try {
-      const progressInterval = setInterval(() => {
-        setProgress(prev => (prev < 90 ? prev + 5 : prev));
-      }, 200);
-
-      // Excel is generated client-side; other formats go through the API
-      if (format === "excel") {
-        clearInterval(progressInterval);
-        setProgress(100);
-        // Build a minimal dataset from the type label for the dialog context
-        generateExcel([], [], `${title} Export`);
-        setSuccess(true);
-        setTimeout(() => {
-          onClose();
-          setTimeout(() => { setIsExporting(false); setProgress(0); setSuccess(false); }, 300);
-        }, 1500);
-        return;
-      }
-
-      const params = new URLSearchParams();
-      // "excel" is handled entirely above (client-side, with an early
-      // return), so `format` here can only be "json" | "csv".
-      params.append("format", format);
-
-      if (dateRange === "custom" && customStart && customEnd) {
-        params.append("start_date", new Date(customStart).toISOString());
-        params.append("end_date", new Date(customEnd).toISOString());
-      } else if (dateRange !== "custom") {
-        const days = parseInt(dateRange);
-        if (!isNaN(days)) {
-          const start = new Date();
-          start.setDate(start.getDate() - days);
-          params.append("start_date", start.toISOString());
-        }
-      }
-
-      const exportUrl = `${API_BASE_URL}/export/${type}?${params.toString()}`;
-
-      // Verify the endpoint is reachable before triggering the download
-      const check = await fetch(exportUrl, { method: "HEAD" });
-      clearInterval(progressInterval);
-      if (!check.ok) {
-        throw new Error(`Export failed: ${check.statusText}`);
-      }
-
-      setProgress(50);
-
-      // Let the browser handle the download natively — streams to disk
-      // instead of loading the entire response into memory
-      const a = document.createElement("a");
-      a.href = exportUrl;
-      a.download = `${type}_export_${new Date().toISOString().split('T')[0]}.${format}`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-
+      const url = buildExportUrl(API_BASE_URL, type, { format, ...getRange() });
+      const result = await fetchExport(url, type, format, (received, total) => {
+        // Without Content-Length the size is unknown, so hold at the halfway mark.
+        setProgress(total ? Math.min(99, Math.round((received / total) * 100)) : 50);
+      });
+      saveBlob(result.blob, result.filename);
+      setCost(result.cost);
       setProgress(100);
-
       setSuccess(true);
-      setTimeout(() => {
-        onClose();
-        setTimeout(() => {
-          setIsExporting(false);
-          setProgress(0);
-          setSuccess(false);
-        }, 300);
-      }, 1500);
-
     } catch (err) {
-      setError(err instanceof Error ? err.message : "An unknown error occurred");
-      setIsExporting(false);
       setProgress(0);
+      if (err instanceof ExportError) setCost(err.cost);
+      if (isQuotaError(err)) {
+        setError(quotaErrorMessage(err.cost));
+      } else {
+        setError(err instanceof Error ? err.message : "An unknown error occurred");
+      }
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -148,7 +128,7 @@ export function ExportDialog({ isOpen, onClose, type, title }: ExportDialogProps
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          onClick={onClose}
+          onClick={handleClose}
           className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm"
         />
 
@@ -174,7 +154,8 @@ export function ExportDialog({ isOpen, onClose, type, title }: ExportDialogProps
               </div>
             </div>
             <button
-              onClick={onClose}
+              onClick={handleClose}
+              aria-label="Close export dialog"
               className="p-2 hover:bg-white/5 rounded-full transition-colors text-muted-foreground hover:text-white"
             >
               <X className="w-5 h-5" />
@@ -189,14 +170,15 @@ export function ExportDialog({ isOpen, onClose, type, title }: ExportDialogProps
                 Select Output Format
               </label>
               <div className="grid grid-cols-3 gap-2">
-                {[
+                {([
                   { id: "csv", label: "CSV", icon: FileText },
                   { id: "json", label: "JSON", icon: Database },
-                  { id: "excel", label: "EXCEL", icon: Table },
-                ].map((item) => (
+                  { id: "excel", label: "XLSX", icon: Table },
+                ] as const).map((item) => (
                   <button
                     key={item.id}
-                    onClick={() => setFormat(item.id as "csv" | "json" | "excel")}
+                    onClick={() => setFormat(item.id)}
+                    aria-pressed={format === item.id}
                     disabled={isExporting}
                     className={`flex flex-col items-center justify-center gap-2 p-4 rounded-xl border transition-all ${
                       format === item.id
@@ -275,8 +257,25 @@ export function ExportDialog({ isOpen, onClose, type, title }: ExportDialogProps
               </motion.div>
             )}
 
+            {/* Export cost, from the backend's cost headers */}
+            {cost && cost.estimate !== null && (
+              <div
+                data-testid="export-cost"
+                className="p-3 rounded-xl bg-slate-900/50 border border-white/5 text-xs text-white space-y-1"
+              >
+                <p>Export cost: {formatUnits(cost.estimate)} units</p>
+                {cost.remainingBudget !== null && (
+                  <p className="text-muted-foreground">
+                    Budget left: {formatUnits(cost.remainingBudget)}
+                    {cost.totalBudget !== null && ` of ${formatUnits(cost.totalBudget)}`}
+                    {cost.tier && ` (${cost.tier} tier)`}
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* Progress / Status */}
-            {isExporting && (
+            {(isExporting || success) && (
               <div className="space-y-4 pt-2">
                 <div className="flex justify-between items-end mb-1">
                   <span className="text-[10px] font-mono text-accent uppercase tracking-widest animate-pulse">

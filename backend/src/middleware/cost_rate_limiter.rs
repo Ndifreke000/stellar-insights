@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
-use crate::models::cost::{ClientTier, CostConfig, CostHeaders};
+use crate::models::cost::{ClientCostState, ClientTier, CostConfig, CostHeaders};
 use crate::state::AppState;
 
 /// Tracks cost budget per client using in-memory storage.
@@ -19,7 +19,7 @@ use crate::state::AppState;
 #[derive(Clone)]
 pub struct CostRateLimiter {
     /// Per-client cost state: client_key -> (state, last_refresh)
-    client_states: Arc<RwLock<HashMap<String, (crate::models::cost::ClientCostState, i64)>>>,
+    client_states: Arc<RwLock<HashMap<String, (ClientCostState, i64)>>>,
     /// Cost configuration
     config: CostConfig,
     /// Budget refresh interval in seconds
@@ -51,36 +51,34 @@ impl CostRateLimiter {
         }
     }
 
-    /// Get or create client cost state.
-    async fn get_or_create_client_state(
+    /// Run `f` on the stored state for `client_key`, creating it with a full
+    /// budget on first use and refreshing it once the interval has passed.
+    ///
+    /// `f` gets the stored entry itself, not a copy, so changes are kept. Its
+    /// second argument is the Unix time of the last refresh.
+    async fn with_client_state<T>(
         &self,
         client_key: &str,
         tier: ClientTier,
-    ) -> crate::models::cost::ClientCostState {
+        f: impl FnOnce(&mut ClientCostState, i64) -> T,
+    ) -> T {
         let mut states = self.client_states.write().await;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
 
-        // Check if we need to refresh the budget
-        if let Some((state, last_refresh)) = states.get_mut(client_key) {
-            let elapsed = now - *last_refresh;
-            if elapsed >= self.budget_refresh_interval.as_secs() as i64 {
-                // Refresh budget
-                let budget = state.budget(&self.config);
-                state.credit(budget - state.balance);
-                state.last_updated = now;
-                return state.clone();
-            }
-            return state.clone();
+        let (state, last_refresh) = states
+            .entry(client_key.to_string())
+            .or_insert_with(|| (ClientCostState::new(tier.budget(&self.config), tier), now));
+
+        if now - *last_refresh >= self.budget_refresh_interval.as_secs() as i64 {
+            state.balance = state.budget(&self.config);
+            state.last_updated = now;
+            *last_refresh = now;
         }
 
-        // Create new client state with initial budget
-        let budget = tier.budget(&self.config);
-        let state = crate::models::cost::ClientCostState::new(budget, tier);
-        states.insert(client_key.to_string(), (state.clone(), now));
-        state
+        f(state, *last_refresh)
     }
 
     /// Debit cost from client's budget.
@@ -91,9 +89,9 @@ impl CostRateLimiter {
         tier: ClientTier,
         cost: f64,
     ) -> Result<bool, &'static str> {
-        let mut state = self.get_or_create_client_state(client_key, tier).await;
-
-        state.try_debit(cost).map_err(|_| "Failed to debit cost")
+        self.with_client_state(client_key, tier, |state, _| state.try_debit(cost))
+            .await
+            .map_err(|_| "Failed to debit cost")
     }
 
     /// Check if client has sufficient budget for the given cost.
@@ -103,19 +101,29 @@ impl CostRateLimiter {
         tier: ClientTier,
         cost: f64,
     ) -> bool {
-        let state = self.get_or_create_client_state(client_key, tier).await;
-        state.has_sufficient_balance(cost)
+        self.with_client_state(client_key, tier, |state, _| {
+            state.has_sufficient_balance(cost)
+        })
+        .await
     }
 
-    /// Get cost headers for a client.
+    /// Cost headers for a request that has already been debited or refused, so
+    /// `remaining_budget` is the client's current balance.
     pub async fn get_cost_headers(
         &self,
         client_key: &str,
         tier: ClientTier,
         cost_estimate: f64,
     ) -> CostHeaders {
-        let state = self.get_or_create_client_state(client_key, tier).await;
-        CostHeaders::from_state(&state, cost_estimate)
+        let refresh_interval = self.budget_refresh_interval.as_secs() as i64;
+        self.with_client_state(client_key, tier, |state, last_refresh| CostHeaders {
+            cost_estimate,
+            remaining_budget: state.balance,
+            total_budget: state.budget(&self.config),
+            tier: format!("{:?}", state.tier),
+            budget_refresh_at: last_refresh + refresh_interval,
+        })
+        .await
     }
 
     /// Clean up stale client states to prevent memory growth.
@@ -181,6 +189,44 @@ mod tests {
             .await;
         assert!(result.is_ok());
         assert!(!result.unwrap());
+    }
+
+    #[tokio::test]
+    async fn test_debits_add_up_until_budget_is_spent() {
+        let limiter = CostRateLimiter::new();
+        let tier = ClientTier::Anonymous;
+        assert!(limiter.debit("c", tier, 60.0).await.unwrap());
+        assert!(!limiter.debit("c", tier, 60.0).await.unwrap());
+        assert!(!limiter.has_sufficient_budget("c", tier, 41.0).await);
+        assert!(limiter.debit("c", tier, 40.0).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn test_cost_headers_report_current_balance() {
+        let limiter = CostRateLimiter::new();
+        let tier = ClientTier::Anonymous;
+        limiter.debit("c", tier, 2.5).await.unwrap();
+        let headers = limiter.get_cost_headers("c", tier, 2.5).await;
+        assert_eq!(headers.cost_estimate, 2.5);
+        assert_eq!(headers.remaining_budget, 97.5);
+        assert_eq!(headers.total_budget, 100.0);
+
+        // A refused request costs nothing.
+        assert!(!limiter.debit("c", tier, 500.0).await.unwrap());
+        let headers = limiter.get_cost_headers("c", tier, 500.0).await;
+        assert_eq!(headers.remaining_budget, 97.5);
+    }
+
+    #[tokio::test]
+    async fn test_budget_refreshes_once_per_interval() {
+        let limiter = CostRateLimiter::new();
+        let tier = ClientTier::Anonymous;
+        limiter.debit("c", tier, 100.0).await.unwrap();
+        // Pretend the last refresh was more than a day ago.
+        limiter.client_states.write().await.get_mut("c").unwrap().1 -= 25 * 3600;
+
+        assert!(limiter.debit("c", tier, 100.0).await.unwrap());
+        assert!(!limiter.debit("c", tier, 1.0).await.unwrap());
     }
 
     #[tokio::test]
