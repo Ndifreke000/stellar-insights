@@ -136,11 +136,12 @@ pub async fn advance_watermark(
     network: &str,
     cfg: FinalityConfig,
 ) -> Result<Option<DateTime<Utc>>> {
-    let head: Option<i64> = sqlx::query_scalar("SELECT MAX(sequence) FROM ledgers WHERE network = ?")
-        .bind(network)
-        .fetch_one(pool)
-        .await
-        .context("Failed to read ledger head")?;
+    let head: Option<i64> =
+        sqlx::query_scalar("SELECT MAX(sequence) FROM ledgers WHERE network = ?")
+            .bind(network)
+            .fetch_one(pool)
+            .await
+            .context("Failed to read ledger head")?;
     let Some(final_seq) = head.and_then(|h| finalized_sequence(h as u64, cfg)) else {
         return Ok(None);
     };
@@ -444,11 +445,18 @@ mod tests {
     #[tokio::test]
     async fn watermark_unknown_without_enough_ledgers() {
         let pool = pool().await;
-        upsert_ledger(&pool, "mainnet", 1, "h", ts(10, 0)).await.unwrap();
+        upsert_ledger(&pool, "mainnet", 1, "h", ts(10, 0))
+            .await
+            .unwrap();
         let w = advance_watermark(&pool, "mainnet", FinalityConfig { depth_ledgers: 64 })
             .await
             .unwrap();
         assert_eq!(w, None);
-        assert_eq!(load_watermark(&pool, BUCKET_HOURLY, "mainnet").await.unwrap(), None);
+        assert_eq!(
+            load_watermark(&pool, BUCKET_HOURLY, "mainnet")
+                .await
+                .unwrap(),
+            None
+        );
     }
 }

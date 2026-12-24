@@ -292,7 +292,9 @@ impl AggregationService {
         let corridor_metrics = compute_metrics_from_payments(&payments);
         let hourly_metrics = self.group_by_hour_bucket(corridor_metrics, bucket_start);
 
-        self.db.delete_hourly_corridor_metrics_at(bucket_start).await?;
+        self.db
+            .delete_hourly_corridor_metrics_at(bucket_start)
+            .await?;
         self.store_hourly_metrics(hourly_metrics).await?;
         Ok(())
     }
