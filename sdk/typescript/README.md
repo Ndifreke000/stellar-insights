@@ -89,16 +89,12 @@ const ws = new WebSocketManager({
 
 ## Package contents
 
-The published package contains runtime code only. Internal tooling and
-scaffolding modules (for example `npm_publishing_setup.ts`,
-`sdk_unit_tests.ts` and `react_native_compatibility.ts`) are not part of the
-public API and are not exported from the package entry point. They live outside
-`src` and are excluded from the build output.
+The published package contains the `dist/` build output only (`"files": ["dist"]`). `src/` holds runtime code and colocated `*.test.ts` files; testnet integration tests live in `tests/` and binding generation in `scripts/`.
 
 You can verify what will be published with:
 
 ```bash
-npm pack --dry-run
+npm run pack:check
 ```
 
 ## Types

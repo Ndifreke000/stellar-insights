@@ -123,21 +123,21 @@ All admin actions are logged:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `IMPERSONATION_SIMILARITY_THRESHOLD` | 70 | Edit distance similarity threshold (0-100) |
-| `IMPERSONATION_HOMOGLYPH_ENABLED` | true | Enable homoglyph detection |
-| `IMPERSONATION_CANONICAL_ISSUERS_PATH` | (none) | Path to custom canonical issuer YAML file |
+| `ASSET_ALLOWLIST_PATH` | (none) | Path to a JSON canonical-issuer allowlist loaded at startup and added to the built-in defaults. An invalid file fails startup; a missing file is logged and skipped |
+
+The edit-distance similarity threshold (70) and homoglyph detection are built in (`EditDistance::new()`, `HomoglyphDetector` in `backend/src/services/asset_impersonation_detector.rs`) and are not configurable through the environment.
 
 ### Custom Canonical Issuers
 
-Add custom canonical issuers via admin API or YAML config:
+Add canonical issuers via the admin API or the `ASSET_ALLOWLIST_PATH` file:
 
-```yaml
-# canonical_issuers.yaml
-USDC:
-  - GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN
-  - GXYZ... # Custom issuer
-EURC:
-  - GDQO4YMT4JRVNQS4KGEc6ZbB5qPfB3Q5X7V7V7V7V7V7
+```json
+{
+  "version": 1,
+  "entries": [
+    { "code": "USDC", "issuer": "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN", "home_domain": "centre.io", "note": "Circle" }
+  ]
+}
 ```
 
 ## Testing
@@ -168,7 +168,7 @@ The system includes several safeguards against false positives:
 2. **Admin override capability** - False positives can be corrected
 3. **Audit trail** - All overrides are logged for review
 4. **Progressive risk levels** - Allows for nuanced decision making
-5. **Configurable thresholds** - Can be adjusted based on deployment needs
+5. **Configurable allowlist** - Canonical issuers can be extended per deployment
 
 ## Integration with Corridor Data
 

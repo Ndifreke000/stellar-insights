@@ -2,6 +2,7 @@
 
 **GitHub Issue**: [#2852](https://github.com/Ndifreke000/stellar-insights/issues/2852)
 **Related**: [TWO_FACTOR_AUTHENTICATION.md](./TWO_FACTOR_AUTHENTICATION.md), [2FA_RECOVERY_CODES_AND_RATE_LIMITING.md](./2FA_RECOVERY_CODES_AND_RATE_LIMITING.md) (#2582), [ADMIN_2FA_AND_IP_ALLOWLIST.md](./ADMIN_2FA_AND_IP_ALLOWLIST.md) (#2584)
+**Status**: proposed, not implemented. TOTP is still the only second factor; there is no WebAuthn code or migration yet.
 
 ---
 

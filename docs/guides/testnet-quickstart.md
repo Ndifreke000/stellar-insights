@@ -2,7 +2,7 @@
 
 This guide describes how to connect the entire PayRaider stack (backend, frontend, mobile, contracts, and SDK examples) to the Stellar Testnet.
 
-> Verified against a real, start-to-finish testnet deployment (fresh keypair → Friendbot funding → all 9 contracts deployed via `scripts/deploy-contracts-testnet.sh`, IDs recorded in [`contracts/.env.testnet`](../../contracts/.env.testnet)). The steps and gotchas below reflect what actually happened, not just what was expected to work.
+> Verified against a real, start-to-finish testnet deployment (fresh keypair → Friendbot funding → all 9 contracts deployed via `scripts/deploy-contracts-testnet.sh`, IDs recorded in [`contracts/.env.testnet`](../contracts/.env.testnet)). The steps and gotchas below reflect what actually happened, not just what was expected to work.
 
 ## Prerequisites
 
@@ -11,7 +11,6 @@ This guide describes how to connect the entire PayRaider stack (backend, fronten
    ```bash
    rustup target add wasm32v1-none
    ```
-   (CI does the same — see [`.github/workflows/contract-fuzzing.yml`](../../.github/workflows/contract-fuzzing.yml), which passes `targets: wasm32v1-none` to the toolchain action.)
 
 2. **Stellar CLI.**
    ```bash
@@ -190,10 +189,11 @@ To run SDK examples pointing to the testnet:
 
 ## Continuous integration
 
-[`.github/workflows/deploy-testnet.yml`](../../.github/workflows/deploy-testnet.yml) runs on every push to `main` touching `backend/**`, `k8s/**`, or the workflow file itself (and via manual `workflow_dispatch`). Its test step runs:
+There is currently no testnet deploy workflow: `deploy-testnet.yml` was removed (see [REMOVED_CI_WORKFLOWS.md](../operations/REMOVED_CI_WORKFLOWS.md)). Contract deployment is the manual `scripts/deploy-contracts-testnet.sh` flow above, and no CI job redeploys contracts.
+
+To run the backend SEP integration tests locally against testnet config, enable the feature that gates them:
+
 ```bash
+cd backend
 cargo test --features sep-integration
 ```
-**Not** `--all-features`. `legacy_sep10_tests` gates `backend/tests/sep10_test.rs`, which targets a pre-consolidation crate layout (`stellar_base`/`stellar_analytics`) that no longer exists in this repo and hasn't compiled for some time — `--all-features` will fail the build. If you're running backend tests locally against testnet config, match CI and use `--features sep-integration` rather than `--all-features`.
-
-Note this pipeline only builds/deploys the **backend service** (Docker image → the `k8s/overlays/testnet` Kustomize overlay, applied via `kubectl`); it does not touch the Soroban contracts. Contract deployment is the separate, manual `scripts/deploy-contracts-testnet.sh` flow described above — there's no CI job that redeploys contracts automatically.

@@ -3,6 +3,7 @@
 **GitHub Issue**: [#2840](https://github.com/Ndifreke000/stellar-insights/issues/2840)  
 **Estimated size**: L — 1–2 weeks for someone familiar with the SDK transport layer.  
 **Difficulty**: Hard.
+**Status**: proposed, not implemented. Retry, deduplication and cancellation are still separate modules (`retry_with_backoff.ts`, `request_deduplication.ts`, `request_cancellation.ts`); `src/middleware/` does not exist yet.
 
 ---
 

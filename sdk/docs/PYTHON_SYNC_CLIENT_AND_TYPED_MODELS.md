@@ -3,6 +3,7 @@
 **GitHub Issue**: [#2842](https://github.com/Ndifreke000/stellar-insights/issues/2842)  
 **Difficulty**: Hard  
 **Estimated size**: L — 1–2 weeks for someone familiar with the stack.
+**Status**: proposed, not implemented. `payraider/http.py` is still async-only (`httpx.AsyncClient`) and `types.py` is hand-written.
 
 ---
 

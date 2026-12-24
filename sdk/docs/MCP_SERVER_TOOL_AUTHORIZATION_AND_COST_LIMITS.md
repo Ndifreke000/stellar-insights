@@ -2,6 +2,7 @@
 
 **GitHub Issue**: [#2843](https://github.com/Ndifreke000/stellar-insights/issues/2843)  
 **Estimated size**: L — 1–2 weeks for someone familiar with the MCP SDK and the PayRaider backend.
+**Status**: proposed, not implemented. `sdk/mcp-server/src/server.ts` still registers every tool in `READ_ONLY_TOOLS` with no per-tool scopes or budgets, and none of the `PAYRAIDER_MCP_*` variables below exist yet.
 
 ---
 

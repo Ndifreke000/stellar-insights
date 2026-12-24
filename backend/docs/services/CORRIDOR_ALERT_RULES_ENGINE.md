@@ -2,6 +2,7 @@
 
 **GitHub Issue**: [#2855](https://github.com/Ndifreke000/stellar-insights/issues/2855)
 **Related**: [SLOs_AND_ALERTING.md](../../../docs/observability/SLOs_AND_ALERTING.md)
+**Status**: proposed, not implemented. Alerts are still the fixed per-metric checks in `backend/src/alerts.rs`; `backend/src/alert_rules/` and the rule schema do not exist yet.
 
 ---
 

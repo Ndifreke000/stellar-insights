@@ -3,6 +3,7 @@
 **Issue:** [#2838](https://github.com/Ndifreke000/stellar-insights/issues/2838)  
 **Difficulty:** Hard  
 **Estimated size:** L — roughly 1–2 weeks  
+**Status**: proposed, not implemented. There is no server-side downsampling or chart render benchmark yet.
 
 ---
 
