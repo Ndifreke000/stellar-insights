@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { ErrorState } from "@/components/ui/states";
 import { useQueryClient } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
 import { ScrollText, Plus } from "lucide-react";
@@ -57,7 +58,7 @@ export default function GovernancePage() {
 
   if (loading) {
     return (
-      <div className="space-y-8 animate-in fade-in duration-500">
+      <div className="space-y-8 animate-in fade-in duration-500" role="status" aria-busy="true" aria-label="Loading proposals">
         {/* Header skeleton */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border/50 pb-6">
           <div className="space-y-2">
@@ -105,9 +106,12 @@ export default function GovernancePage() {
   if (error) {
     return (
       <div className="flex h-[80vh] items-center justify-center">
-        <div className="px-6 py-4 glass border-red-500/50 text-red-500 font-mono text-sm uppercase tracking-widest">
-          Governance Error: {error}
-        </div>
+        <ErrorState
+          title="Governance unavailable"
+          message={error}
+          onRetry={() => void proposalsQuery.refetch()}
+          className="max-w-lg"
+        />
       </div>
     );
   }

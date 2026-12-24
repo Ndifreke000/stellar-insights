@@ -178,6 +178,8 @@ export const NotificationHistory: React.FC<NotificationHistoryProps> = ({ isOpen
                 )}
               </div>
               <button
+                type="button"
+                aria-label="Close notification history"
                 onClick={onClose}
                 className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors"
               >
@@ -305,6 +307,8 @@ export const NotificationHistory: React.FC<NotificationHistoryProps> = ({ isOpen
                                       {PRIORITY_BADGES[notification.priority].label}
                                     </span>
                                     <button
+                                      type="button"
+                                      aria-label="Delete notification"
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         clearNotification(notification.id);

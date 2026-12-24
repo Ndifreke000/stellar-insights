@@ -3,12 +3,19 @@ import { use, Suspense } from "react";
 import { getAddressValidationError } from "@/lib/address";
 import { AnchorHeader } from "@/components/anchors/AnchorHeader";
 import { AssetPortfolio } from "@/components/anchors/AssetPortfolio";
-import { ReliabilityTrend } from "@/components/charts/ReliabilityTrend";
 import { AlertCircle, Clock, RefreshCw, XCircle } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import { BackButton } from "@/components/ui/BackButton";
 import { useAnchorDetail } from "@/lib/react-query/queries";
 import { sanitizeText } from "@/lib/sanitize";
+import dynamic from "next/dynamic";
+import { SkeletonChart } from "@/components/ui/Skeleton";
+
+// recharts-based charts load as their own chunks (route-level code splitting).
+const ReliabilityTrend = dynamic(
+  () => import("@/components/charts/ReliabilityTrend").then((m) => m.ReliabilityTrend),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
 
 function AnchorDetailPageContent({
   params,

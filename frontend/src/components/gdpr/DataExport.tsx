@@ -136,6 +136,8 @@ export function DataExport({ onClose }: DataExportProps) {
         </h2>
         {onClose && (
           <button
+            type="button"
+            aria-label="Close"
             onClick={onClose}
             className="text-muted-foreground hover:text-gray-700 dark:text-muted-foreground dark:hover:text-gray-200"
           >

@@ -102,10 +102,12 @@ export const NotificationPreferences: React.FC<NotificationPreferencesProps> = (
               </h2>
             </div>
             <button
+              type="button"
+              aria-label="Close notification preferences"
               onClick={onClose}
               className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors"
             >
-              ×
+              <span aria-hidden="true">×</span>
             </button>
           </div>
         </div>
@@ -129,6 +131,10 @@ export const NotificationPreferences: React.FC<NotificationPreferencesProps> = (
                   </p>
                 </div>
                 <button
+                  type="button"
+                  role="switch"
+                  aria-checked={localPreferences.enabled}
+                  aria-label="Enable Notifications"
                   onClick={() => handlePreferenceChange('enabled', !localPreferences.enabled)}
                   className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
                     localPreferences.enabled ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
@@ -152,6 +158,10 @@ export const NotificationPreferences: React.FC<NotificationPreferencesProps> = (
                   </p>
                 </div>
                 <button
+                  type="button"
+                  role="switch"
+                  aria-checked={localPreferences.showOnDesktop}
+                  aria-label="Desktop Notifications"
                   onClick={() => handlePreferenceChange('showOnDesktop', !localPreferences.showOnDesktop)}
                   className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
                     localPreferences.showOnDesktop ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
@@ -175,6 +185,10 @@ export const NotificationPreferences: React.FC<NotificationPreferencesProps> = (
                   </p>
                 </div>
                 <button
+                  type="button"
+                  role="switch"
+                  aria-checked={localPreferences.autoHide}
+                  aria-label="Auto Hide"
                   onClick={() => handlePreferenceChange('autoHide', !localPreferences.autoHide)}
                   className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
                     localPreferences.autoHide ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
@@ -228,6 +242,10 @@ export const NotificationPreferences: React.FC<NotificationPreferencesProps> = (
                   </p>
                 </div>
                 <button
+                  type="button"
+                  role="switch"
+                  aria-checked={localPreferences.sound.enabled}
+                  aria-label="Enable Sound"
                   onClick={() => handleSoundChange('enabled', !localPreferences.sound.enabled)}
                   className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
                     localPreferences.sound.enabled ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'
@@ -312,6 +330,10 @@ export const NotificationPreferences: React.FC<NotificationPreferencesProps> = (
                     </p>
                   </div>
                   <button
+                    type="button"
+                    role="switch"
+                    aria-checked={enabled}
+                    aria-label={`${category} notifications`}
                     onClick={() => handleCategoryChange(category as keyof NotificationPreferencesType['categories'], !enabled)}
                     className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
                       enabled ? 'bg-blue-600' : 'bg-gray-200 dark:bg-gray-700'

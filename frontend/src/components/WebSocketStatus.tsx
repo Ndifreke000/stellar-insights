@@ -97,7 +97,7 @@ export function WebSocketStatus({
   };
 
   return (
-    <div className={`flex items-center space-x-2 ${className}`}>
+    <div className={`flex items-center space-x-2 ${className}`} role="status" aria-live="polite">
       <div className={`flex items-center space-x-1 px-2 py-1 rounded-full text-xs font-medium ${getStatusColor()}`}>
         {getStatusIcon()}
         <span>{getStatusText()}</span>

@@ -10,7 +10,6 @@ import {
   ChevronRight,
   BadgeCheck,
 } from "lucide-react";
-import { TrustlineGrowthChart } from "@/components/charts/TrustlineGrowthChart";
 import {
   TrustlineStat,
   TrustlineSnapshot,
@@ -22,6 +21,14 @@ import {
   fetchTrustlineCohorts,
 } from "@/lib/trustline-api";
 import { logger } from "@/lib/logger";
+import dynamic from "next/dynamic";
+import { SkeletonChart } from "@/components/ui/Skeleton";
+
+// recharts-based charts load as their own chunks (route-level code splitting).
+const TrustlineGrowthChart = dynamic(
+  () => import("@/components/charts/TrustlineGrowthChart").then((m) => m.TrustlineGrowthChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
 
 export default function TrustlinesPage() {
   const [stats, setStats] = useState<TrustlineMetrics | null>(null);

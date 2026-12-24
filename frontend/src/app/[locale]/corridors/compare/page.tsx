@@ -246,6 +246,8 @@ function ComparisonContent() {
                 {id}
               </span>
               <button
+                type="button"
+                aria-label="Remove corridor from comparison"
                 onClick={() => handleRemoveCorridor(id)}
                 className="text-blue-500 hover:text-blue-700 dark:hover:text-blue-400"
               >
