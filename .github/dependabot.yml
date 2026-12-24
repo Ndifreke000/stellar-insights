@@ -1,3 +1,6 @@
+# Dependency-update tool for this repo: Dependabot (only). Do not add Renovate.
+# GitHub Actions are pinned to commit SHAs and Docker base images to digests;
+# Dependabot bumps both the SHA/digest and the tag comment.
 version: 2
 updates:
   # Backend Rust dependencies
@@ -117,6 +120,34 @@ updates:
       - "dependencies"
       - "python"
       - "sdk"
+
+  # Repo-root tooling (Playwright acceptance tests, commitlint)
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "javascript"
+
+  # Docker base images (digest-pinned)
+  - package-ecosystem: "docker"
+    directories:
+      - "/backend"
+      - "/sdk/mcp-server"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels:
+      - "dependencies"
+      - "docker"
+    ignore:
+      # Node is unified on the 22 LTS line across CI, .nvmrc, engines and the
+      # images. Move all of them together, not via a lone Dependabot PR.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
 
   # GitHub Actions
   - package-ecosystem: "github-actions"

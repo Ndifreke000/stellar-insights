@@ -5,7 +5,7 @@
 #
 #   docker build -f sdk/mcp-server/Dockerfile -t payraider-mcp sdk
 #
-FROM node:22-alpine AS build
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS build
 WORKDIR /work
 
 # The server depends on the SDK through a file: link, so build it first.
@@ -19,7 +19,7 @@ RUN cd mcp-server && npm ci
 COPY mcp-server ./mcp-server
 RUN cd mcp-server && npm run build:bundle
 
-FROM node:22-alpine
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 ENV NODE_ENV=production \
     PAYRAIDER_MCP_TRANSPORT=http \
     HOST=0.0.0.0 \
