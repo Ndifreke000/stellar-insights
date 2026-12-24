@@ -60,4 +60,4 @@ claude --plugin-dir ../../plugins/payraider
 ```
 
 Hosting the server for several apps, and REST or SDK integration without
-Claude, are covered in [`docs/PLUGIN.md`](../../docs/PLUGIN.md).
+Claude, are covered in [`docs/guides/PLUGIN.md`](../../docs/guides/PLUGIN.md).
