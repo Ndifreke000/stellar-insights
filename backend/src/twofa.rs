@@ -107,14 +107,12 @@ impl TwoFAService {
 
     /// Generate TOTP secret and return otpauth URI for QR code + raw secret
     pub fn generate_totp_secret(&self, _user_id: &str, username: &str) -> Result<(String, String)> {
-        use base32::{encode, Alphabet};
-
         // 160 bits from the CSPRNG, the secret size RFC 4226 recommends. A
         // UUID v4 was used before, which is 16 bytes with only 122 random
         // bits.
         let mut secret_bytes = [0u8; 20];
         rand::rng().fill_bytes(&mut secret_bytes);
-        let secret_base32 = encode(Alphabet::Rfc4648 { padding: false }, &secret_bytes);
+        let secret_base32 = base32::RFC4648_NOPAD.encode(&secret_bytes);
 
         // Generate otpauth URI for QR code
         let otpauth_uri = format!(
@@ -239,9 +237,7 @@ impl TwoFAService {
             return Ok(false);
         };
 
-        let Some(secret_bytes) =
-            base32::decode(base32::Alphabet::Rfc4648 { padding: false }, &secret_base32)
-        else {
+        let Ok(secret_bytes) = base32::RFC4648_NOPAD.decode(&secret_base32) else {
             return Ok(false);
         };
 

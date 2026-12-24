@@ -903,8 +903,7 @@ mod pending_2fa_tests {
 
         // The correct TOTP code, computed independently the same way
         // twofa.rs's own RFC 6238 tests do, must complete the login.
-        let secret_bytes =
-            base32::decode(base32::Alphabet::Rfc4648 { padding: false }, &secret).unwrap();
+        let secret_bytes = base32::RFC4648_NOPAD.decode(&secret).unwrap();
         let step = (Utc::now().timestamp().max(0) as u64) / 30;
         let code = crate::twofa::totp_code_for_step(&secret_bytes, step);
 
