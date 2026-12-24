@@ -56,6 +56,6 @@ benchmarks/baseline.json
 /public/fallback-*.js
 /public/fallback-*.js.map
 
-# npm/pnpm audit output written by update-dependencies scripts
+# npm/pnpm audit output
 audit-report.json
 pnpm-audit-report.json
