@@ -29,8 +29,9 @@ realistic local data via `backend/seed_data.sh`.
 
 ## Commit conventions
 
-Commit messages are linted with [commitlint](https://commitlint.js.org/)
-against [Conventional Commits](https://www.conventionalcommits.org/):
+Use [Conventional Commits](https://www.conventionalcommits.org/). The repo ships
+a [commitlint](https://commitlint.js.org/) config (`commitlint.config.js`), but
+the CI commitlint workflow was removed, so it is not enforced on PRs:
 
 ```
 <type>(<optional scope>): <description>
@@ -64,18 +65,6 @@ Participation in this project is governed by our
 
 Use [GitHub Discussions](https://github.com/Ndifreke000/stellar-insights/discussions)
 for questions, and GitHub Issues for bugs and feature requests.
-## Opening a pull request
-
-- Keep PRs focused — one logical change per PR is easier to review than a
-  large bundle of unrelated fixes.
-- Reference the issue(s) your PR resolves with `Closes #123` in the
-  description so they close automatically on merge.
-- Run the relevant checks locally before pushing (`cargo clippy`, `cargo
-  test`, `pnpm lint`, `pnpm build`) — CI runs the same checks and will block
-  merge on failures.
-- New migrations need a corresponding `.down.sql` rollback file (see
-  [`backend/docs/data/DATABASE_MIGRATIONS.md`](backend/docs/data/DATABASE_MIGRATIONS.md)).
-
 ## Database migrations
 
 ### Overview
@@ -97,11 +86,11 @@ These changes are safe to apply during rolling deployments:
 
 **Example:**
 ```sql
--- migrations/061_add_trust_score.sql
+-- backend/migrations/066_add_trust_score.sql
 -- contract-phase: none (expansion is always safe)
 
-ALTER TABLE anchors ADD COLUMN trust_score REAL DEFAULT 0;
-CREATE INDEX idx_anchors_trust_score ON anchors(trust_score);
+ALTER TABLE anchors ADD COLUMN trust_score REAL DEFAULT 0.0;
+CREATE INDEX IF NOT EXISTS idx_anchors_trust_score ON anchors(trust_score);
 ```
 
 #### Contract Phase (Requires Marker)
@@ -117,7 +106,7 @@ These changes are **destructive** and require a `contract-phase:` marker:
 
 **Example:**
 ```sql
--- migrations/062_remove_legacy_trust_score.sql
+-- backend/migrations/NNN_remove_legacy_trust_score.sql (illustrative)
 -- contract-phase: after all pods are upgraded to v1.2.0
 
 -- Remove legacy trust score column after all pods use trust_score
@@ -177,7 +166,7 @@ cd backend
    - New code must handle missing columns gracefully
 
 4. **Rollback planning**
-   - Each migration has a `.down.sql` file
+   - New migrations need a `.down.sql` file (many older migrations have none)
    - Test rollback in staging before production
 
 ### CI/CD Integration
@@ -186,5 +175,6 @@ See `.github/workflows/migration-safety.yml` for the migration safety pipeline.
 
 ### Examples
 
-See `backend/migrations/061_add_trust_score.sql` and
-`backend/migrations/062_remove_legacy_trust_score.sql` for complete examples.
+See `backend/migrations/066_add_trust_score.sql` (expand phase) and
+`backend/migrations/061_create_job_runs.down.sql` (a destructive rollback with a
+`contract-phase:` marker) for real examples.

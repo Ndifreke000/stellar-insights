@@ -92,33 +92,28 @@ The cache lives in memory per client, so mainnet and testnet providers never
 share results. It uses no browser- or Node-only APIs and works in React
 Native.
 
-## Server rendering & Suspense
+## Server rendering
 
 The hooks are SSR-safe: they never read `window`/`document` during render and
 do not start fetching until after mount, so server and client render the same
-initial markup (no hydration warnings).
+initial markup (no hydration warnings). On the first client render they return
+`isLoading: true` and fetch in an effect.
 
-### Next.js App Router
+### Hydrating `useCorridor` from server-fetched data
 
-Wrap the provider in a `<Suspense>` boundary and opt into Suspense mode with
-`suspense`. In Suspense mode a hook suspends while its first request is in
-flight, so the nearest `<Suspense>` fallback is shown instead of an
-`isLoading` branch:
+Fetch on the server and pass the result to the hook as `initialData`. The hook
+renders that data on the first pass and does not fetch until `refetch()` is
+called (set `hydrate: false` to fetch anyway):
 
 ```tsx
 // app/corridors/page.tsx (server component)
-import { Suspense } from "react";
-import { PayRaiderProvider } from "@payraider/react";
+import { PayRaider } from "@payraider/sdk";
 import { CorridorDetail } from "./CorridorDetail";
 
-export default function Page() {
-  return (
-    <PayRaiderProvider network="mainnet" suspense>
-      <Suspense fallback={<p>Loading corridor…</p>}>
-        <CorridorDetail />
-      </Suspense>
-    </PayRaiderProvider>
-  );
+export default async function Page() {
+  const client = new PayRaider({ baseUrl: process.env.PAYRAIDER_API_URL });
+  const corridor = await client.corridors.get("USDC", "BRL");
+  return <CorridorDetail initial={corridor} />;
 }
 ```
 
@@ -126,56 +121,36 @@ export default function Page() {
 // app/corridors/CorridorDetail.tsx (client component)
 "use client";
 
-import { useCorridor } from "@payraider/react";
+import { PayRaiderProvider, useCorridor } from "@payraider/react";
 
-export function CorridorDetail() {
-  const { data, error } = useCorridor("USDC", "BRL");
+function Detail({ initial }) {
+  const { data, error } = useCorridor("USDC", "BRL", { initialData: initial });
   if (error) return <p>Could not load corridor.</p>;
   return <p>{data?.success_rate}</p>;
 }
-```
 
-Without `suspense`, the hooks keep their default behaviour: they return
-`isLoading: true` on the first client render and fetch in an effect.
-
-### Hydrating from server-fetched data
-
-Fetch on the server and pass the result to the provider as `initialData`.
-Hooks whose key matches an entry render that data on the first pass on both
-server and client, so no request is made and no loading state flashes:
-
-```tsx
-// app/corridors/page.tsx (server component)
-import { PayRaider } from "@payraider/sdk";
-import { PayRaiderProvider } from "@payraider/react";
-import { CorridorDetail } from "./CorridorDetail";
-
-export default async function Page() {
-  const client = new PayRaider({ baseUrl: process.env.PAYRAIDER_API_URL });
-  const corridor = await client.getCorridor("USDC", "BRL");
-
+export function CorridorDetail({ initial }) {
   return (
-    <PayRaiderProvider
-      client={client}
-      initialData={{ corridors: { "USDC:BRL": corridor } }}
-    >
-      <CorridorDetail />
+    <PayRaiderProvider network="mainnet">
+      <Detail initial={initial} />
     </PayRaiderProvider>
   );
 }
 ```
 
-`initialData` is keyed by hook (`corridors`, `corridor`, `preflight`) and then
-by the hook's cache key. Entries are treated as fresh for `staleTime`, after
-which they revalidate in the background like any other cached value.
+`PayRaiderProvider` also accepts a JSON-serialisable `dehydratedState`
+(`{ entries: Record<string, unknown> }`) and stores it in a hydration cache,
+but the published hooks do not read from it yet. Suspense mode, an RSC-safe
+`@payraider/react/server` entry point and prefetch helpers are designed in
+[`sdk/docs/REACT_SSR_SUSPENSE.md`](../docs/REACT_SSR_SUSPENSE.md) and are not
+exported yet.
 
 ### Per-request cache warning
 
-The cache is in memory **per client instance**. Never create a single
-`PayRaider` client (or provider) at module scope in a server component: it
-would be shared by every request and leak one user's data into another's
-render. Construct the client inside the server component (or a request-scoped
-helper) as shown above, and pass it down to the provider.
+Never create a single `PayRaider` client (or provider) at module scope in a
+server component: it would be shared by every request and could leak one
+user's data into another's render. Construct the client inside the server
+component (or a request-scoped helper).
 
 ## Components
 

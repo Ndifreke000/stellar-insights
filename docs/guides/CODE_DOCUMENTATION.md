@@ -101,7 +101,6 @@ payraider/
 | `backup.rs` | Database backup |
 | `monitor.rs` | System monitoring |
 | `multi_network.rs` | Multi-network support |
-| `ml.rs` | Machine learning anomaly detection |
 | `shutdown.rs` | Graceful shutdown |
 
 ### Key Capabilities

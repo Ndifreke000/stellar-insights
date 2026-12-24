@@ -1,6 +1,6 @@
 # React SDK: Suspense-ready hooks with SSR hydration
 
-> Design doc for issue **#2844** (implemented under **#3088**). Status: **implemented**.
+> Design doc for issue **#2844**. Status: **partially implemented**. What exists today: `useCorridor` accepts `initialData` / `initialError` / `hydrate` and skips the first fetch when hydrated; `PayRaiderProvider` accepts a `dehydratedState` prop that the hooks do not read yet; `useCorridorSuspense` exists in `hooks/useCorridor.ts` but is not exported. Not implemented: the generic `QueryCache`, `src/server.ts` (`@payraider/react/server`), `useSuspense*` hooks for corridors/preflight, and the `./server` package export.
 
 ## Problem
 
@@ -10,14 +10,11 @@
 
 | File | Behaviour |
 | --- | --- |
-| [`sdk/react/src/PayRaiderProvider.tsx`](../react/src/PayRaiderProvider.tsx) | Client context (`"use client"`) that holds one `PayRaider` client and one `QueryCache`. Accepts an optional `initialState` (from `dehydrate`) so the first client render already has server-fetched data. |
-| [`sdk/react/src/hooks/useCorridor.ts`](../react/src/hooks/useCorridor.ts), [`useCorridors.ts`](../react/src/hooks/useCorridors.ts) | Built on the shared `QueryCache` via `useSyncExternalStore`, with request dedupe and a server snapshot that reads hydrated data. `isLoading` is `false` when hydrated data is present. |
-| [`sdk/react/src/hooks/usePreflight.ts`](../react/src/hooks/usePreflight.ts) | Uses the same generic cache. `clearPreflightCache` and `preflightKey` remain exported for backward compatibility. |
-| [`sdk/react/src/hooks/useSuspense*.ts`](../react/src/hooks/) | `useSuspenseCorridor`, `useSuspenseCorridors`, `useSuspensePreflight`: throw the in-flight promise while there is no data, return `data: T` (never `null`), and throw errors to the nearest error boundary. |
-| [`sdk/react/src/server.ts`](../react/src/server.ts) | RSC-safe entry point (`@payraider/react/server`): `createServerCache`, `prefetchCorridor`, `prefetchCorridors`, `prefetchPreflight`, `prefetchQuery`, `dehydrate`. No React client APIs. |
-| [`sdk/typescript/src/websocket-manager.ts`](../typescript/src/websocket-manager.ts) | Ref-counted WebSocket connections keyed by `rpcUrl + network`, used by `useCorridorSubscription` / `useRealtime`. |
-
-The cache is generic and serialisable, and every hook is built on top of it.
+| [`sdk/react/src/PayRaiderProvider.tsx`](../react/src/PayRaiderProvider.tsx) | Client context (`"use client"`) holding one `PayRaider` client. Accepts an optional `dehydratedState` and exposes it through an internal hydration cache (`usePayRaiderHydration`, not exported from the package). |
+| [`sdk/react/src/hooks/useCorridor.ts`](../react/src/hooks/useCorridor.ts) | `useState` + effect fetch. Hydrates from `initialData` / `initialError`. Also contains an unexported `useCorridorSuspense` with its own module-level promise cache. |
+| [`sdk/react/src/hooks/useCorridors.ts`](../react/src/hooks/useCorridors.ts) | `useState` + effect fetch, no hydration. |
+| [`sdk/react/src/hooks/usePreflight.ts`](../react/src/hooks/usePreflight.ts) | Per-client in-memory cache with `staleTime`, request dedupe, `clearPreflightCache` and `preflightKey`. |
+| [`sdk/typescript/src/websocket-manager.ts`](../typescript/src/websocket-manager.ts) | Ref-counted WebSocket connections in the core SDK; the React hooks do not use them yet. |
 
 ## Design
 

@@ -268,8 +268,10 @@ a reference model and checks after every step: exactly one admin; a revoked
 submitter can never submit; while paused, snapshot state never changes; and
 every call's outcome matches the model. Found a failure? Its seed is printed —
 add it to `REGRESSION_SEEDS`. Budget is set with `RBAC_FUZZ_CASES` /
-`RBAC_FUZZ_STEPS`; CI runs a larger, time-boxed pass in
-`.github/workflows/contract-fuzzing.yml`.
+`RBAC_FUZZ_STEPS`. The CI fuzzing workflow (`contract-fuzzing.yml`) was
+removed after it kept hitting its timeout (see
+[`docs/operations/REMOVED_CI_WORKFLOWS.md`](../../docs/operations/REMOVED_CI_WORKFLOWS.md)),
+so run larger passes locally.
 
 To keep the single-admin invariant, `Role::Admin` now only moves through
 `set_admin` / `set_admin_by_governance`.

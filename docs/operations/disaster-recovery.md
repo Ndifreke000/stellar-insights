@@ -666,7 +666,7 @@ Do NOT perform changes during:
 
 - [Backup System](backup-system.md) - Backup strategy and retention
 - [Terraform Infrastructure](../../terraform/README.md) - Infrastructure code and provisioning
-- [CI/CD Optimization](../CI_CD_OPTIMIZATION.md) - Automated deployment pipeline
+- [CI/CD Optimization](../archive/CI_CD_OPTIMIZATION.md) - Automated deployment pipeline (archived)
 - [AWS Well-Architected Framework](https://aws.amazon.com/architecture/well-architected/)
 - [AWS Disaster Recovery Solutions](https://aws.amazon.com/disaster-recovery/)
 

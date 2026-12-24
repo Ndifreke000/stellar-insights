@@ -9,19 +9,9 @@ Fixing the rustdoc examples in `client.rs` made `cargo test --all-features` pass
 it did **not** prove the integration works against a live Vault. Run the checks
 below before relying on the Vault path in a release.
 
-## 1. Confirm the Vault workflows ran green
+## 1. CI coverage
 
-```bash
-gh run list --workflow=vault-deploy.yml --limit 5
-gh run list --workflow=vault-deploy-approle.yml --limit 5
-```
-
-Both must show a recent `success` on `main`. If the most recent run predates the
-last change under `backend/src/vault/`, re-run them before shipping:
-
-```bash
-gh workflow run vault-deploy.yml
-```
+There is no Vault workflow in CI: `vault-deploy.yml` and `vault-deploy-approle.yml` were removed after failing on `main` (see [REMOVED_CI_WORKFLOWS.md](../REMOVED_CI_WORKFLOWS.md)). The checks below are the only verification of the Vault path; run them by hand.
 
 ## 2. Credential modes
 
@@ -84,7 +74,6 @@ expire. Confirm the lease count above drops after a clean shutdown.
 
 ## Checklist
 
-- [ ] `vault-deploy.yml` and `vault-deploy-approle.yml` green on `main`
 - [ ] Dev startup with Vault unset succeeds via `DATABASE_URL` fallback
 - [ ] Vault unreachable produces a clear error, not a hang or panic
 - [ ] Lease renewal observed across ≥3 cycles before TTL expiry

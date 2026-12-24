@@ -109,7 +109,7 @@ EOF
 chmod +x .git/hooks/pre-push
 ```
 
-The `--tracked` half also runs in CI (`.github/workflows/credential-scan.yml`).
+The `--tracked` half also runs in CI (the `tracked-credentials` job in `.github/workflows/secret-scanning.yml`).
 The `--remotes` half **cannot** run in CI — remotes are local state, and CI
 checks out a fresh clone with its own remote. That check is only meaningful on
 a developer machine, which is exactly why the original exposure went unnoticed.

@@ -472,9 +472,9 @@ kubectl rollout status deployment/payraider-backend -n payraider
 
 ## Support and Documentation
 
-- **Architecture Decisions**: See `docs/architecture.md`
-- **Container Images**: Built from `Dockerfile` in project root
-- **CI/CD Integration**: `.github/workflows/deploy-k8s.yaml`
+- **Architecture Decisions**: See [`docs/adr/`](../docs/adr/) and [`docs/architecture/`](../docs/architecture/)
+- **Container Images**: Built from `backend/Dockerfile`
+- **CI/CD Integration**: no workflow applies these manifests; `.github/workflows/deploy.yml` deploys the backend (blue-green) and `deploy-mainnet.yml` handles mainnet releases
 - **Terraform IaC**: `terraform/` directory (optional infrastructure provisioning)
 
 ## FAQ

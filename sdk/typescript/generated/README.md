@@ -18,5 +18,7 @@ See `scripts/generate-bindings.sh --help` for all options.
 
 ## CI
 
-Bindings are regenerated automatically in CI whenever contract source files change.
-See `.github/workflows/sdk-bindings.yml`.
+Bindings are not regenerated in CI: `sdk-bindings.yml` was removed because the
+runner could not install `stellar-cli` (see
+[`docs/operations/REMOVED_CI_WORKFLOWS.md`](../../../docs/operations/REMOVED_CI_WORKFLOWS.md)).
+Regenerate them locally after contract changes.

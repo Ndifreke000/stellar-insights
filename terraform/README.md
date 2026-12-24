@@ -7,9 +7,8 @@
 > This directory targets a larger multi-AZ AWS architecture that was never
 > actually provisioned for this project. It's kept, undeleted, as a
 > reference for if/when that scale-out actually happens — see issue #2650.
-> `terraform-validate.yml` was changed to `workflow_dispatch`-only for the
-> same reason (it ran on every push/PR to `terraform/**`, work that nothing
-> here currently depends on).
+> There is no Terraform workflow in CI: `terraform-validate.yml` was removed
+> (see [`docs/operations/REMOVED_CI_WORKFLOWS.md`](../docs/operations/REMOVED_CI_WORKFLOWS.md)).
 
 This directory contains Terraform modules and configurations for provisioning and managing the PayRaider infrastructure on AWS.
 
@@ -351,14 +350,7 @@ See [Disaster Recovery Plan](../docs/operations/disaster-recovery.md) for detail
 
 ## CI/CD Integration
 
-Terraform validation and formatting are automatically checked in CI:
-
-```yaml
-# .github/workflows/terraform-validate.yml
-- Run terraform validate on all configurations
-- Run terraform fmt to check formatting
-- Fail if issues found
-```
+Terraform is not checked in CI. Validate locally before committing:
 
 ```bash
 # Local validation before committing

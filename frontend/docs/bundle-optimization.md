@@ -55,13 +55,12 @@ In CI, budget violations cause a non-zero exit code.
 
 ### Lighthouse CI
 
-`.lighthouserc.js` enforces:
-- Performance score ≥ 90
-- LCP ≤ 2500ms
-- CLS ≤ 0.1
-- TBT ≤ 300ms
-- FCP ≤ 1800ms
-- Total resource size ≤ 500KB
+`frontend/lighthouserc.json` audits `/en/dashboard`, `/en/anchors` and `/en/network` (3 runs, desktop preset) and asserts:
+- Accessibility score ≥ 0.9 (error)
+- Performance score ≥ 0.8 (warn)
+- Best-practices score ≥ 0.9 (warn)
+- LCP ≤ 2500ms, CLS ≤ 0.1, TBT ≤ 300ms (warn)
+- Render-blocking resources and unused JavaScript (warn)
 
 Run with: `npm run audit:lighthouse`
 

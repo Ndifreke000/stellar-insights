@@ -57,7 +57,7 @@ Infrastructure changes are managed via Terraform and deployed using the mainnet 
 
 ### Continuous Integration Workflow
 1. Push changes to the `main` branch or manually trigger the deployment workflow via the GitHub Actions UI.
-2. The workflow [Deploy Backend (Blue-Green)](file://../../.github/workflows/deploy.yml) will initiate.
+2. The workflow [Deploy Backend (Blue-Green)](../../../.github/workflows/deploy.yml) will initiate.
 3. Select `production` as the target environment when triggering manually.
 4. The workflow will perform the following:
    - Configure AWS credentials using the configured OIDC role.
@@ -98,7 +98,7 @@ If a contract deployment went wrong, use the upgrade contract to update the WASM
 ```
 
 ### Infrastructure & Backend Rollback
-Trigger the rollback workflow [Rollback Backend](file://../../.github/workflows/rollback.yml) or manually run the rollback script:
+Trigger the rollback workflow [Rollback Backend](../../../.github/workflows/rollback.yml) or manually run the rollback script:
 ```bash
 ./scripts/rollback.sh production
 ```
