@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -42,7 +42,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
     canUseBiometrics,
     biometricLabel,
     handleBiometricLogin,
+    stellarAccount,
+    stellarSecret,
+    setStellarSecret,
+    handleStellarLogin,
+    handleStellarKeySubmit,
   } = useLoginScreen({ onLoginSuccess });
+  const [showStellarForm, setShowStellarForm] = useState(false);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -177,6 +183,74 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLoginSuccess }) => {
             </Text>
           </Pressable>
         ) : null}
+
+        {stellarAccount ? (
+          <Pressable
+            onPress={() => {
+              void handleStellarLogin();
+            }}
+            disabled={loading}
+            style={({ pressed }) => [
+              styles.biometricButton,
+              pressed && styles.biometricButtonPressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: loading, busy: loading }}
+            accessibilityLabel="Sign in with Stellar"
+            accessibilityHint="Signs a login challenge with the Stellar key saved on this device"
+          >
+            <Text style={styles.biometricButtonText}>
+              Sign in with Stellar ({stellarAccount.slice(0, 4)}…{stellarAccount.slice(-4)})
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {showStellarForm ? (
+          <View style={styles.stellarForm}>
+            <Text style={styles.label}>Stellar secret key</Text>
+            <TextInput
+              value={stellarSecret}
+              onChangeText={setStellarSecret}
+              placeholder="S..."
+              placeholderTextColor="#9CA3AF"
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="off"
+              secureTextEntry
+              editable={!loading}
+              style={styles.input}
+              accessibilityLabel="Stellar secret key"
+              accessibilityHint="Saved only on this device and protected by biometrics"
+            />
+            <Pressable
+              onPress={() => {
+                void handleStellarKeySubmit();
+              }}
+              disabled={loading || !stellarSecret}
+              style={[
+                styles.biometricButton,
+                (loading || !stellarSecret) && styles.submitButtonDisabled,
+              ]}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: loading || !stellarSecret, busy: loading }}
+              accessibilityLabel="Save key and sign in"
+            >
+              <Text style={styles.biometricButtonText}>Save key and sign in</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <Pressable
+            onPress={() => setShowStellarForm(true)}
+            disabled={loading}
+            style={styles.stellarLink}
+            accessibilityRole="button"
+            accessibilityLabel={stellarAccount ? 'Use another Stellar key' : 'Use a Stellar key'}
+          >
+            <Text style={styles.toggleButtonText}>
+              {stellarAccount ? 'Use another Stellar key' : 'Use a Stellar key'}
+            </Text>
+          </Pressable>
+        )}
       </View>
     </SafeAreaView>
   );
@@ -223,6 +297,15 @@ const styles = StyleSheet.create({
     color: ACCENT_COLOR,
     fontSize: 16,
     fontWeight: '600',
+  },
+  stellarForm: {
+    marginTop: 16,
+  },
+  stellarLink: {
+    minHeight: 44,
+    marginTop: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   errorBanner: {
     backgroundColor: '#FEE2E2',

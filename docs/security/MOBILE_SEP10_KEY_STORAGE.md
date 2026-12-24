@@ -1,6 +1,6 @@
 # Mobile: secure SEP-10 key storage with biometric-gated signing
 
-> Design and threat model for issue **#2845**. Status: **proposed**, not yet implemented.
+> Design and threat model for issue **#2845**. Status: **partly implemented**. #3081 added `secureKeyStore.ts`, challenge validation and `signChallenge`. The open tasks are listed below.
 
 ## Problem
 
@@ -87,9 +87,10 @@ Out of scope: a fully compromised OS (kernel exploit) and coerced biometrics whe
 
 ## Tasks
 
-- [ ] `secureKeyStore.ts`: `storeSigningSeed`, `withSigningSeed(fn)` (auth-gated read, then fn, then zero), `wipeSecrets()`
+- [x] `secureKeyStore.ts`: `storeSigningSeed`, `withSigningKey(fn)` (auth-gated read, then fn), `wipeSigningKey()` (#3081)
+- [ ] Overwrite the seed after signing. `react-native-keychain` returns it as a JS string, which cannot be overwritten
 - [ ] Set access options on the token item in `auth.ts`
-- [ ] `signChallenge` + challenge validation in `sep10.ts`
+- [x] `signChallenge` + challenge validation in `sep10.ts` (#3081)
 - [ ] Enrollment-change detection and wipe at boot (`initialization.ts`) and on read failure
 - [ ] Lint rule restricting AsyncStorage imports, plus a Sentry scrubber
 - [ ] Add a row for this doc in `docs/security/THREAT_MODEL.md`, and update `mobile/README.md`

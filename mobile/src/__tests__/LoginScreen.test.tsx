@@ -32,7 +32,18 @@ jest.mock('@services/biometricService', () => ({
   authenticate: jest.fn(() => Promise.resolve(false)),
 }));
 
+jest.mock('@services/secureKeyStore', () => ({
+  getSigningAccount: jest.fn(() => null),
+  storeSigningSeed: jest.fn(),
+}));
+
+jest.mock('@services/sep10', () => ({
+  signIn: jest.fn(),
+}));
+
 import { apiClient } from '@services/api';
+import { getSigningAccount, storeSigningSeed } from '@services/secureKeyStore';
+import { signIn as sep10SignIn } from '@services/sep10';
 import { getToken } from '@services/auth';
 import {
   authenticate as biometricAuthenticate,
@@ -45,6 +56,12 @@ const mockGetToken = getToken as jest.Mock;
 const mockIsBiometricAvailable = isBiometricAvailable as jest.Mock;
 const mockGetBiometricType = getBiometricType as jest.Mock;
 const mockBiometricAuthenticate = biometricAuthenticate as jest.Mock;
+
+const mockGetSigningAccount = getSigningAccount as jest.Mock;
+const mockStoreSigningSeed = storeSigningSeed as jest.Mock;
+const mockSep10SignIn = sep10SignIn as jest.Mock;
+
+const STELLAR_ACCOUNT = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 
 const SUCCESS_RESPONSE = {
   tokens: {
@@ -106,6 +123,7 @@ describe('LoginScreen', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     mockGetToken.mockResolvedValue(null);
+    mockGetSigningAccount.mockReturnValue(null);
     mockIsBiometricAvailable.mockResolvedValue(false);
     mockGetBiometricType.mockResolvedValue('None');
     mockBiometricAuthenticate.mockResolvedValue(false);
@@ -313,6 +331,55 @@ describe('LoginScreen', () => {
       ).toBeTruthy();
     });
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
+  });
+
+  it('signs in with the Stellar key saved on the device', async () => {
+    mockGetSigningAccount.mockReturnValue(STELLAR_ACCOUNT);
+    mockSep10SignIn.mockResolvedValue({ token: 't', expires_in: 60 });
+    const onLoginSuccess = jest.fn();
+
+    const screen = await render(<LoginScreen onLoginSuccess={onLoginSuccess} />);
+    expect(screen.getByText('Sign in with Stellar (GA5Z…KZVN)')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Sign in with Stellar'));
+
+    await waitFor(() => expect(onLoginSuccess).toHaveBeenCalledTimes(1));
+    expect(mockSep10SignIn).toHaveBeenCalledWith(STELLAR_ACCOUNT);
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    expect(useAuthStore.getState().user?.publicKey).toBe(STELLAR_ACCOUNT);
+  });
+
+  it('saves a new Stellar key, signs in and clears the typed secret', async () => {
+    mockStoreSigningSeed.mockResolvedValue(STELLAR_ACCOUNT);
+    mockSep10SignIn.mockRejectedValue(new Error('The sign-in challenge is not valid'));
+
+    const screen = await render(<LoginScreen />);
+    await fireEvent.press(screen.getByLabelText('Use a Stellar key'));
+    const input = screen.getByLabelText('Stellar secret key');
+    expect(input.props.secureTextEntry).toBe(true);
+    await fireEvent.changeText(input, 'typed-secret');
+    await fireEvent.press(screen.getByLabelText('Save key and sign in'));
+
+    await waitFor(() =>
+      expect(screen.getByText('The sign-in challenge is not valid')).toBeTruthy(),
+    );
+    expect(mockStoreSigningSeed).toHaveBeenCalledWith('typed-secret');
+    expect(mockSep10SignIn).toHaveBeenCalledWith(STELLAR_ACCOUNT);
+    expect(screen.getByLabelText('Stellar secret key').props.value).toBe('');
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+  });
+
+  it('does not contact the server when the Stellar key is invalid', async () => {
+    mockStoreSigningSeed.mockRejectedValue(new Error('This is not a valid Stellar secret key.'));
+
+    const screen = await render(<LoginScreen />);
+    await fireEvent.press(screen.getByLabelText('Use a Stellar key'));
+    await fireEvent.changeText(screen.getByLabelText('Stellar secret key'), 'nope');
+    await fireEvent.press(screen.getByLabelText('Save key and sign in'));
+
+    await waitFor(() =>
+      expect(screen.getByText('This is not a valid Stellar secret key.')).toBeTruthy(),
+    );
+    expect(mockSep10SignIn).not.toHaveBeenCalled();
   });
 
   it('clears a field error once the user edits the field', async () => {
