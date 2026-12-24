@@ -14,11 +14,15 @@ import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import { useAnchorsList, AnchorListItem, AnchorDataSource } from '@hooks/useAnchorsList';
+import { useLargeText } from '@hooks/useLargeText';
 import { AnchorsStackParamList } from '@navigation/MainNavigator';
 
 export interface AnchorsListProps {
   onAnchorPress?: (anchorId: string) => void;
 }
+
+const SAMPLE_DATA_NOTE =
+  'Anchor metrics shown are for preview only and may not reflect live performance.';
 
 type AnchorsListNavigationProp = NativeStackNavigationProp<
   AnchorsStackParamList,
@@ -104,6 +108,7 @@ interface AnchorCardProps {
 }
 
 const AnchorCard: React.FC<AnchorCardProps> = ({ anchor, onPress }) => {
+  const largeText = useLargeText();
   const uptime = calculateUptime(anchor);
   const statusStyles = getStatusStyles(anchor.status);
 
@@ -112,10 +117,10 @@ const AnchorCard: React.FC<AnchorCardProps> = ({ anchor, onPress }) => {
       style={({ pressed }) => [styles.card, pressed && onPress && styles.cardPressed]}
       onPress={onPress ? () => onPress(anchor.id) : undefined}
       accessibilityRole={onPress ? 'button' : 'text'}
-      accessibilityLabel={`${anchor.name}, ${statusStyles.label}, reliability ${anchor.reliability_score.toFixed(1)} percent, uptime ${uptime.toFixed(1)} percent`}
+      accessibilityLabel={`${anchor.name}, ${statusStyles.label}, reliability ${anchor.reliability_score.toFixed(1)} percent, uptime ${uptime.toFixed(1)} percent, ${anchor.asset_coverage} asset${anchor.asset_coverage === 1 ? '' : 's'}, ${formatNumber(anchor.successful_transactions)} of ${formatNumber(anchor.total_transactions)} transactions successful, failure rate ${anchor.failure_rate.toFixed(1)} percent`}
     >
-      <View style={styles.cardHeader}>
-        <View style={styles.cardTitleBlock}>
+      <View style={[styles.cardHeader, largeText && styles.stacked]}>
+        <View style={!largeText && styles.cardTitleBlock}>
           <Text style={styles.cardTitle}>{anchor.name}</Text>
           <Text style={styles.cardSubtitle}>{truncateAddress(anchor.stellar_account)}</Text>
         </View>
@@ -126,16 +131,16 @@ const AnchorCard: React.FC<AnchorCardProps> = ({ anchor, onPress }) => {
         </View>
       </View>
 
-      <View style={styles.metricsRow}>
-        <View style={styles.metricBlock}>
+      <View style={[styles.metricsRow, largeText && styles.stacked]}>
+        <View style={!largeText && styles.metricBlock}>
           <Text style={styles.metricLabel}>Reliability</Text>
           <Text style={styles.metricValue}>{anchor.reliability_score.toFixed(1)}%</Text>
         </View>
-        <View style={styles.metricBlock}>
+        <View style={!largeText && styles.metricBlock}>
           <Text style={styles.metricLabel}>Uptime</Text>
           <Text style={styles.metricValue}>{uptime.toFixed(1)}%</Text>
         </View>
-        <View style={styles.metricBlock}>
+        <View style={!largeText && styles.metricBlock}>
           <Text style={styles.metricLabel}>Assets</Text>
           <Text style={styles.metricValue}>{anchor.asset_coverage}</Text>
         </View>
@@ -193,13 +198,14 @@ export const AnchorsList: React.FC<AnchorsListProps> = ({ onAnchorPress }) => {
     return (
       <SafeAreaView style={styles.container} edges={['bottom']}>
         <View style={styles.content}>
-          <View
-            style={styles.errorBanner}
-            accessible
-            accessibilityRole="alert"
-            accessibilityLabel={error}
-          >
-            <Text style={styles.errorText}>{error}</Text>
+          <View style={styles.errorBanner}>
+            <Text
+              style={styles.errorText}
+              accessibilityRole="alert"
+              accessibilityLiveRegion="assertive"
+            >
+              {error}
+            </Text>
             <Pressable
               onPress={() => {
                 void refetch();
@@ -253,14 +259,14 @@ export const AnchorsList: React.FC<AnchorsListProps> = ({ onAnchorPress }) => {
                 style={feedbackBanner.container}
                 accessible
                 accessibilityRole="text"
-                accessibilityLabel={warning}
+                accessibilityLiveRegion="polite"
+                accessibilityLabel={
+                  dataSource === 'mock' ? `${warning} ${SAMPLE_DATA_NOTE}` : warning
+                }
               >
                 <Text style={feedbackBanner.text}>{warning}</Text>
                 {dataSource === 'mock' ? (
-                  <Text style={feedbackBanner.text}>
-                    Anchor metrics shown are for preview only and may not reflect live
-                    performance.
-                  </Text>
+                  <Text style={feedbackBanner.text}>{SAMPLE_DATA_NOTE}</Text>
                 ) : null}
               </View>
             ) : null}
@@ -321,7 +327,7 @@ const styles = StyleSheet.create({
   subtitle: {
     marginTop: 4,
     fontSize: 14,
-    color: '#6B7280',
+    color: '#4B5563',
   },
   feedbackBanner: {
     backgroundColor: '#FEF3C7',
@@ -392,6 +398,10 @@ const styles = StyleSheet.create({
     color: '#6B7280',
     fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace' }),
   },
+  stacked: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+  },
   statusBadge: {
     borderRadius: 999,
     paddingHorizontal: 10,
@@ -457,7 +467,7 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 16,
-    color: '#999',
+    color: '#4B5563',
   },
   errorBanner: {
     backgroundColor: '#FEE2E2',

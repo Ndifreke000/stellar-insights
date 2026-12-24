@@ -207,7 +207,7 @@ describe('Corridors List', () => {
 
     await fireEvent.press(
       getByLabelText(
-        'USDC to PHP, Healthy, success rate 92.5 percent, health score 94',
+        /^USDC to PHP, Healthy, success rate 92.5 percent, health score 94/,
       ),
     );
 
@@ -221,7 +221,7 @@ describe('Corridors List', () => {
 
     await fireEvent.press(
       getByLabelText(
-        'USDC to PHP, Healthy, success rate 92.5 percent, health score 94',
+        /^USDC to PHP, Healthy, success rate 92.5 percent, health score 94/,
       ),
     );
 

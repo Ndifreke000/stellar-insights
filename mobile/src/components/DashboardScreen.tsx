@@ -12,13 +12,18 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useDashboardScreen } from '@hooks/useDashboardScreen';
+import { useLargeText } from '@hooks/useLargeText';
 import {
   CorridorPerformance,
   DashboardDataSource,
   DashboardStats,
 } from '@app-types/dashboard';
 
-const ACCENT_COLOR = Platform.OS === 'ios' ? '#007AFF' : '#1976D2';
+// iOS system blue (#007AFF) is too light for text on white.
+const ACCENT_COLOR = Platform.OS === 'ios' ? '#0062CC' : '#1976D2';
+
+const SAMPLE_DATA_NOTE =
+  'Dashboard metrics shown are for preview only and may not reflect live performance.';
 
 export interface DashboardScreenProps {
   onCorridorPress?: (corridor: string) => void;
@@ -109,16 +114,21 @@ interface CorridorRowProps {
 }
 
 const CorridorRow: React.FC<CorridorRowProps> = ({ corridor, onPress }) => {
+  const largeText = useLargeText();
   const healthLabel = getHealthLabel(corridor.health);
 
   return (
     <Pressable
-      style={({ pressed }) => [styles.corridorRow, pressed && onPress && styles.rowPressed]}
+      style={({ pressed }) => [
+        styles.corridorRow,
+        largeText && styles.stacked,
+        pressed && onPress && styles.rowPressed,
+      ]}
       onPress={onPress ? () => onPress(corridor.corridor) : undefined}
       accessibilityRole={onPress ? 'button' : 'text'}
-      accessibilityLabel={`${corridor.corridor}, ${healthLabel}, success rate ${corridor.success_rate.toFixed(1)} percent, volume ${formatCurrency(corridor.volume)}`}
+      accessibilityLabel={`${corridor.corridor.replace(/\s*→\s*/, ' to ')}, ${healthLabel}, success rate ${corridor.success_rate.toFixed(1)} percent, volume ${formatCurrency(corridor.volume)}`}
     >
-      <View style={styles.corridorInfo}>
+      <View style={!largeText && styles.corridorInfo}>
         <Text style={styles.corridorName}>{corridor.corridor}</Text>
         <Text style={styles.corridorMeta}>
           {formatCurrency(corridor.volume)} · {healthLabel}
@@ -184,13 +194,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
     return (
       <SafeAreaView style={styles.container} edges={['bottom']}>
         <View style={styles.content}>
-          <View
-            style={styles.errorBanner}
-            accessible
-            accessibilityRole="alert"
-            accessibilityLabel={error}
-          >
-            <Text style={styles.errorText}>{error}</Text>
+          <View style={styles.errorBanner}>
+            <Text
+              style={styles.errorText}
+              accessibilityRole="alert"
+              accessibilityLiveRegion="assertive"
+            >
+              {error}
+            </Text>
             <Pressable
               onPress={() => {
                 void refetch();
@@ -229,7 +240,7 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
           style={styles.header}
           accessible
           accessibilityRole="header"
-          accessibilityLabel="Dashboard"
+          accessibilityLabel="Dashboard, network payment analytics"
         >
           <Text style={styles.title}>Dashboard</Text>
           <Text style={styles.subtitle}>Network payment analytics</Text>
@@ -240,14 +251,14 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
             style={feedbackBanner.container}
             accessible
             accessibilityRole="text"
-            accessibilityLabel={warning}
+            accessibilityLiveRegion="polite"
+            accessibilityLabel={
+              dataSource === 'mock' ? `${warning} ${SAMPLE_DATA_NOTE}` : warning
+            }
           >
             <Text style={feedbackBanner.text}>{warning}</Text>
             {dataSource === 'mock' ? (
-              <Text style={feedbackBanner.text}>
-                Dashboard metrics shown are for preview only and may not reflect
-                live performance.
-              </Text>
+              <Text style={feedbackBanner.text}>{SAMPLE_DATA_NOTE}</Text>
             ) : null}
           </View>
         ) : null}
@@ -323,7 +334,7 @@ const styles = StyleSheet.create({
   subtitle: {
     marginTop: 4,
     fontSize: 14,
-    color: '#6B7280',
+    color: '#4B5563',
   },
   feedbackBanner: {
     backgroundColor: '#FEF3C7',
@@ -433,6 +444,10 @@ const styles = StyleSheet.create({
       },
     }),
   },
+  stacked: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+  },
   rowPressed: {
     opacity: 0.85,
   },
@@ -487,6 +502,6 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 14,
-    color: '#6B7280',
+    color: '#4B5563',
   },
 });

@@ -179,7 +179,7 @@ describe('Anchors List', () => {
 
     await fireEvent.press(
       getByLabelText(
-        'MoneyGram Access, Healthy, reliability 99.2 percent, uptime 99.2 percent',
+        /^MoneyGram Access, Healthy, reliability 99.2 percent, uptime 99.2 percent/,
       ),
     );
 
@@ -193,7 +193,7 @@ describe('Anchors List', () => {
 
     await fireEvent.press(
       getByLabelText(
-        'MoneyGram Access, Healthy, reliability 99.2 percent, uptime 99.2 percent',
+        /^MoneyGram Access, Healthy, reliability 99.2 percent, uptime 99.2 percent/,
       ),
     );
 

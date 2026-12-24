@@ -167,8 +167,8 @@ describe('Dashboard Screen', () => {
 
     expect(getByText('$2.4M')).toBeTruthy();
     expect(getByText('-5.3%')).toBeTruthy();
-    expect(getByLabelText(/USD→EUR, Fair/)).toBeTruthy();
-    expect(getByLabelText(/EURC→NGN, Critical/)).toBeTruthy();
+    expect(getByLabelText(/USD to EUR, Fair/)).toBeTruthy();
+    expect(getByLabelText(/EURC to NGN, Critical/)).toBeTruthy();
     expect(getByLabelText(/Success Rate.*no change/)).toBeTruthy();
   });
 
