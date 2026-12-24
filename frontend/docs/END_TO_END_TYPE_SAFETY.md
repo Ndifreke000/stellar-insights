@@ -30,7 +30,7 @@ check in CI.
 
 ## Drift check in CI
 
-The frontend CI workflow regenerates the types and fails if the committed
+The `frontend-lint.yml` workflow regenerates the types and fails if the committed
 `frontend/src/lib/api/openapi.gen.ts` differs from what the generator produces from
 `docs/openapi.json`. This guarantees that:
 
@@ -52,6 +52,6 @@ The raw OpenAPI-derived `paths` / `components` types live in
 ## Test plan
 
 - Changing a field in the backend schema (and regenerating `docs/openapi.json`)
-  causes `npm run type-check` to fail until the frontend is updated.
+  causes `npx tsc --noEmit` (the type-check step in `frontend-lint.yml`) to fail until the frontend is updated.
 - CI fails when `frontend/src/lib/api/openapi.gen.ts` is out of sync with
   `docs/openapi.json`.

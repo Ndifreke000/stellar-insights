@@ -3,6 +3,7 @@
 **Issue:** [#2837](https://github.com/Ndifreke000/stellar-insights/issues/2837)  
 **Difficulty:** Hard  
 **Estimated size:** L — roughly 1–2 weeks  
+**Status:** partially implemented. Service-worker caches are versioned by build id (#3142): `frontend/src/lib/pwa.ts` registers `/sw.js?build=<id>`, reading the id from `VITE_BUILD_ID` / `VITE_APP_VERSION` and falling back to `dev` (there is no `NEXT_PUBLIC_BUILD_ID`). The IndexedDB mutation queue, Background Sync and `offline-queue.ts` described below do not exist yet.
 
 ---
 

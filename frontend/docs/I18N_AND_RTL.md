@@ -3,7 +3,7 @@
 **Issue:** [#2839](https://github.com/Ndifreke000/stellar-insights/issues/2839)  
 **Difficulty:** Hard  
 **Estimated size:** L — roughly 1–2 weeks  
-**Status**: proposed, not implemented. The frontend ships `en`, `es` and `zh` messages only; there is no `ar.json`, no `check:i18n` script and no RTL layout yet.
+**Status**: partially implemented. A missing-key audit exists as `scripts/i18n-audit.js` and runs in `frontend-lint.yml` ("Check missing translations"); it diffs every locale against the default. Not implemented: Arabic (`ar.json`; only `en`, `es` and `zh` ship), RTL layout, and the `check:i18n` / `check-i18n.ts` script proposed below.
 
 ---
 
