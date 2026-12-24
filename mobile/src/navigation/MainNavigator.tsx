@@ -6,7 +6,7 @@ import { View, Text } from 'react-native';
 import { DashboardScreen } from '@components/DashboardScreen';
 import { CorridorsList } from '@components/CorridorsList';
 import { AnchorsList } from '@components/AnchorsList';
-import { SettingsScreen } from '@screens/main/SettingsScreen';
+import { SettingsScreen } from '@components/SettingsScreen';
 import { CorridorDetail } from '@components/CorridorDetail';
 import { AnchorDetail } from '@components/AnchorDetail';
 import { NetworkSwitchButton } from '@components/NetworkSwitchDialog';

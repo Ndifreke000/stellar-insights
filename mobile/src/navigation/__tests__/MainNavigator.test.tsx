@@ -33,7 +33,7 @@ jest.mock('@components/DashboardScreen', () => ({
   DashboardScreen: mockScreen('Dashboard'),
 }));
 
-jest.mock('@screens/main/SettingsScreen', () => ({
+jest.mock('@components/SettingsScreen', () => ({
   SettingsScreen: mockScreen('Settings'),
 }));
 
