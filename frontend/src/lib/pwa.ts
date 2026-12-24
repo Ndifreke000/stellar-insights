@@ -41,8 +41,14 @@ export async function getSWStatus(): Promise<'supported' | 'unsupported' | 'no-p
  * value when no build id is injected at build time.
  */
 export function getBuildId(): string {
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-  return env?.VITE_BUILD_ID || env?.VITE_APP_VERSION || 'dev';
+  // Next.js only inlines NEXT_PUBLIC_* variables into client bundles, and it
+  // must see the literal `process.env.NAME` expression to do so.
+  return (
+    process.env.NEXT_PUBLIC_BUILD_ID ||
+    process.env.NEXT_PUBLIC_APP_VERSION ||
+    process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA ||
+    'dev'
+  );
 }
 
 /**
