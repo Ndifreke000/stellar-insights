@@ -9,6 +9,9 @@ on:
     paths:
       - 'frontend/**'
 
+permissions:
+  contents: read
+
 jobs:
   a11y:
     name: WCAG AA – axe-core

@@ -21,6 +21,9 @@ on:
       - ".github/workflows/rate-limit-redis.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   redis-rate-limit:
     name: Redis rate-limit integration

@@ -11,6 +11,9 @@ on:
       - 'frontend/**'
       - 'docs/openapi.json'
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     name: Lint & Type Check

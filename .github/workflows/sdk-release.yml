@@ -62,11 +62,18 @@ jobs:
   release:
     # Only publish when SDK CI passed for this commit (workflow_run) or when
     # triggered manually. A failed/cancelled SDK CI run blocks the release.
+    # The workflow_run must come from a push in this repository: the
+    # `branches: [main]` filter matches the head branch *name*, so a fork PR
+    # from a branch called "main" would otherwise trigger a release of the
+    # fork's code with write permissions and the npm token.
     if: >-
       github.repository == 'Ndifreke000/stellar-insights' &&
       github.event_name != 'pull_request' &&
       (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'))
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     permissions:
       contents: write # version commits + tags

@@ -18,6 +18,9 @@ on:
       - 'playwright.config.ts'
       - '.github/workflows/e2e-nightly.yml'
 
+permissions:
+  contents: read
+
 jobs:
   e2e:
     runs-on: ubuntu-latest

@@ -10,6 +10,9 @@ on:
     paths:
       - 'frontend/**'
 
+permissions:
+  contents: read
+
 jobs:
   bundle-budget:
     runs-on: ubuntu-latest
