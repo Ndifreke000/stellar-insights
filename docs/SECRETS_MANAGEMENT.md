@@ -318,6 +318,12 @@ echo ".env.local" >> .gitignore
 echo "secrets/" >> .gitignore
 ```
 
+Kubernetes manifests in `k8s/config/` must not contain Secret objects. The
+`payraider-secrets` Secret is created by the External Secrets Operator from
+`k8s/config/external-secret.yaml`. `k8s/config/secrets.yaml` is git-ignored,
+and the `tracked-credentials` job in `.github/workflows/secret-scanning.yml`
+fails the build if a Secret manifest is committed there.
+
 ### 2. Use Short-Lived Tokens
 
 ```bash

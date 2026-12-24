@@ -108,7 +108,7 @@ helm install ingress-nginx ingress-nginx/ingress-nginx \
 ### Secrets Management
 Secrets are externalized and stored outside the repository for security. Required secrets:
 
-1. **Database** (`config/secrets.yaml` - not committed)
+1. **Database** (synced by External Secrets Operator into `payraider-secrets`; see `config/external-secret.yaml`)
    - `database-url`: SQLite file path (`sqlite:///data/payraider.db`) -- not
      network credentials, see `docs/adr/0001-sqlite-vs-postgres.md`
 
@@ -160,20 +160,9 @@ k8s/overlays/
 git clone https://github.com/Ndifreke000/payraider.git
 cd payraider/k8s
 
-# Create secrets file (not tracked by git)
-cat > config/secrets.yaml <<EOF
-apiVersion: v1
-kind: Secret
-metadata:
-  name: payraider-secrets
-  namespace: payraider
-type: Opaque
-stringData:
-  database-url: "sqlite:///data/payraider.db"
-  jwt-secret: "$(openssl rand -base64 48)"
-  encryption-key: "$(openssl rand -hex 32)"
-  redis-url: "redis://:$(openssl rand -base64 32)@redis:6379"
-EOF
+# Secrets are NOT stored in this repo. Generate values and store them in the
+# backing secret store (Vault), then let External Secrets Operator sync them.
+# Do not create a config/secrets.yaml file: it is git-ignored and CI rejects it.
 
 # Validate manifests
 kubectl kustomize overlays/testnet | kubeval --strict
@@ -196,12 +185,11 @@ kubectl get events -n payraider --sort-by='.lastTimestamp'
 ### 3. Create Secrets
 
 ```bash
-# Create secrets (see config/secret-template.yaml for the full set)
-kubectl create secret generic payraider-secrets \
-  --from-literal=database-url="sqlite:///data/payraider.db" \
-  --from-literal=jwt-secret="$(openssl rand -base64 48)" \
-  --from-literal=encryption-key="$(openssl rand -hex 32)" \
-  -n payraider
+# Secrets: store the values in Vault (see docs/SECRETS_MANAGEMENT.md), then apply
+# the SecretStore and ExternalSecret. ESO creates payraider-secrets from them.
+kubectl apply -f secrets/vault-secrets-store.yaml -n payraider
+kubectl apply -f config/external-secret.yaml -n payraider
+kubectl get externalsecret payraider-secrets -n payraider
 
 # Create TLS certificate secret (if not using cert-manager)
 kubectl create secret tls payraider-tls \
