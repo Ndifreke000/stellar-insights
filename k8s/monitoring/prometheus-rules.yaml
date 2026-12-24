@@ -109,7 +109,7 @@ spec:
           annotations:
             summary: "Ledger ingestion lag detected (>60 ledgers, ~5 minutes)"
             description: "Ingestion is {{ $value | humanize }} ledgers behind the network head"
-            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/runbooks/ingestion-and-backup-alerts.md#ledgeringestionlag"
+            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/operations/runbooks/ingestion-and-backup-alerts.md#ledgeringestionlag"
 
     - name: payraider.jobs
       interval: 1m
@@ -127,7 +127,7 @@ spec:
           annotations:
             summary: "Contract event listener has not succeeded in over 10 minutes"
             description: "Last successful run was {{ $value | humanizeDuration }} ago; contract events may be missing"
-            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/runbooks/ingestion-and-backup-alerts.md#contracteventlistenerstalled"
+            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/operations/runbooks/ingestion-and-backup-alerts.md#contracteventlistenerstalled"
 
         - alert: BackgroundJobConsecutiveFailures
           # job_consecutive_failures resets to 0 on each success (observability/job_metrics.rs).
@@ -139,7 +139,7 @@ spec:
           annotations:
             summary: "Background job {{ $labels.job_name }} has failed 3 or more runs in a row"
             description: "{{ $value | humanize }} consecutive failures; check job logs for the error_type"
-            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/runbooks/ingestion-and-backup-alerts.md#backgroundjobconsecutivefailures"
+            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/operations/runbooks/ingestion-and-backup-alerts.md#backgroundjobconsecutivefailures"
 
     - name: payraider.auth-security
       interval: 30s
@@ -175,7 +175,7 @@ spec:
           annotations:
             summary: "Scheduled database backup failed or panicked"
             description: "{{ $value | humanize }} backup run(s) failed in the last hour; check logs for 'Scheduled backup failed'"
-            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/runbooks/ingestion-and-backup-alerts.md#backuprunfailed"
+            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/operations/runbooks/ingestion-and-backup-alerts.md#backuprunfailed"
 
         - alert: BackupVerificationFailed
           expr: |
@@ -185,7 +185,7 @@ spec:
           annotations:
             summary: "A local database snapshot failed verification"
             description: "backup.rs reported checksum or integrity failures in the last 24h"
-            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/runbooks/ingestion-and-backup-alerts.md#backupverificationfailed"
+            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/operations/runbooks/ingestion-and-backup-alerts.md#backupverificationfailed"
 
         - alert: BackupStale
           # Guarded by > 0 because the gauge starts at 0 before the first verified backup.
@@ -199,4 +199,4 @@ spec:
           annotations:
             summary: "No verified database snapshot in over 26 hours"
             description: "Last verified snapshot was {{ $value | humanizeDuration }} ago"
-            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/runbooks/ingestion-and-backup-alerts.md#backupstale"
+            runbook_url: "https://github.com/Ndifreke000/stellar-insights/blob/main/docs/operations/runbooks/ingestion-and-backup-alerts.md#backupstale"

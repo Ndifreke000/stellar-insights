@@ -128,7 +128,7 @@ export default function Home() {
               {t("cta.launchTerminal")}
             </Link>
             <a
-              href="https://github.com/Ndifreke000/stellar-insights/blob/main/docs/PLUGIN.md"
+              href="https://github.com/Ndifreke000/stellar-insights/blob/main/docs/guides/PLUGIN.md"
               target="_blank"
               rel="noreferrer"
               className="px-8 py-4 glass text-foreground rounded-xl font-bold hover:bg-white/10 transition-all"
