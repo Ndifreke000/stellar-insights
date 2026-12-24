@@ -15,8 +15,8 @@ A prior stabilization pass got backend, contracts, and frontend build/typecheck/
 
 The issue asks to verify the "Enhanced Notification Center" (`frontend/src/components/notifications/EnhancedNotificationCenter/EnhancedNotificationCenter.tsx`), but:
 
-- [`/[locale]/notifications`](frontend/src/app/[locale]/notifications/page.tsx) renders `NotificationsDemo`, a page of `showToast()` demo buttons plus `WalletConnectionDemo` — it never imports `EnhancedNotificationCenter`.
-- [`/demo/notifications`](frontend/src/app/demo/notifications/page.tsx) renders `NotificationCenterDemo` ([frontend/src/components/notifications/NotificationCenterDemo.tsx](frontend/src/components/notifications/NotificationCenterDemo.tsx)), a different, older component — it also never imports `EnhancedNotificationCenter`.
+- [`/[locale]/notifications`](../../frontend/src/app/[locale]/notifications/page.tsx) renders `NotificationsDemo`, a page of `showToast()` demo buttons plus `WalletConnectionDemo` — it never imports `EnhancedNotificationCenter`.
+- [`/demo/notifications`](../../frontend/src/app/demo/notifications/page.tsx) renders `NotificationCenterDemo` ([frontend/src/components/notifications/NotificationCenterDemo.tsx](../../frontend/src/components/notifications/NotificationCenterDemo.tsx)), a different, older component — it also never imports `EnhancedNotificationCenter`.
 
 A repo-wide search confirms `EnhancedNotificationCenter` is not imported anywhere outside its own directory:
 ```
@@ -31,23 +31,23 @@ Isolating just this component subtree with `tsc` (rather than the whole project 
 
 | File | Missing import |
 |---|---|
-| [EnhancedNotificationCenter.tsx:12](frontend/src/components/notifications/EnhancedNotificationCenter/EnhancedNotificationCenter.tsx#L12) | `@/components/ui/tabs` |
-| [EnhancedNotificationCenter.tsx:13](frontend/src/components/notifications/EnhancedNotificationCenter/EnhancedNotificationCenter.tsx#L13) | `@/components/ui/tooltip` |
-| [NotificationHeader.tsx:6](frontend/src/components/notifications/EnhancedNotificationCenter/NotificationHeader.tsx#L6) | `@/components/ui/tooltip` |
-| [FiltersTabView.tsx:9](frontend/src/components/notifications/EnhancedNotificationCenter/FiltersTabView.tsx#L9) | `@/components/ui/checkbox` |
-| [NotificationItem.tsx:14](frontend/src/components/notifications/EnhancedNotificationCenter/NotificationItem.tsx#L14) | `@/components/ui/checkbox` |
-| [NotificationItem.tsx:23](frontend/src/components/notifications/EnhancedNotificationCenter/NotificationItem.tsx#L23) | `@/components/ui/dropdown-menu` |
-| [NotificationItem.tsx:24](frontend/src/components/notifications/EnhancedNotificationCenter/NotificationItem.tsx#L24) | `./Constants` (no `Constants.ts`/`.tsx` file exists in this directory) |
+| [EnhancedNotificationCenter.tsx:12](../../frontend/src/components/notifications/EnhancedNotificationCenter/EnhancedNotificationCenter.tsx#L12) | `@/components/ui/tabs` |
+| [EnhancedNotificationCenter.tsx:13](../../frontend/src/components/notifications/EnhancedNotificationCenter/EnhancedNotificationCenter.tsx#L13) | `@/components/ui/tooltip` |
+| [NotificationHeader.tsx:6](../../frontend/src/components/notifications/EnhancedNotificationCenter/NotificationHeader.tsx#L6) | `@/components/ui/tooltip` |
+| [FiltersTabView.tsx:9](../../frontend/src/components/notifications/EnhancedNotificationCenter/FiltersTabView.tsx#L9) | `@/components/ui/checkbox` |
+| [NotificationItem.tsx:14](../../frontend/src/components/notifications/EnhancedNotificationCenter/NotificationItem.tsx#L14) | `@/components/ui/checkbox` |
+| [NotificationItem.tsx:23](../../frontend/src/components/notifications/EnhancedNotificationCenter/NotificationItem.tsx#L23) | `@/components/ui/dropdown-menu` |
+| [NotificationItem.tsx:24](../../frontend/src/components/notifications/EnhancedNotificationCenter/NotificationItem.tsx#L24) | `./Constants` (no `Constants.ts`/`.tsx` file exists in this directory) |
 
 None of `tabs.tsx`, `tooltip.tsx`, `checkbox.tsx`, or `dropdown-menu.tsx` exist under `frontend/src/components/ui/` — confirmed with `find frontend/src -iname "*tabs*" -o -iname "*tooltip*" -o -iname "*checkbox*" -o -iname "*dropdown-menu*"`, which returns nothing. These aren't missing npm packages, they're missing local files — the "hand-rolled Tabs primitive" mentioned as fixed this session does not exist in the working tree.
 
 ## 🔴 Finding 3 — Analytics tab calls a method that doesn't exist
 
-[AnalyticsView.tsx:27](frontend/src/components/notifications/EnhancedNotificationCenter/AnalyticsView.tsx#L27) calls:
+[AnalyticsView.tsx:27](../../frontend/src/components/notifications/EnhancedNotificationCenter/AnalyticsView.tsx#L27) calls:
 ```ts
 NotificationService.getInstance().getAnalytics(notifications)
 ```
-but [`NotificationService`](frontend/src/services/notificationService.ts) has no `getAnalytics` method — the actual method is `generateAnalytics` ([notificationService.ts:154](frontend/src/services/notificationService.ts#L154)). This is a plain name mismatch (`TS2339: Property 'getAnalytics' does not exist on type 'NotificationService'`) and would break the Analytics tab specifically, one of the four tabs this issue asks to verify.
+but [`NotificationService`](../../frontend/src/services/notificationService.ts) has no `getAnalytics` method — the actual method is `generateAnalytics` ([notificationService.ts:154](../../frontend/src/services/notificationService.ts#L154)). This is a plain name mismatch (`TS2339: Property 'getAnalytics' does not exist on type 'NotificationService'`) and would break the Analytics tab specifically, one of the four tabs this issue asks to verify.
 
 ## 🔴 Finding 4 — The "green" project-wide typecheck is not actually checking this code
 
@@ -73,7 +73,7 @@ None of the Finding 1–3 errors show up in that run — but isolating `Enhanced
 
 ## Suggested Next Steps
 
-1. Decide whether `EnhancedNotificationCenter` is meant to replace `NotificationCenterDemo`/the bell-triggered `NotificationSystem.tsx` — right now it looks like unfinished, unwired work. If it's meant to ship, wire it into a route (or into [`layout/notification-center.tsx`](frontend/src/components/layout/notification-center.tsx) / the header bell) so it's reachable.
+1. Decide whether `EnhancedNotificationCenter` is meant to replace `NotificationCenterDemo`/the bell-triggered `NotificationSystem.tsx` — right now it looks like unfinished, unwired work. If it's meant to ship, wire it into a route (or into [`layout/notification-center.tsx`](../../frontend/src/components/layout/notification-center.tsx) / the header bell) so it's reachable.
 2. Add the missing `frontend/src/components/ui/{tabs,tooltip,checkbox,dropdown-menu}.tsx` primitives (or import existing equivalents if they exist under a different name) and the missing `./Constants` file in `EnhancedNotificationCenter/`.
 3. Fix `AnalyticsView.tsx`'s `getAnalytics` → `generateAnalytics` call.
 4. Fix the two parse errors in `AnchorCards.tsx` and `lib/zustand/middleware.ts` so `tsc --noEmit` stops masking downstream errors, then re-run a full project typecheck to see the true error count.

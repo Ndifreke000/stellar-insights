@@ -23,8 +23,8 @@ And the issue's requested features — time-of-day patterns, network congestion,
 ## 💡 Solution
 
 1. Consolidate to a single real prediction path — deprecate or redirect `api/prediction.rs`'s mock endpoint to the `MLService`-backed one in `api/ml.rs`, so there's one source of truth for "predict payment success."
-2. Wire `get_corridor_liquidity` and `get_recent_success_rate` to real queries (corridor liquidity from `corridor_metrics`, success rate from `payments`/`corridor_metrics.success_rate` — see [db/corridors.rs](backend/src/db/corridors.rs)) instead of string-length placeholders.
-3. Extend `PredictionFeatures` with the four features named in the issue: time-of-day (already present), network congestion (new), historical corridor performance (upgrade from mocked to real), and anchor status (new — depends on [#2099](2099-anchor-reliability-scoring-ml.md)'s reliability score, or at minimum the existing `AnchorStatus` enum in [models.rs](backend/src/models.rs#L110)).
+2. Wire `get_corridor_liquidity` and `get_recent_success_rate` to real queries (corridor liquidity from `corridor_metrics`, success rate from `payments`/`corridor_metrics.success_rate` — see [db/corridors.rs](../../backend/src/db/corridors.rs)) instead of string-length placeholders.
+3. Extend `PredictionFeatures` with the four features named in the issue: time-of-day (already present), network congestion (new), historical corridor performance (upgrade from mocked to real), and anchor status (new — depends on [#2099](2099-anchor-reliability-scoring-ml.md)'s reliability score, or at minimum the existing `AnchorStatus` enum in [models.rs](../../backend/src/models.rs#L110)).
 
 ## 📁 Files to Create/Modify
 
@@ -62,8 +62,8 @@ pub struct PredictionFeatures {
 
 ### New features to add
 
-- **Network congestion**: derive from recent ledger throughput / average settlement latency (there's precedent — `AnchorMetrics.avg_settlement_time_ms` already tracks this per-anchor in [models.rs](backend/src/models.rs#L92); a network-wide equivalent is new).
-- **Anchor status**: fold in `AnchorStatus` (Green/Yellow/Red, [models.rs:110](backend/src/models.rs#L110)) or the enhanced score from #2099 for the anchors on either side of the corridor.
+- **Network congestion**: derive from recent ledger throughput / average settlement latency (there's precedent — `AnchorMetrics.avg_settlement_time_ms` already tracks this per-anchor in [models.rs](../../backend/src/models.rs#L92); a network-wide equivalent is new).
+- **Anchor status**: fold in `AnchorStatus` (Green/Yellow/Red, [models.rs:110](../../backend/src/models.rs#L110)) or the enhanced score from #2099 for the anchors on either side of the corridor.
 
 ### Replace mocked data getters
 
@@ -76,7 +76,7 @@ fn get_recent_success_rate(&self, corridor: &str) -> Option<f32> {
     Some(0.8 + (corridor.len() as f32 * 0.01) % 0.2) // placeholder
 }
 ```
-Both need to become real `self.db` queries against `corridor_metrics` (see [migrations/003_create_ingestion_and_payments.sql](backend/migrations/003_create_ingestion_and_payments.sql#L21) — `volume_usd`, `success_rate` are already columns there). Note `MLService.db` is currently `#[allow(dead_code)]` with a comment "Reserved for future ML model training from database" ([ml.rs:88](backend/src/ml.rs#L88)) — this issue is exactly that future work.
+Both need to become real `self.db` queries against `corridor_metrics` (see [migrations/003_create_ingestion_and_payments.sql](../../backend/migrations/003_create_ingestion_and_payments.sql#L21) — `volume_usd`, `success_rate` are already columns there). Note `MLService.db` is currently `#[allow(dead_code)]` with a comment "Reserved for future ML model training from database" ([ml.rs:88](backend/src/ml.rs#L88)) — this issue is exactly that future work.
 
 ## ✅ Acceptance Criteria
 

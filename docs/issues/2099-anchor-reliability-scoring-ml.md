@@ -11,9 +11,9 @@
 
 There are currently **three different, disconnected notions of anchor reliability** in the backend, and none of them are learned:
 
-1. [db/anchors.rs](backend/src/db/anchors.rs#L423) `get_recent_anchor_performance` — sets `reliability_score: success_rate` verbatim (a straight copy, no weighting at all). This is what [services/anchor_monitor.rs](backend/src/services/anchor_monitor.rs) polls every 5 minutes for alerting, comparing only against the *previous* poll (>10% success-rate drop, >50% latency increase — [anchor_monitor.rs:158-186](backend/src/services/anchor_monitor.rs#L158-L186)).
-2. [analytics.rs](backend/src/analytics.rs#L48) `compute_anchor_metrics` — a fixed-weight heuristic, `reliability_score = 0.7 * success_rate + 0.3 * settlement_time_score`. This is the one actually wired into the write path, called from [handlers.rs:192](backend/src/handlers.rs#L192) and [api/anchors.rs:201](backend/src/api/anchors.rs#L201) before `update_anchor_metrics` persists the score.
-3. [analytics.rs](backend/src/analytics.rs#L154) `compute_anchor_reliability_score` — a more elaborate composite (`0.6 * asset_performance_score + 0.3 * volume_score + 0.1 * asset_diversity_score`, with log-scaled volume and success weighted by per-asset volume). This one is fully built and unit-tested but **not called from any handler or API route** — it's dead code outside its own test module.
+1. [db/anchors.rs](../../backend/src/db/anchors.rs#L423) `get_recent_anchor_performance` — sets `reliability_score: success_rate` verbatim (a straight copy, no weighting at all). This is what [services/anchor_monitor.rs](../../backend/src/services/anchor_monitor.rs) polls every 5 minutes for alerting, comparing only against the *previous* poll (>10% success-rate drop, >50% latency increase — [anchor_monitor.rs:158-186](../../backend/src/services/anchor_monitor.rs#L158-L186)).
+2. [analytics.rs](../../backend/src/analytics.rs#L48) `compute_anchor_metrics` — a fixed-weight heuristic, `reliability_score = 0.7 * success_rate + 0.3 * settlement_time_score`. This is the one actually wired into the write path, called from [handlers.rs:192](../../backend/src/handlers.rs#L192) and [api/anchors.rs:201](../../backend/src/api/anchors.rs#L201) before `update_anchor_metrics` persists the score.
+3. [analytics.rs](../../backend/src/analytics.rs#L154) `compute_anchor_reliability_score` — a more elaborate composite (`0.6 * asset_performance_score + 0.3 * volume_score + 0.1 * asset_diversity_score`, with log-scaled volume and success weighted by per-asset volume). This one is fully built and unit-tested but **not called from any handler or API route** — it's dead code outside its own test module.
 
 All three are hand-picked fixed weights, not learned from data, and none of them use transaction *patterns* (time-of-day, streaks, volatility) or network conditions (congestion, ledger close times) — only the current snapshot's success/failure counts and settlement time.
 
@@ -21,7 +21,7 @@ This blocks any "predict which anchor to route through" feature, since every exi
 
 ## 💡 Solution
 
-Pick one of the three existing scoring paths as the real one (recommend consolidating on `compute_anchor_reliability_score` in `analytics.rs` since it's the most complete and already unit-tested — then wire it into `handlers.rs`/`api/anchors.rs` in place of `compute_anchor_metrics`, and make `get_recent_anchor_performance` in `db/anchors.rs` call the same code path instead of assigning `success_rate` directly). Then replace its fixed weights with a learned model that predicts reliability from historical performance data, transaction patterns, and network conditions, keeping the existing Green/Yellow/Red status thresholds ([models.rs](backend/src/models.rs#L127) `AnchorStatus::from_metrics`) as a fallback/sanity check during rollout.
+Pick one of the three existing scoring paths as the real one (recommend consolidating on `compute_anchor_reliability_score` in `analytics.rs` since it's the most complete and already unit-tested — then wire it into `handlers.rs`/`api/anchors.rs` in place of `compute_anchor_metrics`, and make `get_recent_anchor_performance` in `db/anchors.rs` call the same code path instead of assigning `success_rate` directly). Then replace its fixed weights with a learned model that predicts reliability from historical performance data, transaction patterns, and network conditions, keeping the existing Green/Yellow/Red status thresholds ([models.rs](../../backend/src/models.rs#L127) `AnchorStatus::from_metrics`) as a fallback/sanity check during rollout.
 
 Reuse the pattern already established for payment prediction in [ml.rs](backend/src/ml.rs) (`SimpleMLModel`, `PredictionFeatures`/`PredictionResult`) rather than inventing a second ML abstraction — either extend that module or add a sibling `anchor_ml.rs` with the same shape.
 
@@ -48,9 +48,9 @@ backend/src/ml.rs                     # optionally shared feature-engineering he
 
 ### Candidate features (from data already ingested)
 
-- Rolling success rate over multiple windows (1h / 24h / 7d) — currently only a single 60-minute window is queried ([db/anchors.rs](backend/src/db/anchors.rs#L377))
-- Settlement-time trend (`avg_settlement_time_ms` history is already stored in `anchor_metrics_history`, see [models.rs](backend/src/models.rs#L82))
-- Transaction volume and volume trend (`corridor_metrics.volume_usd`, [migrations/003_create_ingestion_and_payments.sql](backend/migrations/003_create_ingestion_and_payments.sql))
+- Rolling success rate over multiple windows (1h / 24h / 7d) — currently only a single 60-minute window is queried ([db/anchors.rs](../../backend/src/db/anchors.rs#L377))
+- Settlement-time trend (`avg_settlement_time_ms` history is already stored in `anchor_metrics_history`, see [models.rs](../../backend/src/models.rs#L82))
+- Transaction volume and volume trend (`corridor_metrics.volume_usd`, [migrations/003_create_ingestion_and_payments.sql](../../backend/migrations/003_create_ingestion_and_payments.sql))
 - Time-of-day / day-of-week seasonality (mirror the encoding already used in `PredictionFeatures` in [ml.rs](backend/src/ml.rs#L6))
 - Consecutive-failure streaks / volatility of success rate (currently unused signal — `AnchorMonitor` only looks at `last_metrics` from one prior poll)
 
@@ -74,7 +74,7 @@ Start with the same "simple linear model + sigmoid" approach as `SimpleMLModel` 
 
 - Unit tests for feature extraction against fixed `anchor_metrics_history` fixtures
 - Backtest harness comparing model score vs. baseline (`success_rate`) against actual next-window failures
-- Integration test: `GET` anchor endpoint in [api/anchors.rs](backend/src/api/anchors.rs) returns the new fields
+- Integration test: `GET` anchor endpoint in [api/anchors.rs](../../backend/src/api/anchors.rs) returns the new fields
 - Regression test that `AnchorStatus::from_metrics` thresholds are unaffected
 
 ## 🔗 Dependencies

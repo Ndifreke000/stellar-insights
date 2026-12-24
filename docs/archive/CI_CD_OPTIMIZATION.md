@@ -366,9 +366,9 @@ gh api repos/Ndifreke000/payraider/actions/caches/{cache-id} -X DELETE
 
 - [GitHub Actions Caching](https://docs.github.com/en/actions/using-workflows/caching-dependencies-to-speed-up-workflows)
 - [Docker Build Caching](https://docs.docker.com/build/cache/)
-- [Terraform Best Practices](terraform/README.md)
-- [Disaster Recovery Plan](disaster-recovery.md)
-- [Backup System](backup-system.md)
+- [Terraform Best Practices](../../terraform/README.md)
+- [Disaster Recovery Plan](../operations/disaster-recovery.md)
+- [Backup System](../operations/backup-system.md)
 
 ## Troubleshooting
 

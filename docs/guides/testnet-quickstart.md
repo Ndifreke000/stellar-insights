@@ -2,7 +2,7 @@
 
 This guide describes how to connect the entire PayRaider stack (backend, frontend, mobile, contracts, and SDK examples) to the Stellar Testnet.
 
-> Verified against a real, start-to-finish testnet deployment (fresh keypair → Friendbot funding → all 9 contracts deployed via `scripts/deploy-contracts-testnet.sh`, IDs recorded in [`contracts/.env.testnet`](../contracts/.env.testnet)). The steps and gotchas below reflect what actually happened, not just what was expected to work.
+> Verified against a real, start-to-finish testnet deployment (fresh keypair → Friendbot funding → all 9 contracts deployed via `scripts/deploy-contracts-testnet.sh`, IDs recorded in [`contracts/.env.testnet`](../../contracts/.env.testnet)). The steps and gotchas below reflect what actually happened, not just what was expected to work.
 
 ## Prerequisites
 

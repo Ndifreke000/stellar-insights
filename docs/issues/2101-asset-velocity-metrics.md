@@ -13,9 +13,9 @@ There is no concept of asset "velocity" anywhere in the codebase today — this 
 
 What exists today, for reference:
 - [migrations/026_create_verified_assets.sql](backend/migrations/026_create_verified_assets.sql) — `verified_assets` table has `trustline_count`, `transaction_count`, `total_volume_usd`, but these are point-in-time totals, not rates or turnover.
-- [migrations/003_create_ingestion_and_payments.sql](backend/migrations/003_create_ingestion_and_payments.sql) — `payments` table (per-payment rows with `asset_code`, `asset_issuer`, `amount`, `created_at`) and `corridor_metrics` (daily aggregates per asset pair) are the only raw material available to compute velocity from.
-- [components/dashboard/TopAssetsTable.tsx](frontend/src/components/dashboard/TopAssetsTable.tsx) and [components/dashboard/TopAssetsCard.tsx](frontend/src/components/dashboard/TopAssetsCard.tsx) — frontend only renders `symbol`, `name`, `volume24h`, `price`, `change24h`. No turnover/holder-churn fields exist in these types.
-- [components/anchors/AssetPortfolio.tsx](frontend/src/components/anchors/AssetPortfolio.tsx), [AssetDistributionChart.tsx](frontend/src/components/anchors/AssetDistributionChart.tsx) — per-anchor asset breakdowns, again static snapshots.
+- [migrations/003_create_ingestion_and_payments.sql](../../backend/migrations/003_create_ingestion_and_payments.sql) — `payments` table (per-payment rows with `asset_code`, `asset_issuer`, `amount`, `created_at`) and `corridor_metrics` (daily aggregates per asset pair) are the only raw material available to compute velocity from.
+- [components/dashboard/TopAssetsTable.tsx](../../frontend/src/components/dashboard/TopAssetsTable.tsx) and [components/dashboard/TopAssetsCard.tsx](../../frontend/src/components/dashboard/TopAssetsCard.tsx) — frontend only renders `symbol`, `name`, `volume24h`, `price`, `change24h`. No turnover/holder-churn fields exist in these types.
+- [components/anchors/AssetPortfolio.tsx](../../frontend/src/components/anchors/AssetPortfolio.tsx), [AssetDistributionChart.tsx](../../frontend/src/components/anchors/AssetDistributionChart.tsx) — per-anchor asset breakdowns, again static snapshots.
 
 Without velocity/turnover metrics, users can't tell whether an asset's volume is a few wallets churning the same balance repeatedly vs. broad, healthy circulation — which matters for assessing whether an asset (or anchor-issued token) is actually liquid or just noisy.
 
@@ -57,9 +57,9 @@ frontend/src/components/anchors/AssetDetailModal.tsx   # velocity detail/trend c
 
 ### Data sources
 
-- `payments` table ([migrations/003_create_ingestion_and_payments.sql](backend/migrations/003_create_ingestion_and_payments.sql#L1)) is per-transaction, so it's the source for frequency and the numerator of turnover/velocity — group by `asset_code`, `asset_issuer`, and a time bucket (hour/day).
+- `payments` table ([migrations/003_create_ingestion_and_payments.sql](../../backend/migrations/003_create_ingestion_and_payments.sql#L1)) is per-transaction, so it's the source for frequency and the numerator of turnover/velocity — group by `asset_code`, `asset_issuer`, and a time bucket (hour/day).
 - Distinct holder counts need `source_account`/`destination_account` distinct counts per asset per window — there's no existing "holders" table; `verified_assets.trustline_count` ([migrations/026](backend/migrations/026_create_verified_assets.sql#L15)) is the closest existing proxy for total holder count but is not time-windowed.
-- `corridor_metrics` ([migrations/003](backend/migrations/003_create_ingestion_and_payments.sql#L21)) already aggregates daily `volume_usd`/`success_rate` per asset pair and could seed the circulation-velocity denominator if a full balance snapshot isn't available.
+- `corridor_metrics` ([migrations/003](../../backend/migrations/003_create_ingestion_and_payments.sql#L21)) already aggregates daily `volume_usd`/`success_rate` per asset pair and could seed the circulation-velocity denominator if a full balance snapshot isn't available.
 
 ### Suggested formulas
 
@@ -90,7 +90,7 @@ circulation_velocity(asset, window) = SUM(amount WHERE asset AND window) / avg_b
 
 ## 🔗 Dependencies / Open Questions
 
-- **Balance data source**: circulation velocity needs a total-supply or average-balance figure per asset. Confirm whether this should come from live Horizon/RPC queries (see [rpc/stellar.rs](backend/src/rpc/stellar.rs)) or a periodic snapshot job, since it's not derivable from `payments` alone.
+- **Balance data source**: circulation velocity needs a total-supply or average-balance figure per asset. Confirm whether this should come from live Horizon/RPC queries (see [rpc/stellar.rs](../../backend/src/rpc/stellar.rs)) or a periodic snapshot job, since it's not derivable from `payments` alone.
 - Loosely related to [#2099](2099-anchor-reliability-scoring-ml.md)/[#2100](2100-payment-success-prediction-model.md) in that all three want richer historical/behavioral features — but this is net-new instrumentation, not an upgrade of an existing score.
 
 ## ⏱️ Estimated Effort
