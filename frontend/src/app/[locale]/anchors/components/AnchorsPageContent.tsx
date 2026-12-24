@@ -5,7 +5,6 @@ import {
   Award,
 } from "lucide-react";
 import { Link } from "@/i18n/navigation";
-import { MainLayout } from "@/components/layout";
 import { DataTablePagination } from "@/components/ui/DataTablePagination";
 import { ExportDialog } from "@/components/ExportDialog";
 import {
@@ -41,7 +40,7 @@ const AnchorsPageContent = () => {
 
 
   return (
-    <MainLayout>
+    <>
       <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
         {/* Page Header */}
         <div className="mb-8">
@@ -183,7 +182,7 @@ const AnchorsPageContent = () => {
         type="anchors"
         title="Stellar Anchors"
       />
-    </MainLayout>
+    </>
   );
 };
 

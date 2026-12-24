@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState } from "react";
-import { MainLayout } from "@/components/layout";
 import { ArrowLeft, Download, FileText, Mail, Table } from "lucide-react";
 import { PrintButton } from "@/components/PrintButton";
 import { Link } from "@/i18n/navigation";
@@ -132,7 +131,7 @@ export default function ExportPage() {
   };
 
   return (
-    <MainLayout>
+    <>
       <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto min-h-screen flex flex-col">
         {/* Header */}
         <div className="mb-8 flex items-center gap-4">
@@ -258,6 +257,6 @@ export default function ExportPage() {
           </div>
         </div>
       </div>
-    </MainLayout>
+    </>
   );
 }

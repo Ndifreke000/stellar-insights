@@ -1,5 +1,4 @@
 import { Suspense } from "react";
-import { MainLayout } from "@/components/layout";
 import AnchorsPageContent from "./components/AnchorsPageContent";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Skeleton, SkeletonTable } from "@/components/ui/Skeleton";
@@ -9,7 +8,7 @@ const AnchorsPage = () => {
     <ErrorBoundary>
       <Suspense
         fallback={
-          <MainLayout>
+          <>
             <div className="space-y-6">
               <div className="flex items-center gap-4 mb-8">
                 <Skeleton variant="circle" className="w-12 h-12" />
@@ -20,7 +19,7 @@ const AnchorsPage = () => {
               </div>
               <SkeletonTable rows={10} />
             </div>
-          </MainLayout>
+          </>
         }
       >
         <AnchorsPageContent />

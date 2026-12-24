@@ -18,7 +18,6 @@ const navLinkKeys = [
 const nonProductNavLinkKeys = [
   { key: "quests", href: "/quests", icon: BookOpen, descKey: "questsDesc" },
   { key: "governance", href: "/governance", icon: Info, descKey: "governanceDesc" },
-  { key: "game", href: "/game", icon: Info, descKey: "gameDesc" },
 ];
 
 const visibleNavLinkKeys = NON_PRODUCT_FEATURES_ENABLED

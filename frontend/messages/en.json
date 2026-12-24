@@ -48,11 +48,17 @@
         "networkData": "Network Data",
         "analytics": "Analytics",
         "monitoring": "Monitoring",
-        "developer": "Developer"
+        "developer": "Developer",
+        "payments": "Payments"
       },
       "chartExport": "Chart Export",
       "anchors": "Anchors",
-      "scorecards": "Scorecards"
+      "scorecards": "Scorecards",
+      "transactions": "Transactions",
+      "sendPayment": "Send Payment",
+      "depositWithdraw": "Deposit & Withdraw",
+      "notifications": "Notifications",
+      "apiDocs": "API Docs"
     }
   },
   "navbar": {

@@ -14,9 +14,6 @@ vi.mock("@/i18n/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
   Link: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a>,
 }));
-vi.mock("@/components/layout", () => ({
-  MainLayout: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}));
 vi.mock("@/lib/react-query/queries", () => ({
   useCorridorDetails: (ids: string[]) => corridorDetails(ids),
 }));

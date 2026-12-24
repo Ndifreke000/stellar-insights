@@ -27,7 +27,6 @@ import {
   VolumeTrendChart,
   SlippageTrendChart,
 } from "@/components/corridor-charts";
-import { MainLayout } from "@/components/layout";
 import { WebSocketStatus } from "@/components/WebSocketStatus";
 import { useRealtimeCorridors } from "@/hooks/useRealtimeCorridors";
 import { Link } from "@/i18n/navigation";
@@ -80,7 +79,7 @@ function CorridorDetailContent() {
 
   if (loading) {
     return (
-      <MainLayout>
+      <>
         <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
           <div className="mb-6">
             <Skeleton className="h-8 w-48 mb-4" />
@@ -103,13 +102,13 @@ function CorridorDetailContent() {
             </div>
           </div>
         </div>
-      </MainLayout>
+      </>
     );
   }
 
   if (!data) {
     return (
-      <MainLayout>
+      <>
         <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
           <BackButton fallbackHref="/corridors" label="Back to Corridors" className="flex items-center gap-2 text-blue-600 dark:text-link-primary hover:text-blue-700 dark:hover:text-blue-300 transition-colors font-medium mb-6 group" />
           <ObservedDataNotice
@@ -120,7 +119,7 @@ function CorridorDetailContent() {
             retrying={detailQuery.isFetching}
           />
         </div>
-      </MainLayout>
+      </>
     );
   }
 
@@ -142,7 +141,7 @@ function CorridorDetailContent() {
     );
 
   return (
-    <MainLayout>
+    <>
       <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
         <nav className="flex items-center gap-2 text-sm text-muted-foreground dark:text-muted-foreground mb-6 overflow-x-auto whitespace-nowrap pb-2">
           <Link
@@ -434,7 +433,7 @@ function CorridorDetailContent() {
           onClose={() => setIsAlertModalOpen(false)}
         />
       </div>
-    </MainLayout>
+    </>
   );
 }
 export default function CorridorDetailPage() {

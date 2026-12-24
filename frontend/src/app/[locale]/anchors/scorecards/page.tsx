@@ -1,5 +1,4 @@
 import { Suspense } from "react";
-import { MainLayout } from "@/components/layout";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { SkeletonCard } from "@/components/ui/Skeleton";
 import { AnchorScorecards } from "@/components/anchors/scorecards/AnchorScorecards";
@@ -11,7 +10,7 @@ export const metadata = {
 
 export default function AnchorScorecardsPage() {
   return (
-    <MainLayout>
+    <>
       <ErrorBoundary>
         {/* useSearchParams needs a Suspense boundary for static rendering. */}
         <Suspense
@@ -26,6 +25,6 @@ export default function AnchorScorecardsPage() {
           <AnchorScorecards />
         </Suspense>
       </ErrorBoundary>
-    </MainLayout>
+    </>
   );
 }

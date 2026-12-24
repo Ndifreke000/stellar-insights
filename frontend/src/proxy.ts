@@ -107,8 +107,6 @@ const UNLOCALIZED_PATHS = [
   "/offline",
   "/api-docs",
   "/settings/gdpr",
-  // app/components/time-range and app/demo/notifications are demo pages that
-  // need the locale layout's providers; they are intentionally not listed.
 ];
 
 export function isUnlocalizedPath(pathname: string): boolean {

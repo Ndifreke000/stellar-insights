@@ -15,7 +15,6 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { Link } from "@/i18n/navigation";
-import { MainLayout } from "@/components/layout";
 import { CorridorDetailData } from "@/lib/api/corridors";
 import { useCorridorDetails } from "@/lib/react-query/queries";
 import {
@@ -356,7 +355,7 @@ function ComparisonContent() {
 
 export default function ComparePage() {
   return (
-    <MainLayout>
+    <>
       <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
         <Suspense
           fallback={
@@ -368,6 +367,6 @@ export default function ComparePage() {
           <ComparisonContent />
         </Suspense>
       </div>
-    </MainLayout>
+    </>
   );
 }

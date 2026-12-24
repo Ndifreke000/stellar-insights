@@ -45,14 +45,20 @@
         "networkData": "Datos de Red",
         "analytics": "Análisis",
         "monitoring": "Monitoreo",
-        "developer": "Desarrollador"
+        "developer": "Desarrollador",
+        "payments": "Pagos"
       },
       "failedPayments": "Pagos Fallidos",
       "settlementDistribution": "Dist. de Liquidación",
       "status": "Estado del Sistema",
       "corridorAlerts": "Alertas de Corredores",
       "anchors": "Anclas",
-      "scorecards": "Calificaciones"
+      "scorecards": "Calificaciones",
+      "transactions": "Transacciones",
+      "sendPayment": "Enviar Pago",
+      "depositWithdraw": "Depositar y Retirar",
+      "notifications": "Notificaciones",
+      "apiDocs": "Documentación API"
     }
   },
   "navbar": {

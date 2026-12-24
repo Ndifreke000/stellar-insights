@@ -13,7 +13,6 @@ import {
   Radio,
   Server,
 } from "lucide-react";
-import { MainLayout } from "@/components/layout";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton, SkeletonCard } from "@/components/ui/Skeleton";
 import { FreshnessBadge } from "@/components/ui/FreshnessBadge";
@@ -125,7 +124,7 @@ export default function StatusPage() {
         : "healthy";
 
   return (
-    <MainLayout>
+    <>
       <ErrorBoundary>
         <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-8">
           {/* Header */}
@@ -428,6 +427,6 @@ export default function StatusPage() {
           )}
         </div>
       </ErrorBoundary>
-    </MainLayout>
+    </>
   );
 }

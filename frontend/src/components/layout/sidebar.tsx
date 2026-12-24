@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import NextLink from "next/link";
 import { Link, usePathname } from "@/i18n/navigation";
 import { useTranslations } from "next-intl";
 import {
@@ -28,6 +29,11 @@ import {
   X,
   Anchor,
   Award,
+  ArrowLeftRight,
+  ArrowDownToLine,
+  Send,
+  Download,
+  BookOpen,
 } from "lucide-react";
 import { useUserPreferences } from "@/contexts/UserPreferencesContext";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
@@ -61,8 +67,18 @@ const navGroups = [
       { key: "apiUsage", icon: Activity, path: "/analytics/api" },
       { key: "failedPayments", icon: BarChart3, path: "/analytics/failed-payments" },
       { key: "settlementDistribution", icon: Gauge, path: "/analytics/settlement-distribution" },
+      { key: "chartExport", icon: Download, path: "/analytics/export" },
       { key: "calculator", icon: Calculator, path: "/calculator" },
       { key: "performance", icon: Gauge, path: "/performance" },
+    ],
+  },
+  {
+    key: "payments",
+    items: [
+      { key: "transactions", icon: ArrowLeftRight, path: "/transactions" },
+      { key: "sendPayment", icon: Send, path: "/send-payment" },
+      { key: "depositWithdraw", icon: ArrowDownToLine, path: "/deposit-withdraw" },
+      { key: "sep6", icon: Database, path: "/sep6" },
     ],
   },
   {
@@ -72,6 +88,7 @@ const navGroups = [
       { key: "networkHealth", icon: Activity, path: "/health" },
       { key: "alerts", icon: Activity, path: "/alerts" },
       { key: "corridorAlerts", icon: Bell, path: "/corridor-alerts" },
+      { key: "notifications", icon: Bell, path: "/notifications" },
       { key: "forecasting", icon: TrendingUp, path: "/corridors/forecasting" },
     ],
   },
@@ -81,8 +98,8 @@ const navGroups = [
       { key: "apiKeys", icon: Key, path: "/developer/keys" },
       { key: "governance", icon: ScrollText, path: "/governance" },
       { key: "quests", icon: Trophy, path: "/quests" },
+      { key: "apiDocs", icon: BookOpen, path: "/api-docs" },
       { key: "privacy", icon: Shield, path: "/settings/gdpr" },
-      { key: "sep6", icon: Database, path: "/sep6" },
     ],
   },
 ];
@@ -93,6 +110,10 @@ interface SidebarProps {
 }
 
 type NavItem = { key: string; icon: typeof LayoutDashboard; path: string };
+
+// Pages served from app/ directly (outside app/[locale]); they must not get a
+// locale prefix. Keep in sync with UNLOCALIZED_PATHS in src/proxy.ts.
+const UNLOCALIZED_NAV_PATHS = new Set(["/api-docs"]);
 
 function NavLink({
   item,
@@ -108,8 +129,9 @@ function NavLink({
   onClick?: () => void;
 }) {
   const Icon = item.icon;
+  const LinkComponent = UNLOCALIZED_NAV_PATHS.has(item.path) ? NextLink : Link;
   return (
-    <Link
+    <LinkComponent
       href={item.path}
       onClick={onClick}
       aria-current={isActive ? "page" : undefined}
@@ -131,7 +153,7 @@ function NavLink({
       {isActive && !collapsed && (
         <div className="ml-auto w-1 h-4 rounded-full bg-accent shadow-[0_0_8px_rgba(99,102,241,0.6)]" aria-hidden="true" />
       )}
-    </Link>
+    </LinkComponent>
   );
 }
 

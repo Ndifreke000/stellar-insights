@@ -46,13 +46,19 @@
         "networkData": "网络数据",
         "analytics": "分析",
         "monitoring": "监控",
-        "developer": "开发者"
+        "developer": "开发者",
+        "payments": "支付"
       },
       "failedPayments": "失败的付款",
       "settlementDistribution": "结算分布",
       "status": "系统状态",
       "anchors": "锚点",
-      "scorecards": "评分卡"
+      "scorecards": "评分卡",
+      "transactions": "交易",
+      "sendPayment": "发送付款",
+      "depositWithdraw": "存款与取款",
+      "notifications": "通知",
+      "apiDocs": "API 文档"
     }
   },
   "navbar": {
