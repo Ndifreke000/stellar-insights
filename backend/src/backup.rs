@@ -15,7 +15,7 @@ const MISSED_SCHEDULE_GRACE_MINUTES: i64 = 15;
 /// Every SQLite database file starts with this 16-byte header.
 const SQLITE_HEADER: &[u8] = b"SQLite format 3\0";
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct BackupConfig {
     pub enabled: bool,
     pub db_path: String,
@@ -30,6 +30,36 @@ pub struct BackupConfig {
     pub s3_access_key: Option<String>,
     pub s3_secret_key: Option<String>,
     pub s3_keep_count: usize,
+}
+
+// Manual Debug so credentials and the encryption key never reach the logs.
+impl std::fmt::Debug for BackupConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BackupConfig")
+            .field("enabled", &self.enabled)
+            .field("db_path", &self.db_path)
+            .field("backup_dir", &self.backup_dir)
+            .field("keep_days", &self.keep_days)
+            .field("schedule_hour_utc", &self.schedule_hour_utc)
+            .field(
+                "encryption_key",
+                &self.encryption_key.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("s3_enabled", &self.s3_enabled)
+            .field("s3_bucket", &self.s3_bucket)
+            .field("s3_endpoint", &self.s3_endpoint)
+            .field("s3_region", &self.s3_region)
+            .field(
+                "s3_access_key",
+                &self.s3_access_key.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field(
+                "s3_secret_key",
+                &self.s3_secret_key.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("s3_keep_count", &self.s3_keep_count)
+            .finish()
+    }
 }
 
 impl BackupConfig {

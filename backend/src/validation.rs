@@ -676,7 +676,9 @@ mod transfer_server_public_tests {
 
     #[test]
     fn accepts_public_anchors() {
-        assert!(transfer_server_is_public("https://testanchor.stellar.org/sep31"));
+        assert!(transfer_server_is_public(
+            "https://testanchor.stellar.org/sep31"
+        ));
         assert!(transfer_server_is_public("https://8.8.8.8/"));
     }
 }

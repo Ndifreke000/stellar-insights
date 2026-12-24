@@ -37,7 +37,7 @@ const BACKOFF_MULTIPLIER: u64 = 2;
 const REQUEST_TIMEOUT_SECS: u64 = 30;
 
 /// Configuration for the contract service
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ContractConfig {
     /// Soroban RPC endpoint URL
     pub rpc_url: String,
@@ -47,6 +47,18 @@ pub struct ContractConfig {
     pub network_passphrase: String,
     /// Source account secret key for signing transactions
     pub source_secret_key: String,
+}
+
+// Manual Debug so the signing seed never ends up in logs or panic messages.
+impl std::fmt::Debug for ContractConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ContractConfig")
+            .field("rpc_url", &self.rpc_url)
+            .field("contract_id", &self.contract_id)
+            .field("network_passphrase", &self.network_passphrase)
+            .field("source_secret_key", &"[REDACTED]")
+            .finish()
+    }
 }
 
 /// Service for interacting with the Soroban snapshot contract
