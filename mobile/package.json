@@ -50,7 +50,7 @@
     "@react-native/typescript-config": "^0.88.1",
     "@testing-library/react-native": "^14.1.0",
     "@types/jest": "^30.0.0",
-    "@types/node": "^26.6.4",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-test-renderer": "^19.3.0",
     "@typescript-eslint/eslint-plugin": "^8.76.0",
