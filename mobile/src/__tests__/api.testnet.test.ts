@@ -1,6 +1,6 @@
 /**
  * Testnet API smoke tests — run with:
- *   jest --testPathPattern=testnet
+ *   npm run test:testnet
  *
  * These tests hit the live Stellar testnet; they require network access
  * and are intentionally excluded from the default CI suite.

@@ -5,6 +5,12 @@ module.exports = {
   preset: '@react-native/jest-preset',
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
   setupFilesAfterEnv: ['<rootDir>/jest.setup.js'],
+  // *.testnet.test.ts hit the live Stellar testnet; keep them out of the
+  // default (CI) run. Use `npm run test:testnet` to run them.
+  testPathIgnorePatterns: [
+    '/node_modules/',
+    ...(process.env.RUN_TESTNET_TESTS === '1' ? [] : ['\\.testnet\\.test\\.[jt]sx?$']),
+  ],
   transformIgnorePatterns: [
     'node_modules/(?!(react-native|@react-native|@react-native-async-storage|@react-navigation|@notifee|@stellar|@noble|@exodus|uint8array-extras)/)',
   ],

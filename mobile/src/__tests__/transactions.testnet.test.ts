@@ -1,6 +1,6 @@
 /**
  * Testnet transaction smoke tests — run with:
- *   jest --testPathPattern=testnet
+ *   npm run test:testnet
  *
  * These tests verify the shape and content of transaction data from the live
  * Stellar testnet. They require network access and are excluded from the default
