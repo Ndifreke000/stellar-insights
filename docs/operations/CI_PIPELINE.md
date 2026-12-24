@@ -25,7 +25,7 @@ Workflows that were deleted because they were failing on `main` (rust-lint, cove
 | `sdk-release.yml` | `sdk/**` (PR = dry run) | `check`, `release`, `python` |
 | `plugin.yml` | `sdk/typescript/**`, `sdk/mcp-server/**`, `plugins/**` | `test`, `docker`, `publish-plugin` |
 | `mobile-ci.yml` | `mobile/**` | `mobile`: lint, type-check, Jest |
-| `dependency-policy.yml` | manifests and `docs/DEPENDENCIES.md` (plus weekly cron) | `policy` |
+| `dependency-policy.yml` | manifests and `docs/architecture/DEPENDENCIES.md` (plus weekly cron) | `policy` |
 | `secret-scanning.yml` | every PR / push to `main` | `trufflehog`, `tracked-credentials` |
 | `enforce-folder-size.yml` | every push and PR | `policy_check` |
 | `pr-malware-guard.yml` | `pull_request_target` | `scan` (comments "DO NOT MERGE" and adds a `malware` label when a PR looks malicious) |
