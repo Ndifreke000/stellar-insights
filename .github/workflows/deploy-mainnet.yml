@@ -12,9 +12,7 @@ on:
       - 'v*'
 
 permissions:
-  id-token: write
   contents: read
-  attestations: write
 
 env:
   AWS_REGION: us-east-1
@@ -44,6 +42,10 @@ jobs:
           fi
 
   build-contracts:
+    permissions:
+      contents: read
+      id-token: write      # attest-build-provenance (Sigstore)
+      attestations: write  # attest-build-provenance
     name: Reproducible Contract Build
     runs-on: ubuntu-latest
     steps:
@@ -100,6 +102,9 @@ jobs:
         run: bash scripts/pre-mainnet-checklist.sh
 
   deploy:
+    permissions:
+      contents: read
+      id-token: write  # AWS OIDC
     name: Build, Push & Deploy Mainnet
     needs: pre-mainnet-checklist
     runs-on: ubuntu-latest
