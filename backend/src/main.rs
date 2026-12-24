@@ -705,6 +705,10 @@ async fn main() -> anyhow::Result<()> {
         .layer(middleware::from_fn(obs_metrics::http_metrics_middleware))
         .layer(middleware::from_fn(request_response_logging_middleware))
         .layer(middleware::from_fn(request_id_middleware))
+        // Baseline OWASP security response headers (nosniff, DENY framing, HSTS, CSP for JSON).
+        .layer(middleware::from_fn(
+            payraider_backend::security_headers::security_headers_middleware,
+        ))
         .layer(timeout_layer)
         .layer(
             CompressionLayer::new()

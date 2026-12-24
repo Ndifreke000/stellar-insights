@@ -49,6 +49,7 @@ pub mod payload_limit;
 pub mod rate_limit;
 pub mod replay;
 pub mod request_id;
+pub mod security_headers;
 pub mod services;
 pub mod session;
 pub mod shutdown;

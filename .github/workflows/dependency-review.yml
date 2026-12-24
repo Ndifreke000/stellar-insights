@@ -1,0 +1,28 @@
+# Blocks pull requests that add dependencies with known vulnerabilities
+# (GitHub advisories, including malware advisories) or with licenses that are
+# incompatible with this project. OWASP Top 10:2025 A03 (Software Supply
+# Chain Failures).
+name: Dependency Review
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    name: Dependency review
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure

@@ -80,3 +80,19 @@ cargo install cargo-audit --locked
 # Frontend
 (cd frontend && pnpm audit --prod --audit-level=high)
 ```
+
+## Security Controls (2026 baseline)
+
+Mapped to OWASP Top 10:2025, OWASP ASVS 5.0 and OWASP API Security Top 10.
+
+| Area | Control | Where |
+|------|---------|-------|
+| Supply chain (A03) | CodeQL SAST (TypeScript, Rust, Actions) | `.github/workflows/codeql.yml` |
+| Supply chain (A03) | Dependency review on PRs (blocks high-severity / malware advisories) | `.github/workflows/dependency-review.yml` |
+| Supply chain (A03) | OpenSSF Scorecard (weekly) | `.github/workflows/scorecard.yml` |
+| Supply chain (A03) | PR malware guard, secret scanning, Dependabot, version pinning policy | `pr-malware-guard.yml`, `secret-scanning.yml`, `dependency-policy.yml` |
+| Misconfiguration (A02) | API security headers (nosniff, DENY framing, HSTS, `default-src 'none'` CSP for JSON, no `Server` banner) | `backend/src/security_headers.rs` |
+| Misconfiguration (A02) | Frontend nonce-based CSP, HSTS, COOP, Permissions-Policy, no `X-Powered-By`, no public source maps | `frontend/src/proxy.ts`, `frontend/next.config.ts` |
+| Access control (A01) | JWT/API-key auth, admin IP allow-list, CSRF tokens, request signing | `backend/src/auth*`, `frontend/src/lib/csrf.ts` |
+| Resource abuse (API4) | Per-client and cost-based rate limiting, payload limit, concurrency limit, request timeout | `backend/src/rate_limit.rs`, `backend/src/middleware/` |
+| Contracts | `require_auth` on every privileged entry point, two-step admin transfer, time-locked upgrades, pause switch, `overflow-checks = true` in release | `contracts/payraider/src/lib.rs`, `contracts/Cargo.toml` |

@@ -42,18 +42,26 @@ const securityHeaders = [
   },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
-  { key: "X-XSS-Protection", value: "1; mode=block" },
+  // OWASP (2025+): the legacy XSS auditor is removed from browsers and could be
+  // abused for cross-site leaks; "0" disables it. CSP is the XSS control.
+  { key: "X-XSS-Protection", value: "0" },
+  { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+  { key: "X-Permitted-Cross-Domain-Policies", value: "none" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   {
     key: "Permissions-Policy",
-    value: "camera=(), microphone=(), geolocation=()",
+    value:
+      "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()",
   },
 ];
 
 const nextConfig: NextConfig = {
   output: 'standalone',
   compress: true,
-  productionBrowserSourceMaps: true,
+  // Never ship readable source to browsers. Sentry still receives hidden
+  // source maps at build time and deletes them after upload (see below).
+  productionBrowserSourceMaps: false,
+  poweredByHeader: false,
   async headers() {
     return [
       {
