@@ -501,6 +501,69 @@ mod tests {
 /// A plain string-prefix check would let `https://anchor.com` approve
 /// `https://anchor.com.evil.net` or `https://anchor.com@evil.net`, and the
 /// proxies forward the caller's SEP-10 JWT to whatever host they hit.
+/// True if `transfer_server` is an http(s) URL that does not point at the
+/// local machine or a private network. Used by the SEP-24/SEP-31 proxies when
+/// no explicit allow-list is configured, so the proxy (which forwards the
+/// caller's JWT) can't be aimed at cloud metadata endpoints or internal
+/// services. Hostnames are checked by name only (no DNS resolution).
+#[must_use]
+pub fn transfer_server_is_public(transfer_server: &str) -> bool {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    fn v4_public(ip: Ipv4Addr) -> bool {
+        let o = ip.octets();
+        !(ip.is_private()
+            || ip.is_loopback()
+            || ip.is_link_local()
+            || ip.is_unspecified()
+            || ip.is_broadcast()
+            || ip.is_multicast()
+            || ip.is_documentation()
+            || o[0] == 0
+            || (o[0] == 100 && (o[1] & 0xc0) == 64))
+    }
+    fn v6_public(ip: Ipv6Addr) -> bool {
+        if let Some(v4) = ip.to_ipv4_mapped() {
+            return v4_public(v4);
+        }
+        let seg0 = ip.segments()[0];
+        !(ip.is_loopback()
+            || ip.is_unspecified()
+            || ip.is_multicast()
+            || (seg0 & 0xfe00) == 0xfc00
+            || (seg0 & 0xffc0) == 0xfe80)
+    }
+
+    let Ok(target) = reqwest::Url::parse(transfer_server.trim()) else {
+        return false;
+    };
+    if !matches!(target.scheme(), "http" | "https")
+        || !target.username().is_empty()
+        || target.password().is_some()
+    {
+        return false;
+    }
+    match target.host() {
+        Some(url::Host::Ipv4(ip)) => v4_public(ip),
+        Some(url::Host::Ipv6(ip)) => v6_public(ip),
+        Some(url::Host::Domain(d)) => {
+            let d = d.trim_end_matches('.').to_ascii_lowercase();
+            if let Ok(ip) = d.parse::<IpAddr>() {
+                return match ip {
+                    IpAddr::V4(v4) => v4_public(v4),
+                    IpAddr::V6(v6) => v6_public(v6),
+                };
+            }
+            !(d == "localhost"
+                || d.ends_with(".localhost")
+                || d.ends_with(".local")
+                || d.ends_with(".internal")
+                || !d.contains('.'))
+        }
+        None => false,
+    }
+}
+
 #[must_use]
 pub fn transfer_server_allowed(transfer_server: &str, allowed: &[String]) -> bool {
     let Ok(target) = reqwest::Url::parse(transfer_server.trim()) else {
@@ -582,5 +645,38 @@ mod transfer_server_allowlist_tests {
         let list = allow(&["*"]);
         assert!(transfer_server_allowed("https://whatever.example", &list));
         assert!(!transfer_server_allowed("file:///etc/passwd", &list));
+    }
+}
+
+#[cfg(test)]
+mod transfer_server_public_tests {
+    use super::transfer_server_is_public;
+
+    #[test]
+    fn rejects_internal_targets() {
+        for u in [
+            "http://localhost:8080",
+            "http://127.0.0.1/",
+            "http://169.254.169.254/latest/meta-data",
+            "http://10.0.0.5",
+            "http://192.168.1.1",
+            "http://100.64.0.1",
+            "http://[::1]/",
+            "http://[fd00::1]/",
+            "http://[::ffff:127.0.0.1]/",
+            "http://metadata.google.internal",
+            "http://intranet",
+            "https://user:pw@anchor.example.com",
+            "ftp://anchor.example.com",
+            "not a url",
+        ] {
+            assert!(!transfer_server_is_public(u), "{u} should be rejected");
+        }
+    }
+
+    #[test]
+    fn accepts_public_anchors() {
+        assert!(transfer_server_is_public("https://testanchor.stellar.org/sep31"));
+        assert!(transfer_server_is_public("https://8.8.8.8/"));
     }
 }

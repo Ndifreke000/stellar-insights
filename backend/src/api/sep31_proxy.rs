@@ -35,7 +35,7 @@ fn allowed_origins() -> Vec<String> {
 fn is_origin_allowed(transfer_server: &str) -> bool {
     let allowed = allowed_origins();
     if allowed.is_empty() {
-        return true;
+        return crate::validation::transfer_server_is_public(transfer_server);
     }
     crate::validation::transfer_server_allowed(transfer_server, &allowed)
 }

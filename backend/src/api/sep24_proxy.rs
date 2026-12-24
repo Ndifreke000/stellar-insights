@@ -28,7 +28,7 @@ const CB_FAILURE_THRESHOLD: u32 = 5;
 const CB_OPEN_DURATION: Duration = Duration::from_secs(30);
 
 /// Allowed transfer server hosts (env: `SEP24_ALLOWED_ORIGINS`, comma-separated).
-/// If unset, any origin is allowed (use in dev only).
+/// If unset, any public (non-loopback, non-private) http(s) origin is allowed.
 fn allowed_origins() -> Vec<String> {
     std::env::var("SEP24_ALLOWED_ORIGINS")
         .ok()
@@ -39,7 +39,7 @@ fn allowed_origins() -> Vec<String> {
 fn is_origin_allowed(transfer_server: &str) -> bool {
     let allowed = allowed_origins();
     if allowed.is_empty() {
-        return true;
+        return crate::validation::transfer_server_is_public(transfer_server);
     }
     crate::validation::transfer_server_allowed(transfer_server, &allowed)
 }

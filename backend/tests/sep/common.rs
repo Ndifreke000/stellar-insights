@@ -10,6 +10,13 @@ use serde_json::{json, Value};
 use tower::util::ServiceExt;
 
 pub async fn mock_anchor_url() -> String {
+    // The proxies refuse loopback targets unless an allow-list is set; the
+    // mock anchor listens on 127.0.0.1, so allow every origin in tests.
+    for var in ["SEP24_ALLOWED_ORIGINS", "SEP31_ALLOWED_ORIGINS"] {
+        if std::env::var(var).is_err() {
+            std::env::set_var(var, "*");
+        }
+    }
     if let Ok(url) = std::env::var("MOCK_ANCHOR_URL") {
         return url.trim_end_matches('/').to_string();
     }
