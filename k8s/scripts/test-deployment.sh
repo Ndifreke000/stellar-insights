@@ -98,15 +98,14 @@ else
     echo "Response: $HEALTH_CHECK"
 fi
 
-# Check HPA
+# Check backend replica pinning (SQLite single writer, ADR 0001; no backend HPA)
 echo ""
-echo "=== Checking Horizontal Pod Autoscaler ==="
-HPA=$(kubectl get hpa -n "$NAMESPACE" --no-headers)
-if [ -z "$HPA" ]; then
-    echo -e "${YELLOW}Warning: No HPA found${NC}"
+echo "=== Checking backend single-writer replica count ==="
+BACKEND_REPLICAS=$(kubectl get deployment payraider-backend -n "$NAMESPACE" -o jsonpath='{.spec.replicas}')
+if [ "$BACKEND_REPLICAS" != "1" ]; then
+    echo -e "${YELLOW}Warning: payraider-backend has ${BACKEND_REPLICAS:-unknown} replicas (expected 1)${NC}"
 else
-    echo "$HPA"
-    echo -e "${GREEN}✓ HPA is configured${NC}"
+    echo -e "${GREEN}✓ payraider-backend pinned to 1 replica${NC}"
 fi
 
 # Check PDB

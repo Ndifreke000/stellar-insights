@@ -124,6 +124,12 @@ against it since:
   environment configuration reflects a real intended requirement rather
   than boilerplate copied from a template, that's a stronger signal to
   revisit trigger #4 than anything below.
+- **Single-writer enforced in manifests.** The k8s backend HPA was removed, and
+  `k8s/overlays/mainnet/hpa-patch.yaml` (which set 3–10 replicas) was deleted with it.
+  `k8s/backend/single-writer-policy.yaml` is a ValidatingAdmissionPolicy (Kubernetes
+  1.30+) that denies any backend Deployment or `deployments/scale` update with replicas
+  above 1. It covers `kubectl scale` and any future HPA. Lifting it is a
+  Postgres/multi-writer change, not a manifest edit.
 - Fargate/pod local storage is ephemeral; pinning to 1 replica without a
   persistent volume would have meant every redeploy wiped the database.
   Added an EFS volume (ECS) and a PVC (k8s), both mounted at `/data`.

@@ -10,7 +10,9 @@ metadata:
 spec:
   # Pinned to 1: SQLite (docs/adr/0001-sqlite-vs-postgres.md) permits
   # exactly one writer and there is no shared storage for multiple
-  # replicas to safely share one database file.
+  # replicas to safely share one database file. There is deliberately no
+  # HPA for this Deployment; backend/single-writer-policy.yaml rejects any
+  # replica count above 1 at admission (including kubectl scale).
   replicas: 1
   strategy:
     # Recreate, not RollingUpdate: the backend-data PVC below is
