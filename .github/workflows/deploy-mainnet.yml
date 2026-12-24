@@ -23,9 +23,12 @@ env:
   K8S_NAMESPACE: payraider-mainnet
   # Pinned stellar-cli image for reproducible contract WASM builds.
   # Bump the digest deliberately; the digest is what guarantees reproducibility.
-  STELLAR_CLI_IMAGE: stellar/stellar-cli:22.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  # soroban-sdk >= 23 targets wasm32v1-none (stellar-cli >= 23 builds it by
+  # default); keep WASM_PATH in sync with scripts/deploy-contracts-*.sh.
+  # NOTE: the digest below is still a placeholder and must be pinned before use.
+  STELLAR_CLI_IMAGE: stellar/stellar-cli:23.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000
   CONTRACT_NAME: payraider
-  WASM_PATH: contracts/target/wasm32-unknown-unknown/release/payraider.wasm
+  WASM_PATH: contracts/target/wasm32v1-none/release/payraider.wasm
 
 jobs:
   validate-input:
