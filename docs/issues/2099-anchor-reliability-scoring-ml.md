@@ -23,7 +23,7 @@ This blocks any "predict which anchor to route through" feature, since every exi
 
 Pick one of the three existing scoring paths as the real one (recommend consolidating on `compute_anchor_reliability_score` in `analytics.rs` since it's the most complete and already unit-tested — then wire it into `handlers.rs`/`api/anchors.rs` in place of `compute_anchor_metrics`, and make `get_recent_anchor_performance` in `db/anchors.rs` call the same code path instead of assigning `success_rate` directly). Then replace its fixed weights with a learned model that predicts reliability from historical performance data, transaction patterns, and network conditions, keeping the existing Green/Yellow/Red status thresholds ([models.rs](../../backend/src/models.rs#L127) `AnchorStatus::from_metrics`) as a fallback/sanity check during rollout.
 
-Reuse the pattern already established for payment prediction in [ml.rs](backend/src/ml.rs) (`SimpleMLModel`, `PredictionFeatures`/`PredictionResult`) rather than inventing a second ML abstraction — either extend that module or add a sibling `anchor_ml.rs` with the same shape.
+Reuse the pattern already established for payment prediction in `ml.rs` (`SimpleMLModel`, `PredictionFeatures`/`PredictionResult`) rather than inventing a second ML abstraction — either extend that module or add a sibling `anchor_ml.rs` with the same shape.
 
 ## 📁 Files to Create/Modify
 
@@ -51,12 +51,12 @@ backend/src/ml.rs                     # optionally shared feature-engineering he
 - Rolling success rate over multiple windows (1h / 24h / 7d) — currently only a single 60-minute window is queried ([db/anchors.rs](../../backend/src/db/anchors.rs#L377))
 - Settlement-time trend (`avg_settlement_time_ms` history is already stored in `anchor_metrics_history`, see [models.rs](../../backend/src/models.rs#L82))
 - Transaction volume and volume trend (`corridor_metrics.volume_usd`, [migrations/003_create_ingestion_and_payments.sql](../../backend/migrations/003_create_ingestion_and_payments.sql))
-- Time-of-day / day-of-week seasonality (mirror the encoding already used in `PredictionFeatures` in [ml.rs](backend/src/ml.rs#L6))
+- Time-of-day / day-of-week seasonality (mirror the encoding already used in `PredictionFeatures` in `ml.rs`)
 - Consecutive-failure streaks / volatility of success rate (currently unused signal — `AnchorMonitor` only looks at `last_metrics` from one prior poll)
 
 ### Model
 
-Start with the same "simple linear model + sigmoid" approach as `SimpleMLModel` in [ml.rs](backend/src/ml.rs#L22) for consistency and easy offline retraining, with a `model_version` field carried through to the API response (already the pattern in [api/ml.rs](backend/src/api/ml.rs#L19) `PredictionResponse`). Leave room to swap in a heavier model later without changing the call sites.
+Start with the same "simple linear model + sigmoid" approach as `SimpleMLModel` in `ml.rs` for consistency and easy offline retraining, with a `model_version` field carried through to the API response (already the pattern in `api/ml.rs` `PredictionResponse`). Leave room to swap in a heavier model later without changing the call sites.
 
 ## ✅ Acceptance Criteria
 
@@ -67,7 +67,7 @@ Start with the same "simple linear model + sigmoid" approach as `SimpleMLModel` 
 - [ ] Existing Green/Yellow/Red thresholds still work as a sanity bound on the model's output (no silent contradiction between score and status)
 - [ ] `AnchorMonitor::check_anchors` alerting keeps working — degradation alerts should fire off the model's trend, not only the single-poll diff
 - [ ] Backtest against historical `anchor_metrics_history` rows shows the model score correlates with actual subsequent failures better than the raw success rate baseline
-- [ ] Retraining path documented/scripted (mirror `MLService::retrain_weekly` in [ml.rs](backend/src/ml.rs#L174))
+- [ ] Retraining path documented/scripted (mirror `MLService::retrain_weekly` in `ml.rs`)
 - [ ] Existing tests in `analytics.rs`'s `#[cfg(test)] mod tests` (16 tests covering both scoring functions) are updated or superseded, not left testing dead code
 
 ## 🧪 Testing Strategy

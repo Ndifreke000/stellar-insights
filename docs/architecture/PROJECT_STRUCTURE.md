@@ -110,8 +110,5 @@ remaining here is project-specific.
 - [Testnet quickstart](../guides/testnet-quickstart.md)
 - [Full documentation index](../README.md)
 - [Root README](../../README.md)
-
-Note: this document previously linked to `backend/README.md`,
-`frontend/README.md`, and a root-level `CONTRIBUTING.md` — none of those
-files exist in the repo. Removed rather than left dangling; if/when those
-are written, re-add the links here.
+- [Architecture overview](../../ARCHITECTURE.md)
+- [Backend README](../../backend/README.md), [Frontend README](../../frontend/README.md), [Contributing](../../CONTRIBUTING.md)

@@ -26,7 +26,7 @@ cd stellar-insights
 cd backend && cp .env.example .env && cargo run
 
 # frontend
-cd ../frontend && npm install && npm run dev
+cd ../frontend && corepack enable && pnpm install && pnpm dev
 
 # contracts
 cd ../contracts && cargo test --workspace
@@ -36,6 +36,7 @@ See [`docs/guides/testnet-quickstart.md`](docs/guides/testnet-quickstart.md) for
 
 ## Documentation
 
+- [Architecture overview](ARCHITECTURE.md) (components, data flow, deploy topology)
 - [Documentation index](docs/README.md)
 - [Integration guide](docs/guides/INTEGRATION_GUIDE.md) and [plugin / SDK reference](docs/guides/PLUGIN.md)
 - [REST API reference](backend/docs/api/API_DOCUMENTATION.md)

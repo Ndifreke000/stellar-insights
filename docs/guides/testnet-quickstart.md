@@ -138,7 +138,8 @@ To point the Next.js frontend to the testnet backend API:
 3. Run the development server:
    ```bash
    cd frontend
-   npm run dev
+   pnpm install
+   pnpm dev
    ```
 
 ---

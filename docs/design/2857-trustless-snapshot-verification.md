@@ -31,7 +31,7 @@ Code checked on `main` at `d60acbb2`.
 - [`services/contract.rs`](../../backend/src/services/contract.rs):
   `submit_snapshot(hash, epoch)` invokes `submit_snapshot` on `SNAPSHOT_CONTRACT_ID`.
   `verify_snapshot_exists` ignores its arguments (`_hash`, `_ledger`) and is a stub.
-- [`contracts/analytics`](../../contracts/analytics/src/lib.rs):
+- `contracts/analytics` (since archived; the live contract is [`contracts/payraider`](../../contracts/payraider/src/lib.rs)):
   `get_snapshot(epoch) -> Option<SnapshotMetadata { epoch, timestamp, hash: BytesN<32>, submitter, ledger_sequence, expires_at }>`.
   Snapshots can be pruned (`prune_snapshot_hash`) or expire (`submit_snapshot_with_ttl`).
 - [`services/contract_listener.rs`](../../backend/src/services/contract_listener.rs)

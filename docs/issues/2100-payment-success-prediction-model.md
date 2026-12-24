@@ -11,12 +11,12 @@
 
 There are currently **two separate, disconnected prediction endpoints**:
 
-1. [api/prediction.rs](backend/src/api/prediction.rs) — `POST /api/predict/success`, a pure mock that returns `rng.gen_range(0.8..0.98)` with hardcoded `alternative_routes` strings. No real inputs are used at all.
-2. [api/ml.rs](backend/src/api/ml.rs) → [ml.rs](backend/src/ml.rs) — a real (if simple) linear model, `SimpleMLModel::predict`, using 6 features: `corridor_hash`, `amount_usd` (log-scaled), `hour_of_day`, `day_of_week`, `liquidity_depth`, `recent_success_rate`.
+1. `api/prediction.rs` — `POST /api/predict/success`, a pure mock that returns `rng.gen_range(0.8..0.98)` with hardcoded `alternative_routes` strings. No real inputs are used at all.
+2. `api/ml.rs` → `ml.rs` — a real (if simple) linear model, `SimpleMLModel::predict`, using 6 features: `corridor_hash`, `amount_usd` (log-scaled), `hour_of_day`, `day_of_week`, `liquidity_depth`, `recent_success_rate`.
 
 The real model in `ml.rs` also has two mocked feature sources that were never wired to actual data:
-- `get_corridor_liquidity` — returns `corridor.len() * 100.0 + 1000.0`, i.e. a function of the string length, not real liquidity ([ml.rs:164](backend/src/ml.rs#L164))
-- `get_recent_success_rate` — returns `0.8 + (corridor.len() % 20) / 100.0`, also a function of string length ([ml.rs:169](backend/src/ml.rs#L169))
+- `get_corridor_liquidity` — returns `corridor.len() * 100.0 + 1000.0`, i.e. a function of the string length, not real liquidity (`ml.rs:164`)
+- `get_recent_success_rate` — returns `0.8 + (corridor.len() % 20) / 100.0`, also a function of string length (`ml.rs:169`)
 
 And the issue's requested features — time-of-day patterns, network congestion, historical corridor performance, and anchor status — are only partially present: `hour_of_day`/`day_of_week` exist but network congestion and anchor status are entirely missing from `PredictionFeatures`.
 
@@ -58,7 +58,7 @@ pub struct PredictionFeatures {
 }
 ```
 
-`SimpleMLModel::predict` is a 6-weight linear model + sigmoid ([ml.rs:47-74](backend/src/ml.rs#L47-L74)); `weights` are currently hardcoded (`vec![0.1, 0.3, 0.05, 0.02, 0.4, 0.6]`) rather than learned — `train()` is a documented placeholder that doesn't actually update weights ([ml.rs:76-83](backend/src/ml.rs#L76-L83)). Retraining should either implement real gradient descent or call out to an offline training job that produces new weights.
+`SimpleMLModel::predict` is a 6-weight linear model + sigmoid (`ml.rs:47-74`); `weights` are currently hardcoded (`vec![0.1, 0.3, 0.05, 0.02, 0.4, 0.6]`) rather than learned — `train()` is a documented placeholder that doesn't actually update weights (`ml.rs:76-83`). Retraining should either implement real gradient descent or call out to an offline training job that produces new weights.
 
 ### New features to add
 
@@ -76,7 +76,7 @@ fn get_recent_success_rate(&self, corridor: &str) -> Option<f32> {
     Some(0.8 + (corridor.len() as f32 * 0.01) % 0.2) // placeholder
 }
 ```
-Both need to become real `self.db` queries against `corridor_metrics` (see [migrations/003_create_ingestion_and_payments.sql](../../backend/migrations/003_create_ingestion_and_payments.sql#L21) — `volume_usd`, `success_rate` are already columns there). Note `MLService.db` is currently `#[allow(dead_code)]` with a comment "Reserved for future ML model training from database" ([ml.rs:88](backend/src/ml.rs#L88)) — this issue is exactly that future work.
+Both need to become real `self.db` queries against `corridor_metrics` (see [migrations/003_create_ingestion_and_payments.sql](../../backend/migrations/003_create_ingestion_and_payments.sql#L21) — `volume_usd`, `success_rate` are already columns there). Note `MLService.db` is currently `#[allow(dead_code)]` with a comment "Reserved for future ML model training from database" (`ml.rs:88`) — this issue is exactly that future work.
 
 ## ✅ Acceptance Criteria
 

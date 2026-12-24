@@ -29,23 +29,20 @@ Only the latest release on `main` receives security fixes.
 
 ## Dependency Vulnerability Management
 
-Dependencies are scanned by the [Dependency Vulnerability Scan](.github/workflows/security-scan.yml)
-workflow on every push and pull request to `main`/`develop`, and weekly on Mondays.
+Supply-chain and code scanning run in these workflows:
 
-| Check | Tool | Fails when |
-|-------|------|------------|
-| Rust (backend, contracts) | `cargo audit --deny warnings` | Any RustSec advisory not ignored in `backend/.cargo/audit.toml` |
-| Frontend | `pnpm audit --prod` | High/critical advisory in a production dependency (on `main` and scheduled runs) |
-| Pull requests | `actions/dependency-review-action` | The PR adds a dependency with a high/critical advisory |
-| Python SDK | `pip-audit` | Any known vulnerability |
-| SBOM | `cargo-cyclonedx`, `@cyclonedx/cyclonedx-npm` | — (CycloneDX SBOMs uploaded as `backend-sbom` / `frontend-sbom` artifacts, kept 90 days) |
+| Workflow | What it checks |
+|----------|----------------|
+| [`dependency-review.yml`](.github/workflows/dependency-review.yml) | Blocks a PR that adds a dependency with a known (high/critical or malware) advisory or an incompatible licence |
+| [`dependency-policy.yml`](.github/workflows/dependency-policy.yml) | Enforces the pinning rules in [DEPENDENCIES.md](docs/architecture/DEPENDENCIES.md) |
+| [`codeql.yml`](.github/workflows/codeql.yml) | CodeQL SAST for TypeScript, Rust and the workflows themselves |
+| [`secret-scanning.yml`](.github/workflows/secret-scanning.yml) | TruffleHog on the diff, plus a check for credentials in tracked files |
+| [`scorecard.yml`](.github/workflows/scorecard.yml) | Weekly OpenSSF Scorecard |
 
-When a scan fails on `main` or on the schedule, the workflow opens (or comments on) a
-`[Security] Dependency vulnerabilities detected` issue labelled `security`.
-
-On pull requests, the frontend's pre-existing advisories are reported as a warning rather
-than blocking, so unrelated PRs are not held up; new vulnerable dependencies are still
-blocked by dependency review.
+The former `security-scan.yml` (`cargo audit`, `pnpm audit`, `pip-audit`, SBOMs) was
+removed while it was failing; see
+[REMOVED_CI_WORKFLOWS.md](docs/operations/REMOVED_CI_WORKFLOWS.md). Run those audits
+locally until it is restored.
 
 [Dependabot](.github/dependabot.yml) opens weekly update PRs for all Cargo, npm and
 GitHub Actions manifests. Dependabot security alerts and security updates should be enabled

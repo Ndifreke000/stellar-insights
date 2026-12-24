@@ -1,6 +1,6 @@
 # Stellar Insights documentation
 
-Project-wide documentation. Each app keeps its own docs next to its code:
+Project-wide documentation. Start with the [architecture overview](../ARCHITECTURE.md). Each app keeps its own docs next to its code:
 
 | App | Docs |
 | --- | --- |
