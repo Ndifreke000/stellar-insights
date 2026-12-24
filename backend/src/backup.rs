@@ -1289,6 +1289,13 @@ mod tests {
             keep_days: 7,
             schedule_hour_utc: 2,
             encryption_key: None,
+            s3_enabled: false,
+            s3_bucket: None,
+            s3_endpoint: None,
+            s3_region: None,
+            s3_access_key: None,
+            s3_secret_key: None,
+            s3_keep_count: 10,
         };
 
         let manager = BackupManager::new(config);
@@ -1315,6 +1322,13 @@ mod tests {
             keep_days: 7,
             schedule_hour_utc: 2,
             encryption_key: None,
+            s3_enabled: false,
+            s3_bucket: None,
+            s3_endpoint: None,
+            s3_region: None,
+            s3_access_key: None,
+            s3_secret_key: None,
+            s3_keep_count: 10,
         };
 
         let manager = BackupManager::new(config);
@@ -1330,6 +1344,13 @@ mod tests {
             keep_days: 30,
             schedule_hour_utc: 2,
             encryption_key: None,
+            s3_enabled: false,
+            s3_bucket: None,
+            s3_endpoint: None,
+            s3_region: None,
+            s3_access_key: None,
+            s3_secret_key: None,
+            s3_keep_count: 10,
         };
 
         let manager = BackupManager::new(config);
@@ -1352,6 +1373,13 @@ mod tests {
             keep_days: 30,
             schedule_hour_utc: 2,
             encryption_key: None,
+            s3_enabled: false,
+            s3_bucket: None,
+            s3_endpoint: None,
+            s3_region: None,
+            s3_access_key: None,
+            s3_secret_key: None,
+            s3_keep_count: 10,
         };
 
         let manager = BackupManager::new(config);
@@ -1474,6 +1502,13 @@ mod tests {
             keep_days: 30,
             schedule_hour_utc: 2,
             encryption_key: Some("key".to_string()),
+            s3_enabled: false,
+            s3_bucket: None,
+            s3_endpoint: None,
+            s3_region: None,
+            s3_access_key: None,
+            s3_secret_key: None,
+            s3_keep_count: 10,
         };
         assert_eq!(config.encryption_key, Some("key".to_string()));
     }
@@ -1493,6 +1528,13 @@ mod tests {
             keep_days: 7,
             schedule_hour_utc: 2,
             encryption_key: None,
+            s3_enabled: false,
+            s3_bucket: None,
+            s3_endpoint: None,
+            s3_region: None,
+            s3_access_key: None,
+            s3_secret_key: None,
+            s3_keep_count: 10,
         };
 
         let manager = BackupManager::new(config);
