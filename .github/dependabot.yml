@@ -87,16 +87,8 @@ updates:
       # under TypeScript 7 (native compiler, no JS API), so lint can't run.
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
-      # The babel preset must match the installed react-native minor: 0.89.x
-      # maps react-native/unstable-internals-do-not-use, which react-native
-      # 0.88 lacks, so every jest suite fails. Bump it together with RN.
-      - dependency-name: "@react-native/babel-preset"
-        update-types: ["version-update:semver-minor", "version-update:semver-major"]
-      # Same coupling for the jest preset: 0.89.x maps
-      # react-native/Libraries/AppState/useAppState (absent in RN 0.88), so
-      # every jest suite fails to resolve. Bump it together with RN.
-      - dependency-name: "@react-native/jest-preset"
-        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      # Keep react-native and the @react-native/* tooling on the same minor:
+      # bump them together (presets map RN internals that differ per minor).
 
   # SDK TypeScript npm dependencies
   - package-ecosystem: "npm"
