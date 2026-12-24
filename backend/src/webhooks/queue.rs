@@ -4,6 +4,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
+use crate::observability::tracing::send_traced;
 use crate::webhooks::{DeliveryLog, Webhook, WebhookService};
 
 /// A single webhook delivery job
@@ -296,7 +297,7 @@ async fn deliver_webhook(service: &WebhookService, job: &WebhookJob) -> anyhow::
         .header("Content-Type", "application/json")
         .body(body.clone());
 
-    let response = request.send().await?;
+    let response = send_traced(request, "webhook").await?;
 
     // Log delivery result
     let resp_status = response.status();

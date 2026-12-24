@@ -1,4 +1,5 @@
 use crate::broadcast::{Message, NotificationChannel};
+use crate::observability::tracing::send_traced;
 use crate::rpc::circuit_breaker::{integration_circuit_breaker, SharedCircuitBreaker};
 use crate::webhooks::WebhookSignature;
 use async_trait::async_trait;
@@ -79,7 +80,7 @@ impl NotificationChannel for WebhookChannel {
             let body = payload_str.clone();
             self.breaker
                 .call(async move {
-                    let response = request.body(body).send().await?;
+                    let response = send_traced(request.body(body), "webhook").await?;
                     if !response.status().is_success() {
                         anyhow::bail!("webhook endpoint {} returned {}", url, response.status());
                     }

@@ -1,6 +1,6 @@
 //! Paginated Horizon fetches with `DoS` caps.
 
-use crate::observability::tracing::inject_trace_context;
+use crate::observability::tracing::send_traced;
 use crate::rpc::stellar::*;
 use anyhow::{Context, Result};
 use std::fmt::Write;
@@ -210,9 +210,7 @@ impl StellarRpcClient {
             }
 
             let response = self
-                .retry_request(|| async {
-                    inject_trace_context(self.client.get(&url)).send().await
-                })
+                .retry_request(|| async { send_traced(self.client.get(&url), "horizon").await })
                 .await
                 .context("Failed to fetch account payments page")?;
 

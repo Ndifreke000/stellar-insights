@@ -1,4 +1,5 @@
 pub mod brute_force;
+pub mod key_ring;
 pub mod oauth;
 /// SEP-10 authentication — canonical implementation.
 ///
@@ -35,7 +36,7 @@ pub mod token_refresh {
 use anyhow::{anyhow, Result};
 use argon2::{password_hash::phc::PasswordHash, Argon2, PasswordVerifier};
 use chrono::{Duration, Utc};
-use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
+use jsonwebtoken::{DecodingKey, EncodingKey};
 use redis::aio::MultiplexedConnection;
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
@@ -44,11 +45,11 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-fn jwt_encoding_key(secret: &str) -> Result<EncodingKey> {
+pub(super) fn jwt_encoding_key(secret: &str) -> Result<EncodingKey> {
     EncodingKey::from_secret(secret.as_bytes()).map_err(|e| anyhow!("Invalid JWT secret: {e}"))
 }
 
-fn jwt_decoding_key(secret: &str) -> Result<DecodingKey> {
+pub(super) fn jwt_decoding_key(secret: &str) -> Result<DecodingKey> {
     DecodingKey::from_secret(secret.as_bytes()).map_err(|e| anyhow!("Invalid JWT secret: {e}"))
 }
 
@@ -161,7 +162,7 @@ pub struct Claims {
 
 /// Authentication service
 pub struct AuthService {
-    jwt_secret: String,
+    key_ring: Arc<key_ring::KeyRing>,
     redis_connection: Arc<RwLock<Option<MultiplexedConnection>>>,
     db_pool: SqlitePool,
     session_service: crate::session::SessionService,
@@ -189,6 +190,8 @@ impl AuthService {
             "JWT_SECRET must not use a placeholder value — generate a cryptographically secure random key"
         );
 
+        let key_ring = key_ring::KeyRing::from_env(&jwt_secret)
+            .unwrap_or_else(|e| panic!("Invalid JWT key configuration: {e}"));
         let session_service = crate::session::SessionService::new(db_pool.clone());
         let twofa = crate::twofa::TwoFAService::new(
             db_pool.clone(),
@@ -196,7 +199,7 @@ impl AuthService {
         );
 
         Self {
-            jwt_secret,
+            key_ring: Arc::new(key_ring),
             redis_connection,
             db_pool,
             session_service,
@@ -218,6 +221,8 @@ impl AuthService {
             "JWT_SECRET must not use a placeholder value — generate a cryptographically secure random key"
         );
 
+        let key_ring = key_ring::KeyRing::from_env(&jwt_secret)
+            .unwrap_or_else(|e| panic!("Invalid JWT key configuration: {e}"));
         let session_service = crate::session::SessionService::new(db_pool.clone());
         let twofa = crate::twofa::TwoFAService::new(
             db_pool.clone(),
@@ -225,7 +230,7 @@ impl AuthService {
         );
 
         Self {
-            jwt_secret,
+            key_ring: Arc::new(key_ring),
             redis_connection,
             db_pool,
             session_service,
@@ -233,12 +238,12 @@ impl AuthService {
         }
     }
 
-    /// The resolved JWT signing secret (from Vault or JWT_SECRET), for
-    /// wiring `auth_middleware`'s `JwtSecret` extension to the same value
-    /// this service uses to issue tokens.
+    /// The JWT key ring (active signing key plus retired keys), for wiring
+    /// `auth_middleware`'s `JwtSecret` extension to the same keys this service
+    /// uses to issue and verify tokens.
     #[must_use]
-    pub fn jwt_secret(&self) -> &str {
-        &self.jwt_secret
+    pub fn key_ring(&self) -> Arc<key_ring::KeyRing> {
+        Arc::clone(&self.key_ring)
     }
 
     /// Session management (list/revoke), for HTTP handlers that need to act
@@ -309,12 +314,9 @@ impl AuthService {
             is_admin: user.is_admin,
         };
 
-        encode(
-            &Header::default(),
-            &claims,
-            &jwt_encoding_key(&self.jwt_secret)?,
-        )
-        .map_err(|e| anyhow!("Failed to generate access token: {e}"))
+        self.key_ring
+            .encode(&claims)
+            .map_err(|e| anyhow!("Failed to generate access token: {e}"))
     }
 
     /// Generate refresh token with session tracking
@@ -341,21 +343,14 @@ impl AuthService {
             is_admin: user.is_admin,
         };
 
-        encode(
-            &Header::default(),
-            &claims,
-            &jwt_encoding_key(&self.jwt_secret)?,
-        )
-        .map_err(|e| anyhow!("Failed to generate refresh token: {e}"))
+        self.key_ring
+            .encode(&claims)
+            .map_err(|e| anyhow!("Failed to generate refresh token: {e}"))
     }
 
     /// Validate and decode token
     pub fn validate_token(&self, token: &str) -> Result<Claims> {
-        let validation = Validation::default();
-
-        decode::<Claims>(token, &jwt_decoding_key(&self.jwt_secret)?, &validation)
-            .map(|data| data.claims)
-            .map_err(|e| anyhow!("Invalid token: {e}"))
+        self.key_ring.decode::<Claims>(token, Utc::now())
     }
 
     /// Store refresh token in Redis
@@ -610,12 +605,9 @@ impl AuthService {
             is_admin: user.is_admin,
         };
 
-        encode(
-            &Header::default(),
-            &claims,
-            &jwt_encoding_key(&self.jwt_secret)?,
-        )
-        .map_err(|e| anyhow!("Failed to generate pending 2FA token: {e}"))
+        self.key_ring
+            .encode(&claims)
+            .map_err(|e| anyhow!("Failed to generate pending 2FA token: {e}"))
     }
 
     /// Refresh access token with refresh token rotation and reuse detection.

@@ -84,6 +84,15 @@ This means tokens signed by the previous key remain valid until they naturally e
 
 ## JWKS Endpoint
 
+Implemented at `GET /.well-known/jwks.json` (public, no authentication,
+`Cache-Control: public, max-age=300`). The document lists the active key and
+every retired key whose `retire_at` is still in the future. Each entry carries
+`kty`, `use`, `alg` and `kid` only.
+
+Because the current keys are HMAC (HS256), the endpoint publishes key IDs but
+not key material. Third parties cannot verify signatures from this document
+alone; that needs asymmetric keys (RS256/ES256), which is not implemented yet.
+
 Expose public key material at:
 
 ```
@@ -125,18 +134,26 @@ The endpoint:
 
 ## Configuration
 
-Add to `.env` / secrets manager:
+As implemented in `backend/src/auth/key_ring.rs`:
 
 ```
-# Comma-separated JSON objects or a path to a key ring file
-JWT_KEY_RING='[{"kid":"2026-10-18","secret":"<hex>","alg":"HS256","created_at":"2026-10-18T00:00:00Z"}]'
+# Secret of the active signing key (existing variable, min 32 characters)
+JWT_SECRET=<random, at least 32 characters>
 
-# Maximum number of previous keys to retain
-JWT_KEY_RING_MAX_PREVIOUS=2
+# kid of the active key (default: "default")
+JWT_ACTIVE_KID=2026-10-18
 
-# Token TTL (used to determine when previous keys can be pruned)
-JWT_ACCESS_TOKEN_TTL_SECONDS=3600
+# Optional JSON array of retired keys. Each verifies tokens until retire_at.
+JWT_RETIRED_KEYS='[{"kid":"2026-07-01","secret":"<at least 32 characters>","retire_at":"2026-10-18T01:00:00Z"}]'
 ```
+
+Rotation procedure: set `JWT_RETIRED_KEYS` to include the old key with
+`retire_at` set to at least the rotation time plus the refresh token lifetime
+(7 days), because refresh tokens are signed with the same keys. Then set
+`JWT_SECRET` and `JWT_ACTIVE_KID` to the new key and deploy. Once `retire_at`
+passes, the old key is no longer accepted and can be removed from the
+configuration. An invalid key ring (short secret, duplicate `kid`,
+malformed JSON) stops the backend at startup.
 
 ---
 
@@ -147,7 +164,13 @@ JWT_ACCESS_TOKEN_TTL_SECONDS=3600
 | JWT header | `{ "alg": "HS256" }` | `{ "alg": "HS256", "kid": "<key-id>" }` |
 | Verification | Single key from env | Key ring lookup by `kid` |
 | Unknown `kid` | — | `401 Unauthorized` |
-| JWKS discovery | Not available | `GET /.well-known/jwks.json` |
+| JWKS discovery | Not available | `GET /.well-known/jwks.json` (key IDs only, HS256) |
+| Retired key verification | — | Accepted until `retire_at`, then rejected |
+
+Tokens issued before this change have no `kid` header. They are verified
+against the active key only. Rotating the active key therefore invalidates
+them. Either wait for them to expire (access tokens 1 hour, refresh tokens
+7 days) or accept a forced re-login at the first rotation.
 
 **Migration path for existing clients**: Tokens issued before this change carry no `kid` header. For a safe rollover period, fall back to the legacy single-key verification when `kid` is absent. Remove the fallback after all pre-rotation tokens have expired (one token TTL after the deploy).
 

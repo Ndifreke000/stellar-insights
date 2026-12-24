@@ -1,7 +1,7 @@
 //! Horizon REST endpoints of [`StellarRpcClient`] (ledgers, payments,
 //! trades, order books, transactions, operations, effects).
 
-use crate::observability::tracing::inject_trace_context;
+use crate::observability::tracing::send_traced;
 use crate::rpc::error::RpcError;
 use crate::rpc::metrics;
 use crate::rpc::stellar::*;
@@ -26,8 +26,7 @@ impl StellarRpcClient {
 
     async fn fetch_latest_ledger_internal(&self) -> Result<LedgerInfo, RpcError> {
         let url = format!("{}/ledgers?order=desc&limit=1", self.horizon_url);
-        let response = inject_trace_context(self.client.get(&url))
-            .send()
+        let response = send_traced(self.client.get(&url), "horizon")
             .await
             .map_err(|e| RpcError::NetworkError(e.to_string()))?;
         if !response.status().is_success() {
@@ -64,8 +63,7 @@ impl StellarRpcClient {
         sequence: u64,
     ) -> Result<LedgerInfo, RpcError> {
         let url = format!("{}/ledgers/{}", self.horizon_url, sequence);
-        let response = inject_trace_context(self.client.get(&url))
-            .send()
+        let response = send_traced(self.client.get(&url), "horizon")
             .await
             .map_err(|e| RpcError::NetworkError(e.to_string()))?;
         if !response.status().is_success() {
@@ -113,8 +111,7 @@ impl StellarRpcClient {
         if let Some(c) = cursor {
             let _ = write!(url, "&cursor={c}");
         }
-        let response = inject_trace_context(self.client.get(&url))
-            .send()
+        let response = send_traced(self.client.get(&url), "horizon")
             .await
             .map_err(|e| RpcError::NetworkError(e.to_string()))?;
         if !response.status().is_success() {
@@ -158,8 +155,7 @@ impl StellarRpcClient {
         if let Some(c) = cursor {
             let _ = write!(url, "&cursor={c}");
         }
-        let response = inject_trace_context(self.client.get(&url))
-            .send()
+        let response = send_traced(self.client.get(&url), "horizon")
             .await
             .map_err(|e| RpcError::NetworkError(e.to_string()))?;
         if !response.status().is_success() {
@@ -214,8 +210,7 @@ impl StellarRpcClient {
             "{}/order_book?{}&{}&limit={}",
             self.horizon_url, selling_params, buying_params, limit
         );
-        let response = inject_trace_context(self.client.get(&url))
-            .send()
+        let response = send_traced(self.client.get(&url), "horizon")
             .await
             .map_err(|e| RpcError::NetworkError(e.to_string()))?;
         if !response.status().is_success() {
@@ -249,8 +244,7 @@ impl StellarRpcClient {
             "{}/ledgers/{}/payments?limit=200",
             self.horizon_url, sequence
         );
-        let response = inject_trace_context(self.client.get(&url))
-            .send()
+        let response = send_traced(self.client.get(&url), "horizon")
             .await
             .map_err(|e| RpcError::NetworkError(e.to_string()))?;
         if !response.status().is_success() {
@@ -292,8 +286,7 @@ impl StellarRpcClient {
             "{}/ledgers/{}/transactions?limit=200&include_failed=true",
             self.horizon_url, sequence
         );
-        let response = inject_trace_context(self.client.get(&url))
-            .send()
+        let response = send_traced(self.client.get(&url), "horizon")
             .await
             .map_err(|e| RpcError::NetworkError(e.to_string()))?;
         if !response.status().is_success() {
@@ -337,8 +330,7 @@ impl StellarRpcClient {
             "{}/ledgers/{}/operations?limit=200",
             self.horizon_url, sequence
         );
-        let response = inject_trace_context(self.client.get(&url))
-            .send()
+        let response = send_traced(self.client.get(&url), "horizon")
             .await
             .map_err(|e| RpcError::NetworkError(e.to_string()))?;
         if !response.status().is_success() {
@@ -382,8 +374,7 @@ impl StellarRpcClient {
             "{}/operations/{}/effects?limit=200",
             self.horizon_url, operation_id
         );
-        let response = inject_trace_context(self.client.get(&url))
-            .send()
+        let response = send_traced(self.client.get(&url), "horizon")
             .await
             .map_err(|e| RpcError::NetworkError(e.to_string()))?;
         if !response.status().is_success() {
@@ -427,8 +418,7 @@ impl StellarRpcClient {
             "{}/accounts/{}/payments?order=desc&limit={}",
             self.horizon_url, account_id, limit
         );
-        let response = inject_trace_context(self.client.get(&url))
-            .send()
+        let response = send_traced(self.client.get(&url), "horizon")
             .await
             .map_err(|e| RpcError::NetworkError(e.to_string()))?;
         if !response.status().is_success() {
@@ -484,8 +474,7 @@ impl StellarRpcClient {
             "{}/paths/strict-send?{}&source_amount={}&{}",
             self.horizon_url, source_params, source_amount, dest_params
         );
-        let response = inject_trace_context(self.client.get(&url))
-            .send()
+        let response = send_traced(self.client.get(&url), "horizon")
             .await
             .map_err(|e| RpcError::NetworkError(e.to_string()))?;
         if !response.status().is_success() {

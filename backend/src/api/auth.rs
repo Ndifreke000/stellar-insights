@@ -5,6 +5,7 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
+use chrono::Utc;
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock};
@@ -568,6 +569,53 @@ pub async fn revoke_other_sessions(
     Ok((StatusCode::OK, Json(body)).into_response())
 }
 
+/// GET /.well-known/jwks.json - Key IDs of the active and retired JWT keys
+///
+/// Public discovery document. Only key IDs are published (see
+/// `KeyRing::jwks`); the signing secrets are never included.
+#[utoipa::path(
+    get,
+    path = "/.well-known/jwks.json",
+    responses(
+        (status = 200, description = "JWKS document with active and retired key IDs")
+    ),
+    tag = "Auth"
+)]
+pub async fn jwks(State(auth_service): State<Arc<AuthService>>) -> Response {
+    let body = auth_service.key_ring().jwks(Utc::now());
+    (
+        [(axum::http::header::CACHE_CONTROL, "public, max-age=300")],
+        Json(body),
+    )
+        .into_response()
+}
+
+/// POST /api/auth/sessions/revoke-all - Revoke every session, including this one
+#[utoipa::path(
+    post,
+    path = "/api/auth/sessions/revoke-all",
+    responses(
+        (status = 200, description = "All sessions revoked"),
+        (status = 401, description = "Unauthorized")
+    ),
+    tag = "Auth"
+)]
+pub async fn revoke_all_sessions(
+    State(auth_service): State<Arc<AuthService>>,
+    auth_user: AuthUser,
+) -> Result<Response, AuthApiError> {
+    auth_service
+        .session_service()
+        .revoke_all_sessions(&auth_user.user_id)
+        .await
+        .map_err(|_| AuthApiError::InternalError)?;
+
+    let body = json!({
+        "message": "All sessions revoked"
+    });
+    Ok((StatusCode::OK, Json(body)).into_response())
+}
+
 /// Create auth routes
 pub fn routes(auth_service: Arc<AuthService>) -> Router {
     // Public: no token exists yet to check.
@@ -575,7 +623,8 @@ pub fn routes(auth_service: Arc<AuthService>) -> Router {
         .route("/api/auth/login", post(login))
         .route("/api/auth/verify-2fa", post(verify_2fa))
         .route("/api/auth/refresh", post(refresh))
-        .route("/api/auth/logout", post(logout));
+        .route("/api/auth/logout", post(logout))
+        .route("/.well-known/jwks.json", get(jwks));
 
     // Protected: these act on the caller's own session(s), so they need a
     // verified identity. AuthUser (used inside the handlers) only resolves
@@ -588,6 +637,7 @@ pub fn routes(auth_service: Arc<AuthService>) -> Router {
             "/api/auth/sessions/revoke-others",
             post(revoke_other_sessions),
         )
+        .route("/api/auth/sessions/revoke-all", post(revoke_all_sessions))
         .layer(axum::middleware::from_fn(
             crate::auth_middleware::auth_middleware,
         ));
