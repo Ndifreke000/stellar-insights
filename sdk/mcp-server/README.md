@@ -9,7 +9,7 @@ It is a thin adapter over [`@payraider/sdk`](../typescript). It is read-only:
 it never moves funds or signs anything.
 
 For REST and SDK integration without MCP, and for installing it as a Claude
-plugin, see [`docs/PLUGIN.md`](../../docs/PLUGIN.md).
+plugin, see [`docs/guides/PLUGIN.md`](../../docs/guides/PLUGIN.md).
 
 ## The pre-payment check
 

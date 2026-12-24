@@ -13,7 +13,7 @@
 #   pinned instance -- see ADR 0001)
 # ✓ Redis Multi-AZ with automatic failover
 # ✓ Litestream continuous S3 replication + backup.rs local snapshots
-#   (see docs/backup-system.md)
+#   (see docs/operations/backup-system.md)
 # ✓ CloudWatch monitoring and alarms
 # ✓ VPC Flow Logs for security
 # ✗ No auto-scaling: pinned to 1 task (SQLite single-writer constraint)
@@ -38,7 +38,7 @@
 #
 # Pre-deployment Checklist:
 # [ ] Vault secrets configured (same as production)
-# [ ] Litestream replication and restore tested (see docs/backup-system.md)
+# [ ] Litestream replication and restore tested (see docs/operations/backup-system.md)
 # [ ] EFS volume mounts and persists across a task restart
 # [ ] CloudWatch alarms configured and tested
 # [ ] Load testing plan defined against the single pinned instance

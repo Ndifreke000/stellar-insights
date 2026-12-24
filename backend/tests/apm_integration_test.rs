@@ -143,7 +143,7 @@ fn test_w3c_trace_context_support() {
 fn test_apm_documentation_exists() {
     // Verify APM setup documentation is available
 
-    let apm_docs = &repo_file("docs/APM_INTEGRATION.md");
+    let apm_docs = &repo_file("docs/observability/APM_INTEGRATION.md");
     assert!(
         std::path::Path::new(apm_docs).exists(),
         "APM documentation must exist at {}",

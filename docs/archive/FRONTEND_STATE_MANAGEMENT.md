@@ -105,4 +105,4 @@ query per distinct key, and the network tab should show one request per key per 
 
 ## Pagination
 
-List endpoints return `PaginatedResponse<T>` (`src/lib/api/pagination.ts`). See `docs/API_PAGINATION.md`.
+List endpoints return `PaginatedResponse<T>` (`src/lib/api/pagination.ts`). See `backend/docs/api/API_PAGINATION.md`.

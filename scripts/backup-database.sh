@@ -12,7 +12,7 @@
 #     terraform/modules/compute/ecs/main.tf and
 #     k8s/backend/deployment.yaml)
 #   - backend/src/backup.rs: periodic local snapshots
-# See docs/backup-system.md for the full picture and restore commands.
+# See docs/operations/backup-system.md for the full picture and restore commands.
 #
 # This script (and the .github/workflows/backup-database.yml workflow that
 # calls it) needs a real rewrite around `litestream` -- not done here; left

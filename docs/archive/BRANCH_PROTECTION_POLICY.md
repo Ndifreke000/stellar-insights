@@ -300,6 +300,6 @@ This can happen if:
 
 ## Related Documentation
 
-- **Monitoring & SLOs:** `docs/SLOs_AND_ALERTING.md` — alerts for deployment failures
-- **Incident Response:** `docs/runbooks/mainnet-incident-response.md`
+- **Monitoring & SLOs:** `docs/observability/SLOs_AND_ALERTING.md` — alerts for deployment failures
+- **Incident Response:** `docs/operations/runbooks/mainnet-incident-response.md`
 - **GitHub documentation:** https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches

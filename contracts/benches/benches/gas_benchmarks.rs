@@ -13,7 +13,7 @@
 //!
 //! Host budget figures are deterministic (no wall-clock noise), so CI can hold
 //! each entrypoint to a tight threshold. `scripts/check_gas_regression.py`
-//! compares these lines against the baseline in `docs/GAS_COSTS.md` using the
+//! compares these lines against the baseline in `contracts/docs/GAS_COSTS.md` using the
 //! thresholds in `contracts/benches/gas-thresholds.toml`, and writes a JSON
 //! result file and a markdown diff table.
 //!

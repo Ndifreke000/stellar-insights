@@ -223,7 +223,7 @@ If your endpoint returns a non-2xx status the dispatcher retries delivery up to 
 ## Related Documentation
 
 - [Webhook SSRF Protection](./WEBHOOK_SSRF_PROTECTION.md) — issue #2579
-- [API Request Signing](../API_REQUEST_SIGNING.md) — inbound request signing for API callers
+- [API Request Signing](../../backend/docs/api/API_REQUEST_SIGNING.md) — inbound request signing for API callers
 - `backend/src/webhooks/mod.rs` — `WebhookSignature` struct
 - `backend/src/services/webhook_dispatcher.rs` — `deliver_webhook()`
 - `backend/src/api/webhooks.rs` — registration, ownership, and URL validation

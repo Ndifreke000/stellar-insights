@@ -203,7 +203,7 @@ All breaking changes are documented in `CHANGELOG.md`:
 - Removed deprecated `legacy_metrics` field
 
 ### Migration
-See docs/API_VERSIONING.md for migration guide
+See backend/docs/api/API_VERSIONING.md for migration guide
 ```
 
 ## SLO Targets by Version

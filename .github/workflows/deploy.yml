@@ -241,7 +241,7 @@ jobs:
 
           - Monitor [CloudWatch Dashboard](https://console.aws.amazon.com/cloudwatch)
           - Check [ECS Service Status](https://console.aws.amazon.com/ecs)
-          - Review [Deployment Guide](../../docs/BLUE_GREEN_DEPLOYMENT.md)
+          - Review [Deployment Guide](../../docs/operations/BLUE_GREEN_DEPLOYMENT.md)
 
           ### Auto-Rollback Triggers
 
@@ -250,5 +250,5 @@ jobs:
           - Response time > 2s
           - Unhealthy hosts > 0
 
-          See [docs/BLUE_GREEN_DEPLOYMENT.md](../../docs/BLUE_GREEN_DEPLOYMENT.md#monitoring--auto-rollback) for details.
+          See [docs/operations/BLUE_GREEN_DEPLOYMENT.md](../../docs/operations/BLUE_GREEN_DEPLOYMENT.md#monitoring--auto-rollback) for details.
           EOF

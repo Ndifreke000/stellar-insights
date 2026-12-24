@@ -1,6 +1,6 @@
 name: Dependency Policy
 
-# Enforces docs/DEPENDENCIES.md (Issues #2376, #2377, #2375).
+# Enforces docs/architecture/DEPENDENCIES.md (Issues #2376, #2377, #2375).
 #
 # The policy file has required exact versions for a while, but nothing checked
 # it, and 24 frontend dependencies had drifted to caret ranges. This closes that
@@ -13,7 +13,7 @@ on:
       - "frontend/package.json"
       - "backend/Cargo.toml"
       - "contracts/Cargo.toml"
-      - "docs/DEPENDENCIES.md"
+      - "docs/architecture/DEPENDENCIES.md"
       - "scripts/check-dependency-policy.sh"
       - ".github/workflows/dependency-policy.yml"
   pull_request:
@@ -22,7 +22,7 @@ on:
       - "frontend/package.json"
       - "backend/Cargo.toml"
       - "contracts/Cargo.toml"
-      - "docs/DEPENDENCIES.md"
+      - "docs/architecture/DEPENDENCIES.md"
       - "scripts/check-dependency-policy.sh"
       - ".github/workflows/dependency-policy.yml"
   # Weekly, so SDK drift surfaces even when nobody touches a manifest.

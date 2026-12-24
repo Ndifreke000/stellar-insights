@@ -2004,7 +2004,7 @@ export interface paths {
          * @description GET /api/v1/snapshots/{id}
          *
          *     Third parties hash this body themselves (`sha256`) and compare it with the
-         *     on-chain record; see `docs/SNAPSHOT_ANCHORING.md`.
+         *     on-chain record; see `backend/docs/services/SNAPSHOT_ANCHORING.md`.
          */
         get: operations["get_snapshot_data"];
         put?: never;

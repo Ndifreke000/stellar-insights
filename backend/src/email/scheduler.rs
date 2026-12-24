@@ -15,7 +15,7 @@
 ///
 /// For CI/integration testing a local [Mailhog](https://github.com/mailhog/MailHog) or
 /// [Mailpit](https://github.com/axllent/mailpit) SMTP stub (port 1025, no auth) is the
-/// recommended approach.  See `docs/smtp-integration-testing.md` for the full setup.
+/// recommended approach.  See `backend/docs/services/smtp-integration-testing.md` for the full setup.
 ///
 /// ## Idempotency
 /// Each scheduled send is keyed by `(recipient, template, period)` where `period` is the

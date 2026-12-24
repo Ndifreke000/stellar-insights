@@ -28,7 +28,7 @@ The payraider application is deployed as a containerized microservices architect
     the RWO volume can't be mounted by two pods at once, and SQLite
     permits exactly one writer anyway
   - A `litestream` sidecar container in the same Deployment continuously
-    replicates the database file to S3 -- see `docs/backup-system.md`
+    replicates the database file to S3 -- see `docs/operations/backup-system.md`
 
 - **Redis Cache** (`redis/`): In-memory session and cache store
   - StatefulSet: Single-replica
@@ -185,7 +185,7 @@ kubectl get events -n payraider --sort-by='.lastTimestamp'
 ### 3. Create Secrets
 
 ```bash
-# Secrets: store the values in Vault (see docs/SECRETS_MANAGEMENT.md), then apply
+# Secrets: store the values in Vault (see docs/operations/SECRETS_MANAGEMENT.md), then apply
 # the SecretStore and ExternalSecret. ESO creates payraider-secrets from them.
 kubectl apply -f secrets/vault-secrets-store.yaml -n payraider
 kubectl apply -f config/external-secret.yaml -n payraider
@@ -330,7 +330,7 @@ kubectl rollout undo deployment/payraider-backend --to-revision=2 -n payraider
 ### Database Recovery
 
 No separate database pod to exec into -- the SQLite file lives on the
-backend pod's mounted volume. See `docs/backup-system.md` for the full
+backend pod's mounted volume. See `docs/operations/backup-system.md` for the full
 story (Litestream continuous S3 replication + backup.rs local snapshots).
 
 ```bash
@@ -339,7 +339,7 @@ kubectl exec -it deployment/payraider-backend -n payraider -c backend -- \
   sh -c 'sqlite3 /data/payraider.db ".backup /tmp/backup.db" && cat /tmp/backup.db' \
   > backup-$(date +%s).db
 
-# Restore from a Litestream replica (see docs/backup-system.md for the
+# Restore from a Litestream replica (see docs/operations/backup-system.md for the
 # litestream restore command), then copy the restored file onto the pod
 kubectl cp ./restored.db payraider/<pod-name>:/data/payraider.db -c backend
 ```

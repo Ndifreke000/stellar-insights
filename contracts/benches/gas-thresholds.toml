@@ -2,7 +2,7 @@
 #
 # Each value is the maximum allowed increase, as a fraction, in every gated
 # metric — CPU instructions, memory bytes, ledger entries read/written and
-# bytes read/written — over the baseline in docs/GAS_COSTS.md.
+# bytes read/written — over the baseline in contracts/docs/GAS_COSTS.md.
 # 0.05 = CI fails if an entrypoint gets more than 5% more expensive.
 #
 # Every entrypoint measured by benches/gas_benchmarks.rs must be listed here,
@@ -10,7 +10,7 @@
 # on either mismatch so a new entrypoint can't slip in unguarded.
 #
 # Tighten an entry rather than loosen it. If a change legitimately costs more,
-# update the baseline (see docs/GAS_COSTS.md) instead of raising the threshold.
+# update the baseline (see contracts/docs/GAS_COSTS.md) instead of raising the threshold.
 
 [entrypoints]
 "payraider::initialize" = 0.05

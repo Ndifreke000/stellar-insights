@@ -3,7 +3,7 @@
 # Creates the API (with a disk for its SQLite database), Redis for wallet
 # sign-in and rate limits, the hosted MCP plugin server, and the web app.
 # Variables marked `sync: false` are asked for when the Blueprint is applied;
-# see docs/DEPLOY.md for values.
+# see docs/operations/DEPLOY.md for values.
 
 services:
   - type: web

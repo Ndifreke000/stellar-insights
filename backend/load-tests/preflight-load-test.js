@@ -4,7 +4,7 @@ import { Rate, Trend } from 'k6/metrics';
 
 // Preflight endpoint load test (issue #2652): sustains a fixed 200 requests
 // per second against GET /api/v1/preflight — the self-serve funnel's
-// highest-traffic read endpoint (see docs/DEPLOY.md's smoke-test curl) —
+// highest-traffic read endpoint (see docs/operations/DEPLOY.md's smoke-test curl) —
 // and records p50/p95/p99 latency.
 //
 // Uses `constant-arrival-rate` rather than a VU ramp (like the other

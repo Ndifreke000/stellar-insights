@@ -102,4 +102,4 @@ All changes have been tested for:
 ## Related Documentation
 
 - `docs/issues/pr_2455_2367_2369_2368.md` - Full PR documentation
-- `docs/backup-system.md` - Backup system documentation (referenced in P2-2368)
+- `docs/operations/backup-system.md` - Backup system documentation (referenced in P2-2368)

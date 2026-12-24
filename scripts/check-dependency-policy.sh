@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Dependency policy enforcement (Issues #2376, #2377, #2375).
 #
-# docs/DEPENDENCIES.md has said "all production and dev dependencies use exact
+# docs/architecture/DEPENDENCIES.md has said "all production and dev dependencies use exact
 # versions (no ^ or ~ ranges)" for some time, while 24 frontend dependencies
 # used carets. A documented policy nothing enforces is not a policy — it is a
 # comment that happens to be wrong, and the longer it stays wrong the less
@@ -50,7 +50,7 @@ if [[ -f frontend/package.json ]]; then
   )"
 
   if [[ -n "$ranged" ]]; then
-    fail "frontend/package.json has range specifiers; docs/DEPENDENCIES.md requires exact versions:"
+    fail "frontend/package.json has range specifiers; docs/architecture/DEPENDENCIES.md requires exact versions:"
     sed 's/^/       /' <<<"$ranged" >&2
     printf 'deps:      pin each to the version in package-lock.json.\n' >&2
   else
@@ -123,13 +123,13 @@ if (( ONLINE )); then
       ok "soroban-sdk $declared is the latest stable"
     else
       warn "soroban-sdk declared $declared, latest stable is $latest"
-      printf 'deps:      a major bump changes the compiled WASM and needs a redeploy — see docs/DEPENDENCIES.md.\n' >&2
+      printf 'deps:      a major bump changes the compiled WASM and needs a redeploy — see docs/architecture/DEPENDENCIES.md.\n' >&2
     fi
   fi
 fi
 
 if (( FAILED )); then
-  printf '\ndeps: policy violations found — see above and docs/DEPENDENCIES.md.\n' >&2
+  printf '\ndeps: policy violations found — see above and docs/architecture/DEPENDENCIES.md.\n' >&2
   exit 1
 fi
 

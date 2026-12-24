@@ -140,7 +140,7 @@ impl Default for VersioningConfig {
             successor_uri: Some("/api/v2/".to_string()),
             docs_uri: Some("/api/docs".to_string()),
             warning_message: Some(
-                "API v1 is deprecated. Please migrate to v2. See docs/API_VERSIONING.md"
+                "API v1 is deprecated. Please migrate to v2. See backend/docs/api/API_VERSIONING.md"
                     .to_string(),
             ),
             // Keep serving v1 until v2 reaches full feature parity; operators

@@ -165,7 +165,7 @@ spec:
         - name: LOG_FORMAT
           value: "json"
 
-        # API access logging (see docs/API_REQUEST_LOGGING.md)
+        # API access logging (see backend/docs/api/API_REQUEST_LOGGING.md)
         - name: API_LOG_SAMPLE_RATE
           valueFrom:
             configMapKeyRef:

@@ -10,7 +10,7 @@
 #   - Data transfer out: ~$10/month
 #
 # ✓ Adequate for testing and integration testing
-# ✓ Litestream continuous S3 replication + backup.rs local snapshots (see docs/backup-system.md)
+# ✓ Litestream continuous S3 replication + backup.rs local snapshots (see docs/operations/backup-system.md)
 # ✓ CloudWatch monitoring enabled
 # ✓ 2 AZs for networking/caching (backend is a single pinned instance -- see ADR 0001)
 

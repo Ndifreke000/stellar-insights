@@ -153,7 +153,7 @@ ENCRYPTION_KEY encrypts sensitive data at rest (e.g., API keys, PII, private key
      AND (p.name LIKE '%encrypted%' OR p.name LIKE '%secret%');
    ```
 
-2. Backup the entire database (see docs/backup-system.md for the full
+2. Backup the entire database (see docs/operations/backup-system.md for the full
    Litestream/backup.rs story; this is the quick manual version):
    ```bash
    cp payraider.db payraider.db.backup_$(date +%Y%m%d_%H%M%S)

@@ -613,7 +613,7 @@ impl AnchorMonitor {
             composite_score: composite,
             status,
             components,
-            methodology_doc_url: "/docs/ANCHOR_HEALTH_METHODOLOGY.md".to_string(),
+            methodology_doc_url: "/backend/docs/services/ANCHOR_HEALTH_METHODOLOGY.md".to_string(),
             computed_at: Utc::now(),
         }
     }

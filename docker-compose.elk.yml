@@ -1,7 +1,7 @@
 version: '3.8'
 
 # Not used by the actual deployment (Render Blueprint + SQLite, see
-# docs/DEPLOY.md and elk/README.md) — kept as a reference, see issue #2650.
+# docs/operations/DEPLOY.md and elk/README.md) — kept as a reference, see issue #2650.
 
 services:
   elasticsearch:

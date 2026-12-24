@@ -93,7 +93,7 @@ Out of scope: a fully compromised OS (kernel exploit) and coerced biometrics whe
 - [x] `signChallenge` + challenge validation in `sep10.ts` (#3081)
 - [ ] Enrollment-change detection and wipe at boot (`initialization.ts`) and on read failure
 - [ ] Lint rule restricting AsyncStorage imports, plus a Sentry scrubber
-- [ ] Add a row for this doc in `docs/security/THREAT_MODEL.md`, and update `mobile/README.md`
+- [ ] Add a row for this doc in `docs/security/THREAT_MODEL.md`, and update `mobile/docs/GUIDE.md`
 - [ ] Tests (below)
 
 ## Test plan

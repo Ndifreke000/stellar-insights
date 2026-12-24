@@ -20,7 +20,7 @@ plan within **10 business days**.
 The STRIDE threat model covering the backend, `contracts/payraider`, the SDKs and the
 mobile client — including data-flow diagrams, threat-to-mitigation mapping, a hardening
 checklist and a prioritised remediation list — lives in
-[docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). It is the prerequisite for external audits
+[docs/security/THREAT_MODEL_CHECKLIST.md](docs/security/THREAT_MODEL_CHECKLIST.md). It is the prerequisite for external audits
 and must be reviewed by two maintainers.
 
 ## Supported Versions

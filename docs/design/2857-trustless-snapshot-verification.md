@@ -219,7 +219,7 @@ Backend (`cargo test`):
 
 - New user-facing page: `docs/SNAPSHOT_VERIFICATION.md`, covering how to verify in the
   browser, with the CLI, and by hand with `sha256sum` plus `stellar contract invoke`.
-- [INTEGRATION_GUIDE.md](../INTEGRATION_GUIDE.md): link to the verifier SDK function.
+- [INTEGRATION_GUIDE.md](../guides/INTEGRATION_GUIDE.md): link to the verifier SDK function.
 - `.env.example`: `SNAPSHOT_BUCKET`, `SNAPSHOT_PUBLIC_BASE_URL`, `SNAPSHOT_IPFS_API_URL`.
 
 ## Deferred

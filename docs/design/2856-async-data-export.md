@@ -67,7 +67,7 @@ All routes require authentication (JWT or API key). Jobs belong to the caller.
 | Method and path | Purpose | Success |
 |---|---|---|
 | `POST /api/v1/exports` | Create a job | `202` + job |
-| `GET /api/v1/exports` | List my jobs (paginated per [API_PAGINATION.md](../API_PAGINATION.md)) | `200` |
+| `GET /api/v1/exports` | List my jobs (paginated per [API_PAGINATION.md](../../backend/docs/api/API_PAGINATION.md)) | `200` |
 | `GET /api/v1/exports/{id}` | Status and progress | `200` |
 | `DELETE /api/v1/exports/{id}` | Cancel a queued or running job, or delete the finished file | `204` |
 | `GET /api/v1/exports/{id}/download` | Redirect to a freshly signed URL | `302` |
@@ -157,7 +157,7 @@ CREATE INDEX IF NOT EXISTS idx_export_jobs_user  ON export_jobs (user_id, create
   This is safe across instances. A heartbeat extends the lease every 20s.
 - **Concurrency.** `EXPORT_WORKER_CONCURRENCY` (default 2) per instance. Workers use a
   separate DB pool with 2 connections, so exports cannot exhaust the API pool
-  (see [db-pool-metrics.md](../db-pool-metrics.md)).
+  (see [db-pool-metrics.md](../../backend/docs/data/db-pool-metrics.md)).
 - **Reading.** Keyset pagination, `WHERE (created_at, id) > (?, ?) ORDER BY created_at, id LIMIT 10000`.
   There is no `OFFSET` and no long-held cursor, so SQLite writers are never blocked for long.
   `rows_estimated` comes from a `COUNT(*)` at the start.
@@ -273,7 +273,7 @@ Service-level tests use `object_store::memory::InMemory` and in-memory SQLite. N
 
 ## Docs to update
 
-- [API_DOCUMENTATION.md](../API_DOCUMENTATION.md) and `openapi.json`: the new
+- [API_DOCUMENTATION.md](../../backend/docs/api/API_DOCUMENTATION.md) and `openapi.json`: the new
   `/api/v1/exports` routes.
 - `sdk/typescript` and `sdk/python`: `createExport`, `waitForExport` and
   `downloadExport(resume=true)`.

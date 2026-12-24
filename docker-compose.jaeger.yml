@@ -9,7 +9,7 @@
 # default value in .env.example already points at the port exposed below
 # (http://localhost:4318/v1/traces).  Set OTEL_ENABLED=true to activate.
 #
-# See docs/jaeger-tracing-guide.md for end-to-end verification steps.
+# See docs/observability/jaeger-tracing-guide.md for end-to-end verification steps.
 services:
   jaeger:
     image: jaegertracing/all-in-one:latest

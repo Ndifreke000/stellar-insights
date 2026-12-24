@@ -7,7 +7,7 @@
 //!   error envelope, so integrators cannot carry the old paging model over.
 //!
 //! Anything else under `/api/v2` still answers with a structured
-//! "not implemented" body (see `docs/API_VERSIONING.md`).
+//! "not implemented" body (see `backend/docs/api/API_VERSIONING.md`).
 
 use axum::{
     extract::{OriginalUri, Query, State},
@@ -91,7 +91,7 @@ pub fn build_status(network: &NetworkConfig) -> V2Status {
             deprecated_at: V1_DEPRECATION_ISO8601,
             sunset_at: V1_SUNSET_ISO8601,
             sunset_http_date: V1_SUNSET_HTTP_DATE,
-            migration_guide: "docs/API_VERSIONING.md#migrating-to-v2",
+            migration_guide: "backend/docs/api/API_VERSIONING.md#migrating-to-v2",
         }],
         resources: V2_RESOURCES.to_vec(),
     }

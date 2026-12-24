@@ -35,11 +35,11 @@ on a compromised host, could expose backups
 - Move the Litestream backups bucket to customer-managed KMS encryption
   instead of SSE-S3 (`aws_s3_bucket_server_side_encryption_configuration`
   in `terraform/global/backups.tf`)
-- Also flagged as unresolved in `docs/disaster-recovery.md`'s Scenario 3:
+- Also flagged as unresolved in `docs/operations/disaster-recovery.md`'s Scenario 3:
   this bucket is regional, not cross-region replicated -- a full region
   loss takes the backups down with the primary
 - Test restore from the Litestream replica in non-production
-  (`litestream restore`, see `docs/backup-system.md`)
+  (`litestream restore`, see `docs/operations/backup-system.md`)
 
 **Owner**: DevOps  
 **Effort**: 1 day  

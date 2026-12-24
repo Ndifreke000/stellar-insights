@@ -12,7 +12,7 @@
 # ✓ Full high availability for networking/Redis (3 AZs)
 # ✓ Multi-AZ Redis with automatic failover
 # ✓ Litestream continuous S3 replication + backup.rs local snapshots
-#   (see docs/backup-system.md)
+#   (see docs/operations/backup-system.md)
 # ✓ CloudWatch monitoring and alarms
 # ✓ VPC Flow Logs for security and troubleshooting
 # ✗ No auto-scaling, no backend HA: pinned to 1 task. SQLite permits
@@ -33,7 +33,7 @@ vpc_cidr    = "10.2.0.0/16"
 # [ ] All Vault secrets configured (DATABASE_URL, JWT_SECRET, OAuth credentials, etc)
 # [ ] SSL/TLS certificates in ACM for domain
 # [ ] Route53 DNS records configured and tested
-# [ ] Litestream replication and restore tested in staging (see docs/backup-system.md)
+# [ ] Litestream replication and restore tested in staging (see docs/operations/backup-system.md)
 # [ ] CloudWatch alarms configured and tested
 # [ ] GitHub Actions variable secrets in place
 # [ ] Zapier webhooks registered and tested

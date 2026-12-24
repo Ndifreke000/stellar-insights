@@ -22,9 +22,9 @@ This is a monorepo:
 4. Frontend: `cd frontend && pnpm install && pnpm dev`.
 5. Root-level E2E/acceptance tests: `npm run test:acceptance` (Playwright).
 
-See [`docs/backend-modules.md`](docs/backend-modules.md) and
-[`docs/DATABASE_MIGRATIONS.md`](docs/DATABASE_MIGRATIONS.md) for more on the
-backend, and [`docs/database-seeding.md`](docs/database-seeding.md) to load
+See [`backend/docs/architecture/backend-modules.md`](backend/docs/architecture/backend-modules.md) and
+[`backend/docs/data/DATABASE_MIGRATIONS.md`](backend/docs/data/DATABASE_MIGRATIONS.md) for more on the
+backend, and [`backend/docs/data/database-seeding.md`](backend/docs/data/database-seeding.md) to load
 realistic local data via `backend/seed_data.sh`.
 
 ## Commit conventions
@@ -53,7 +53,7 @@ Common types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `perf`.
   test`, `pnpm lint`, `pnpm build`) — CI runs the same checks and will block
   merge on failures.
 - New migrations need a corresponding `.down.sql` rollback file (see
-  [`docs/DATABASE_MIGRATIONS.md`](docs/DATABASE_MIGRATIONS.md)).
+  [`backend/docs/data/DATABASE_MIGRATIONS.md`](backend/docs/data/DATABASE_MIGRATIONS.md)).
 
 ## Code of conduct
 
@@ -74,7 +74,7 @@ for questions, and GitHub Issues for bugs and feature requests.
   test`, `pnpm lint`, `pnpm build`) — CI runs the same checks and will block
   merge on failures.
 - New migrations need a corresponding `.down.sql` rollback file (see
-  [`docs/DATABASE_MIGRATIONS.md`](docs/DATABASE_MIGRATIONS.md)).
+  [`backend/docs/data/DATABASE_MIGRATIONS.md`](backend/docs/data/DATABASE_MIGRATIONS.md)).
 
 ## Database migrations
 

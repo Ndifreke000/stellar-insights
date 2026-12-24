@@ -3,7 +3,7 @@
 check_gas_regression.py
 
 Parses the output of `cargo bench -p contract-benches --bench gas_benchmarks`,
-compares each entrypoint's costs against the baseline in docs/GAS_COSTS.md, and
+compares each entrypoint's costs against the baseline in contracts/docs/GAS_COSTS.md, and
 fails if any entrypoint regressed beyond its threshold in
 contracts/benches/gas-thresholds.toml (#2601, #2787).
 
@@ -276,7 +276,7 @@ def main() -> None:
             f"Gas regression in {len(regressions)} metric(s):\n"
             + "\n".join(regressions)
             + "\n\n   Optimise the entrypoint, or if the extra cost is intended, update the\n"
-            "   baseline in docs/GAS_COSTS.md in this PR (see 'Regression policy' there)."
+            "   baseline in contracts/docs/GAS_COSTS.md in this PR (see 'Regression policy' there)."
         )
 
     print("\n✅ No gas regressions detected")

@@ -21,7 +21,7 @@
 #
 # Checks: restore succeeds, replica freshness, PRAGMA integrity_check,
 # PRAGMA foreign_key_check, applied sqlx migrations, required tables non-empty.
-# Exits non-zero if any check fails. See docs/backup-system.md.
+# Exits non-zero if any check fails. See docs/operations/backup-system.md.
 
 set -uo pipefail
 

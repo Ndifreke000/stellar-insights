@@ -14,7 +14,7 @@ compares the two.
         42                       # epoch number or snapshot UUID
 
 Exit code 0 = verified, 1 = mismatch / not anchored, 2 = usage or network error.
-See docs/SNAPSHOT_ANCHORING.md for what each step means.
+See backend/docs/services/SNAPSHOT_ANCHORING.md for what each step means.
 """
 
 from __future__ import annotations

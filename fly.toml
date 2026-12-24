@@ -1,6 +1,6 @@
 # Fly.io deploy config for the PayRaider API — alternative to the Render
-# Blueprint (render.yaml). See docs/DEPLOY.md for setup steps and
-# docs/backup-system.md for how this persistent volume fits into the
+# Blueprint (render.yaml). See docs/operations/DEPLOY.md for setup steps and
+# docs/operations/backup-system.md for how this persistent volume fits into the
 # broader backup story (Litestream replication + periodic local snapshots).
 #
 # `fly launch` would normally generate this file; it's checked in so a
@@ -26,7 +26,7 @@ primary_region = "fra"
   LOGSTASH_ENABLED = "false"
   # Local daily snapshot backups (backend/src/backup.rs) — on by default here
   # since, unlike Render, Fly has no built-in disk snapshotting. See
-  # docs/backup-system.md for how this relates to Litestream/S3 replication.
+  # docs/operations/backup-system.md for how this relates to Litestream/S3 replication.
   BACKUP_ENABLED = "true"
   BACKUP_DIR = "/data/backups"
 

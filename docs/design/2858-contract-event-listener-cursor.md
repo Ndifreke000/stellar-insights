@@ -37,7 +37,7 @@ Related work this design reuses:
 - [`observability/job_alerts.rs`](../../backend/src/observability/job_alerts.rs) has
   `check_ingestion_lag` and the `ingestion_lag_seconds` gauge (#2604).
 - [`jobs/backfill.rs`](../../backend/src/jobs/backfill.rs) and
-  [contract-event-backfill.md](../contract-event-backfill.md) cover operator-driven backfill
+  [contract-event-backfill.md](../../backend/docs/services/contract-event-backfill.md) cover operator-driven backfill
   and `detect_ledger_gaps`.
 
 ## Design
@@ -201,7 +201,7 @@ record that it happened.
 ### Metrics
 
 Added to the Prometheus registry in `observability/metrics.rs` and documented in
-[prometheus-metrics.md](../prometheus-metrics.md):
+[prometheus-metrics.md](../observability/prometheus-metrics.md):
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
@@ -238,7 +238,7 @@ Invalid values fail start-up with a clear message instead of falling back silent
 | One event fails to decode | Stored as `failed`, counter incremented, cursor advances |
 | DB commit fails | Transaction rolls back. Cursor unchanged. The page is re-fetched next tick |
 | Crash mid-page | Resume from the last committed cursor. Idempotent writes absorb the replay |
-| Two instances running | Cursor update is guarded by `WHERE last_ledger = ?` (compare-and-swap). The loser aborts its tick. See [HORIZONTAL_SCALING.md](../HORIZONTAL_SCALING.md) |
+| Two instances running | Cursor update is guarded by `WHERE last_ledger = ?` (compare-and-swap). The loser aborts its tick. See [HORIZONTAL_SCALING.md](../architecture/HORIZONTAL_SCALING.md) |
 | RPC behind (latestLedger < our cursor), e.g. after a failover | No-op tick, `lag_ledgers` reported as 0, warning logged |
 
 ## Test plan

@@ -71,7 +71,7 @@ echo ""
 if [[ $ERRORS -gt 0 ]]; then
     echo "❌ Migration linting failed. Please fix the errors above."
     echo ""
-    echo "For more information, see: backend/docs/MIGRATION_SAFETY.md"
+    echo "For more information, see: backend/docs/data/MIGRATION_SAFETY.md"
     exit 1
 fi
 

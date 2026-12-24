@@ -4608,7 +4608,7 @@
           "Snapshots"
         ],
         "summary": "Canonical JSON of a snapshot, byte-for-byte as it was hashed.",
-        "description": "GET /api/v1/snapshots/{id}\n\nThird parties hash this body themselves (`sha256`) and compare it with the\non-chain record; see `docs/SNAPSHOT_ANCHORING.md`.",
+        "description": "GET /api/v1/snapshots/{id}\n\nThird parties hash this body themselves (`sha256`) and compare it with the\non-chain record; see `backend/docs/services/SNAPSHOT_ANCHORING.md`.",
         "operationId": "get_snapshot_data",
         "parameters": [
           {

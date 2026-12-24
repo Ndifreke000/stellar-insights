@@ -107,7 +107,7 @@ jobs:
         run: |
           mkdir -p results
           k6 run --vus 20 --duration 2m corridors-load-test.js
-          # Thresholds gate the job: a breach of docs/API_SLOS.md fails this step.
+          # Thresholds gate the job: a breach of docs/observability/API_SLOS.md fails this step.
           k6 run -e DURATION=2m --out json=results/preflight.json preflight-load-test.js
 
       - name: Run full load test suite

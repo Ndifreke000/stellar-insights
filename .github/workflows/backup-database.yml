@@ -6,7 +6,7 @@ name: Database Backup Verification
 # recovery test restores the state from 24 hours ago.
 #
 # Replaces the earlier RDS snapshot workflow; the backend is SQLite-only
-# (docs/adr/0001-sqlite-vs-postgres.md, docs/backup-system.md).
+# (docs/adr/0001-sqlite-vs-postgres.md, docs/operations/backup-system.md).
 #
 # Requires the `backup-verifier` role (terraform/global/backups.tf) and the
 # AWS_ACCOUNT_ID secret. Until that secret is configured there is no replica to
@@ -58,7 +58,7 @@ jobs:
           if [ -z "$AWS_ACCOUNT_ID" ]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "::warning::AWS_ACCOUNT_ID secret is not set; skipping backup verification."
-            echo "### Backup verification skipped: AWS_ACCOUNT_ID secret is not configured (see docs/backup-system.md)." >> "$GITHUB_STEP_SUMMARY"
+            echo "### Backup verification skipped: AWS_ACCOUNT_ID secret is not configured (see docs/operations/backup-system.md)." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
@@ -136,7 +136,7 @@ jobs:
               '',
               `- Workflow run: ${runUrl}`,
               '- The report is attached to the run as an artifact and in the job summary.',
-              '- Restore procedures: docs/backup-system.md',
+              '- Restore procedures: docs/operations/backup-system.md',
             ].join('\n');
 
             const { data: open } = await github.rest.issues.listForRepo({

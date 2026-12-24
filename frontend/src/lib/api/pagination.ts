@@ -5,7 +5,7 @@
  * passing `pagination.next_cursor` back as the `cursor` query parameter —
  * cursors are opaque and must not be parsed or constructed client-side.
  *
- * See docs/API_PAGINATION.md for the full contract.
+ * See backend/docs/api/API_PAGINATION.md for the full contract.
  */
 
 export interface PageMeta {

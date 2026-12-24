@@ -19,7 +19,7 @@ RBAC work has to close, not only the missing roles:
 | Finding | Where | Severity |
 |---|---|---|
 | `/admin/backfill`, `/admin/backfill/resume` and `/admin/backfill/status` take no auth extractor, and no auth layer is applied | [`api/backfill.rs`](../../backend/src/api/backfill.rs) `routes()`, mounted in [`main.rs`](../../backend/src/main.rs) `.nest("/admin", admin_routes)` | **High.** Anyone can start a backfill |
-| `ip_whitelist_middleware` is defined but never applied to any router | [`ip_whitelist_middleware.rs`](../../backend/src/ip_whitelist_middleware.rs) | **High.** The IP allowlist described in [IP_WHITELIST.md](../IP_WHITELIST.md) is not enforced |
+| `ip_whitelist_middleware` is defined but never applied to any router | [`ip_whitelist_middleware.rs`](../../backend/src/ip_whitelist_middleware.rs) | **High.** The IP allowlist described in [IP_WHITELIST.md](../../backend/docs/auth/IP_WHITELIST.md) is not enforced |
 | `AdminAuditLogger::log_action` / `log_action_with_context` have no callers | [`admin_audit_log.rs`](../../backend/src/admin_audit_log.rs) | **High.** No privileged action is audited today |
 | `log_action` takes `prev_hash` from the caller | same | Medium. Two concurrent writers can fork the hash chain |
 | `/api/v1/db/slow-queries` and `/db/index-report` are on the public router | [`api/v1/mod.rs`](../../backend/src/api/v1/mod.rs) | Medium. Exposes query text and schema details |
@@ -29,7 +29,7 @@ RBAC work has to close, not only the missing roles:
 Working pieces this design reuses: `AuthUser` and `AdminUser` extractors in
 [`auth_middleware.rs`](../../backend/src/auth_middleware.rs), `auth_middleware` on the
 `/api/v1/admin/*` groups, `IpWhitelistService`, and the hash-chained `admin_audit_log`
-table ([AUDIT_LOG.md](../AUDIT_LOG.md)).
+table ([AUDIT_LOG.md](../../backend/docs/services/AUDIT_LOG.md)).
 
 **Recommendation:** fix the first two findings in a small, separate PR before the RBAC
 work starts. Put `auth_middleware` + `AdminUser` on the backfill router and apply
@@ -253,9 +253,9 @@ checks use it.
 
 ## Docs to update
 
-- [AUDIT_LOG.md](../AUDIT_LOG.md): what is logged per request, the failure policy, and the
+- [AUDIT_LOG.md](../../backend/docs/services/AUDIT_LOG.md): what is logged per request, the failure policy, and the
   chain-locking change.
-- [IP_WHITELIST.md](../IP_WHITELIST.md): which routers the middleware actually covers.
+- [IP_WHITELIST.md](../../backend/docs/auth/IP_WHITELIST.md): which routers the middleware actually covers.
 - New `docs/ADMIN_ROLES.md`: the matrix, how to grant roles, and the break-glass procedure.
 - `openapi.json`: add an `x-required-permission` extension on each admin operation.
 
@@ -266,5 +266,5 @@ checks use it.
 - Redis pub/sub for cross-instance cache invalidation. Use it if 30 seconds of staleness
   turns out to be too long.
 - Just-in-time elevation with approval. `expires_at` covers time-boxed grants for now.
-- Requiring 2FA ([TWO_FACTOR_AUTHENTICATION.md](../TWO_FACTOR_AUTHENTICATION.md)) for any
+- Requiring 2FA ([TWO_FACTOR_AUTHENTICATION.md](../../backend/docs/auth/TWO_FACTOR_AUTHENTICATION.md)) for any
   write permission. Recommended as an immediate follow-up.

@@ -2,7 +2,7 @@
 
 > **⚠️ Not used by the actual deployment.** This project currently deploys
 > as a single Render Blueprint (`render.yaml`) with a SQLite database on a
-> persistent disk — see [`docs/DEPLOY.md`](../docs/DEPLOY.md) and
+> persistent disk — see [`docs/operations/DEPLOY.md`](../docs/operations/DEPLOY.md) and
 > [`docs/adr/0001-sqlite-vs-postgres.md`](../docs/adr/0001-sqlite-vs-postgres.md).
 > This directory targets a larger multi-AZ AWS architecture that was never
 > actually provisioned for this project. It's kept, undeleted, as a
@@ -22,7 +22,7 @@ The PayRaider infrastructure is designed for **high availability, scalability, a
 - **Networking**: VPC with public/private subnets across 3 AZs, security groups, NAT gateways, route tables
 - **Database**: SQLite, on an EFS volume mounted into the single (pinned
   `desired_count = 1`) backend task. There is no RDS instance -- see
-  `docs/adr/0001-sqlite-vs-postgres.md` for why, and `docs/backup-system.md`
+  `docs/adr/0001-sqlite-vs-postgres.md` for why, and `docs/operations/backup-system.md`
   for how the database is backed up (Litestream continuous S3 replication +
   periodic local snapshots) without one.
 - **Caching**: ElastiCache Redis cluster (Multi-AZ with automatic failover)
@@ -250,7 +250,7 @@ vertically as normal via `terraform.tfvars`.
 ### Database Backup & Restore
 
 There is no RDS instance and no `aws rds` command applies here. See
-[`docs/backup-system.md`](../docs/backup-system.md) for the actual backup
+[`docs/operations/backup-system.md`](../docs/operations/backup-system.md) for the actual backup
 story: a Litestream sidecar continuously replicating the SQLite file to S3
 (with `litestream restore` commands), plus `backup.rs`'s periodic local
 snapshots.
@@ -328,7 +328,7 @@ All infrastructure is designed for disaster recovery:
 
 1. **Database**: Litestream continuously replicates SQLite to S3 (point-in-time
    recovery), plus periodic local snapshots via `backup.rs`. See
-   `docs/backup-system.md`. There is no automatic failover for the database
+   `docs/operations/backup-system.md`. There is no automatic failover for the database
    itself -- it's a single EFS-backed volume behind a single task, by design
    (see ADR 0001).
 2. **Multi-AZ failover** is automatic for Redis (and for networking/ALB)
@@ -339,7 +339,7 @@ All infrastructure is designed for disaster recovery:
    unresolved edge case against the single-writer constraint (see the
    staging/production terraform comments).
 
-See [Disaster Recovery Plan](../docs/disaster-recovery.md) for detailed runbooks.
+See [Disaster Recovery Plan](../docs/operations/disaster-recovery.md) for detailed runbooks.
 
 ## Security Considerations
 
@@ -447,8 +447,8 @@ aws ce get-cost-and-usage --time-period Start=2024-01-01,End=2024-01-31 --granul
 - **AWS Documentation**: https://docs.aws.amazon.com/
 - **Terraform Registry**: https://registry.terraform.io/
 - **PayRaider Docs**: See [../docs/](../docs/)
-- **Disaster Recovery**: [../docs/disaster-recovery.md](../docs/disaster-recovery.md)
-- **Backup System**: [../docs/backup-system.md](../docs/backup-system.md)
+- **Disaster Recovery**: [../docs/operations/disaster-recovery.md](../docs/operations/disaster-recovery.md)
+- **Backup System**: [../docs/operations/backup-system.md](../docs/operations/backup-system.md)
 
 ## License
 

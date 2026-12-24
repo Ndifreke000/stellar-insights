@@ -7,7 +7,7 @@
 #   1. Remote URLs (`git remote -v`, `.git/config`). A token here is captured by
 #      anything that dumps remotes: CI logs, shell history, `git config --list`,
 #      bug reports, screen shares. This is local-only state and is NOT fixed by
-#      a commit — see docs/runbooks/credential-rotation.md.
+#      a commit — see docs/operations/runbooks/credential-rotation.md.
 #
 #   2. Tracked files. A token committed here is in the history permanently and
 #      is public the moment the repository is.
@@ -47,7 +47,7 @@ check_remotes() {
     echo
     echo "  These are visible to anything that reads .git/config or runs"
     echo "  'git remote -v'. Rotate the token, then switch to a credential"
-    echo "  helper: docs/runbooks/credential-rotation.md"
+    echo "  helper: docs/operations/runbooks/credential-rotation.md"
     FOUND=1
   else
     echo "  ✓ no credentials in remote URLs"
@@ -61,14 +61,14 @@ check_tracked() {
   # itself — otherwise the checker fails on its own source.
   hits="$(git grep -nE "${TOKEN_RE}|${URL_CRED_RE}" -- . \
             ":(exclude)scripts/check-git-credentials.sh" \
-            ":(exclude)docs/runbooks/credential-rotation.md" 2>/dev/null || true)"
+            ":(exclude)docs/operations/runbooks/credential-rotation.md" 2>/dev/null || true)"
 
   if [[ -n "${hits}" ]]; then
     echo "✗ Credentials found in tracked files:"
     echo "${hits}" | redact | sed 's/^/    /'
     echo
     echo "  A committed token is in the history permanently. Rotate it first,"
-    echo "  then purge: docs/runbooks/credential-rotation.md"
+    echo "  then purge: docs/operations/runbooks/credential-rotation.md"
     FOUND=1
   else
     echo "  ✓ no credentials in tracked files"

@@ -47,7 +47,7 @@ epoch to clean up. A transaction signed by the old key that lands after its
 window closes fails with `Unauthorized`; the backend resubmits the same epoch
 with the new key, and epoch monotonicity is unaffected. Use an overlap window
 for planned rotations so in-flight submissions still land. Operator steps:
-[`docs/runbooks/submitter-key-rotation.md`](../../docs/runbooks/submitter-key-rotation.md).
+[`docs/operations/runbooks/submitter-key-rotation.md`](../../docs/operations/runbooks/submitter-key-rotation.md).
 
 `grant_role` / `revoke_role` with `Role::SnapshotSubmitter` add to / remove from
 the same set, and `has_role(addr, SnapshotSubmitter)` reads from it. The set is
@@ -297,7 +297,7 @@ cargo clippy -p payraider --all-targets -- -D warnings
 cargo test -p payraider submitter
 cargo test -p payraider ttl
 
-# Gas per entrypoint (see docs/GAS_COSTS.md)
+# Gas per entrypoint (see contracts/docs/GAS_COSTS.md)
 cargo bench -p contract-benches --bench gas_benchmarks
 ```
 

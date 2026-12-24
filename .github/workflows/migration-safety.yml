@@ -75,7 +75,7 @@ jobs:
             echo "$MISSING_DOWN"
             echo ""
             echo "Every migration must be reversible. Add a matching .down.sql file."
-            echo "See docs/DATABASE_MIGRATIONS.md for details."
+            echo "See backend/docs/data/DATABASE_MIGRATIONS.md for details."
             exit 1
           fi
           
@@ -175,7 +175,7 @@ jobs:
             echo "❌ ERROR: Found destructive migrations without contract-phase marker:"
             echo "$MISSING_MARKER"
             echo ""
-            echo "See backend/docs/MIGRATION_SAFETY.md for details"
+            echo "See backend/docs/data/MIGRATION_SAFETY.md for details"
             exit 1
           fi
           
