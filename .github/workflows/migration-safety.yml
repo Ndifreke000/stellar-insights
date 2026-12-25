@@ -119,7 +119,7 @@ jobs:
         run: |
           cd backend
           # Create a temporary SQLite database for testing
-          DATABASE_URL=sqlite::memory: cargo test --test schema_compatibility -- --test-threads=1
+          DATABASE_URL=sqlite::memory: cargo test --test migration_test -- --test-threads=1
         env:
           DATABASE_URL: "sqlite::memory:"
 
@@ -153,33 +153,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       
       - name: Check for destructive migrations
-        run: |
-          cd backend/migrations
-          
-          echo "Checking for destructive migrations without contract-phase marker..."
-          
-          # Find migrations with destructive statements
-          DESTRUCTIVE=$(grep -l -iE "^\s*(DROP\s+(TABLE|COLUMN|INDEX|CONSTRAINT)|ALTER\s+TABLE\s+.*\bDROP\s+(COLUMN|CONSTRAINT)|RENAME\s+COLUMN)" *.sql 2>/dev/null || true)
-          
-          if [[ -z "$DESTRUCTIVE" ]]; then
-            echo "✅ No destructive migrations found"
-            exit 0
-          fi
-          
-          # Check each one for contract-phase marker
-          MISSING_MARKER=""
-          for file in $DESTRUCTIVE; do
-            if ! grep -q "contract-phase:" "$file"; then
-              MISSING_MARKER="$MISSING_MARKER $file"
-            fi
-          done
-          
-          if [[ -n "$MISSING_MARKER" ]]; then
-            echo "❌ ERROR: Found destructive migrations without contract-phase marker:"
-            echo "$MISSING_MARKER"
-            echo ""
-            echo "See backend/docs/data/MIGRATION_SAFETY.md for details"
-            exit 1
-          fi
-          
-          echo "✅ All destructive migrations have contract-phase markers"
+        # Same rules as the linter (down scripts and applied legacy rebuilds
+        # are exempt); one script so the two jobs cannot disagree.
+        run: bash backend/scripts/lint-migrations.sh
