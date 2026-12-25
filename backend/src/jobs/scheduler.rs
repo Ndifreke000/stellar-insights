@@ -77,6 +77,16 @@ pub struct JobScheduler {
     clock: Arc<dyn Clock>,
 }
 
+/// Dropping the scheduler stops its jobs, so whoever starts it owns their
+/// lifetime (e.g. `main` holds it for the life of the process).
+impl Drop for JobScheduler {
+    fn drop(&mut self) {
+        for handle in &self.handles {
+            handle.abort();
+        }
+    }
+}
+
 impl Default for JobScheduler {
     fn default() -> Self {
         Self::new()
@@ -107,6 +117,12 @@ impl JobScheduler {
     pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = clock;
         self
+    }
+
+    /// Number of jobs currently scheduled (disabled jobs are not counted).
+    #[must_use]
+    pub fn job_count(&self) -> usize {
+        self.handles.len()
     }
 
     pub fn add_job<F>(&mut self, config: JobConfig, job_fn: F)
@@ -271,5 +287,43 @@ impl JobScheduler {
         });
 
         scheduler
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(name: &str, enabled: bool) -> JobConfig {
+        JobConfig {
+            name: name.to_string(),
+            interval_seconds: 3600,
+            enabled,
+            catch_up_policy: CatchUpPolicy::LatestOnly,
+        }
+    }
+
+    #[tokio::test]
+    async fn disabled_jobs_are_not_scheduled_and_drop_stops_jobs() {
+        let marker = Arc::new(());
+        let mut scheduler = JobScheduler::new();
+        let held = Arc::clone(&marker);
+        scheduler.add_job(config("enabled-job", true), move || {
+            let _keep = Arc::clone(&held);
+            Box::pin(async { Ok(()) })
+        });
+        scheduler.add_job(config("disabled-job", false), || Box::pin(async { Ok(()) }));
+        assert_eq!(scheduler.job_count(), 1);
+        // The spawned job task owns a clone of `marker` through its closure.
+        assert_eq!(Arc::strong_count(&marker), 2);
+
+        drop(scheduler);
+        for _ in 0..50 {
+            if Arc::strong_count(&marker) == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(Arc::strong_count(&marker), 1, "job task was not aborted");
     }
 }

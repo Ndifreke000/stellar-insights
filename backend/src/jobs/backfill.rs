@@ -1159,6 +1159,7 @@ mod tests {
             Schema::CREATE_CONTRACT_EVENTS,
             Schema::CREATE_CONTRACT_EVENTS_INDEXES,
             Schema::CREATE_BACKFILL_STATE,
+            Schema::CREATE_LEDGER_SCAN_RANGES,
         ] {
             sqlx::query(q).execute(&pool).await.expect("schema");
         }

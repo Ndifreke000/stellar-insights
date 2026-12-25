@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use sqlx::SqlitePool;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio_retry::Retry;
 use tracing::warn;
 
@@ -478,6 +478,26 @@ impl LedgerIngestionService {
         Ok(total)
     }
 
+    /// Run [`Self::run_ingestion`] forever, sleeping `interval` between
+    /// rounds and stopping when the shutdown flag (if any) is set. Errors are
+    /// logged and retried on the next round. Run it on one replica only
+    /// (main.rs uses a leader-elected task).
+    pub async fn run_forever(&self, batch_size: u32, interval: Duration) {
+        loop {
+            if self.shutdown.as_ref().is_some_and(ShutdownFlag::is_set) {
+                break;
+            }
+            match self.run_ingestion(batch_size).await {
+                Ok(0) => {}
+                Ok(n) => tracing::debug!(ledgers = n, network = %self.network, "ingested ledgers"),
+                Err(e) => {
+                    warn!(error = %e, network = %self.network, "ledger ingestion round failed")
+                }
+            }
+            tokio::time::sleep(interval).await;
+        }
+    }
+
     /// Persist a batch of ledgers and advance the cursor in one transaction.
     /// The cursor only ever moves forward (`MAX`), so a stale or retried
     /// batch can't rewind it. Returns how many new ledger rows were written.
@@ -630,6 +650,29 @@ mod tests {
         // A second run (restart) finds nothing new and writes no duplicates.
         assert_eq!(svc.run_ingestion(7).await.unwrap(), 0);
         assert_eq!(count(&svc).await as u64, expected);
+    }
+
+    #[tokio::test]
+    async fn run_forever_ingests_then_stops_on_shutdown() {
+        use crate::rpc::mock_stellar::{MOCK_LATEST_LEDGER, MOCK_OLDEST_LEDGER};
+        let flag = ShutdownFlag::new();
+        let svc = Arc::new(test_service().await.with_shutdown_flag(flag.clone()));
+        let runner = Arc::clone(&svc);
+        let task =
+            tokio::spawn(async move { runner.run_forever(7, Duration::from_millis(10)).await });
+        let expected = MOCK_LATEST_LEDGER - MOCK_OLDEST_LEDGER + 1;
+        for _ in 0..200 {
+            if count(&svc).await as u64 == expected {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(count(&svc).await as u64, expected);
+        flag.set();
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .expect("run_forever should stop after shutdown")
+            .unwrap();
     }
 
     #[tokio::test]

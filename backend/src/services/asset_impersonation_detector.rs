@@ -86,8 +86,11 @@ impl EditDistance {
             return 0;
         }
 
-        let max_len = std::cmp::max(s1.len(), s2.len());
-        let distance = self.distance(s1, s2);
+        // Case-insensitive: `USDc` is a distinct code on Stellar but reads as
+        // `USDC`, which is exactly what impersonation checks need to catch.
+        let (s1, s2) = (s1.to_uppercase(), s2.to_uppercase());
+        let max_len = std::cmp::max(s1.chars().count(), s2.chars().count());
+        let distance = self.distance(&s1, &s2);
 
         ((max_len - distance) as f64 / max_len as f64 * 100.0).round() as u8
     }
@@ -240,35 +243,15 @@ impl Default for CanonicalIssuerAllowlist {
 }
 
 impl CanonicalIssuerAllowlist {
-    /// Create a new allowlist with seed data
+    /// Create a new allowlist with the built-in defaults. Only issuers we
+    /// can vouch for are built in (Circle's mainnet USDC); everything else
+    /// comes from the allowlist config file. The former EURC/BTC/ETH seeds
+    /// were placeholder strings, not valid G-addresses.
     pub fn new() -> Self {
         let mut known_issuers = HashMap::new();
-
-        // USDC: Circle (canonical)
         known_issuers.insert(
             "USDC".to_string(),
             vec!["GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN".to_string()],
-        );
-
-        // XLM: Stellar Foundation (native)
-        known_issuers.insert("XLM:native".to_string(), vec![]);
-
-        // EURC: Circle
-        known_issuers.insert(
-            "EURC".to_string(),
-            vec!["GDQO4YMT4JRVNQS4KGEc6ZbB5qPfB3Q5X7V7V7V7V7V7".to_string()],
-        );
-
-        // BTC: WBTC
-        known_issuers.insert(
-            "BTC".to_string(),
-            vec!["EBVU45U5Q5Q5Q5Q5Q5Q5Q5Q5Q5Q5Q5Q5Q5Q5Q5Q5".to_string()],
-        );
-
-        // ETH: WETH
-        known_issuers.insert(
-            "ETH".to_string(),
-            vec!["EETHU45U5Q5Q5Q5Q5Q5Q5Q5Q5Q5Q5Q5Q5Q5Q5Q5Q".to_string()],
         );
 
         Self {
@@ -355,22 +338,21 @@ impl CanonicalIssuerAllowlist {
 
     /// Check if an issuer is canonical for an asset code
     pub fn is_canonical_issuer(&self, asset_code: &str, issuer: &str) -> bool {
-        // Check allowlist first
-        if let Some(issuers) = self.allowlists.get(asset_code) {
-            return issuers.iter().any(|i| i == issuer);
-        }
-
-        // Check known issuers
-        if let Some(issuers) = self.known_issuers.get(asset_code) {
-            return issuers.iter().any(|i| i == issuer);
-        }
-
-        false
+        self.get_canonical_issuers(asset_code)
+            .iter()
+            .any(|i| i == issuer)
     }
 
     /// Get all canonical issuers for an asset code
+    /// Configured allowlist entries plus the built-in defaults.
     pub fn get_canonical_issuers(&self, asset_code: &str) -> Vec<String> {
-        self.allowlists.get(asset_code).cloned().unwrap_or_default()
+        let mut issuers = self.allowlists.get(asset_code).cloned().unwrap_or_default();
+        for issuer in self.known_issuers.get(asset_code).into_iter().flatten() {
+            if !issuers.contains(issuer) {
+                issuers.push(issuer.clone());
+            }
+        }
+        issuers
     }
 
     /// Load the allowlist from a JSON config file (see [`AllowlistFile`]).
@@ -904,7 +886,7 @@ mod tests {
         assert_eq!(ed.distance("USDC", "USDC"), 0);
         assert_eq!(ed.distance("USDC", "USDc"), 1);
         assert_eq!(ed.distance("USDC", "USDE"), 1);
-        assert_eq!(ed.distance("USDC", "XUSD"), 1);
+        assert_eq!(ed.distance("USDC", "XUSD"), 2);
         assert_eq!(ed.distance("USDC", "USDC1"), 1);
     }
 
@@ -912,9 +894,9 @@ mod tests {
     fn test_edit_distance_similarity() {
         let ed = EditDistance::new();
         assert_eq!(ed.similarity("USDC", "USDC"), 100);
-        assert!(ed.similarity("USDC", "USDc") >= 90);
-        assert!(ed.similarity("USDC", "USDE") >= 90);
-        assert!(ed.similarity("USDC", "XUSD") >= 70);
+        assert_eq!(ed.similarity("USDC", "USDc"), 100);
+        assert_eq!(ed.similarity("USDC", "USDE"), 75);
+        assert_eq!(ed.similarity("USDC", "XUSD"), 50);
     }
 
     #[test]

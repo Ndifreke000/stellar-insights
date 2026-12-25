@@ -60,10 +60,17 @@ flowchart LR
    `/ws` every 30 s.
 2. SQLite stores users, API keys, alert rules and history, webhooks, snapshots and
    indexed contract events. `/admin` triggers the event backfill (Soroban RPC, or a
-   Galexie S3 archive when configured). The periodic `JobScheduler` and
-   `LedgerIngestionService` exist but are not started from `main.rs` (open
-   decision, see [docs/OVERHAUL-DECISIONS.md](docs/OVERHAUL-DECISIONS.md)).
-3. Loops that must run once per cluster (webhook dispatcher, alert rule engine)
+   Galexie S3 archive when configured). `main.rs` starts the `JobScheduler`
+   (anchor metrics sync with corridor cache invalidation every 300 s, anchor cache
+   invalidation every 600 s, price feed warm-up every 900 s; on by default,
+   `JOB_SCHEDULER_ENABLED`, per job `JOB_<NAME>_ENABLED` / `_INTERVAL_SECONDS`,
+   each run behind a per-job Redis lock). `LedgerIngestionService` fills `ledgers`
+   and `payments` for health-check freshness, aggregation finality and replay. It
+   is off by default (`LEDGER_INGESTION_ENABLED`, `LEDGER_INGESTION_INTERVAL_SECONDS`
+   = 5, `LEDGER_INGESTION_BATCH_SIZE` = 100, `LEDGER_INGESTION_SOURCE` = horizon
+   or rpc) and runs as a leader-only task.
+3. Loops that must run once per cluster (webhook dispatcher, alert rule engine,
+   ledger ingestion)
    take a Redis lease via `leader_election.rs`; the corridor performance monitor
    checks user thresholds every 60 s.
 4. `snapshot/` builds a canonical JSON snapshot per epoch and `services/contract.rs`

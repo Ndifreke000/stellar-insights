@@ -848,7 +848,13 @@ mod tests {
     #[test]
     fn test_impersonation_detector_creation() {
         let detector = AssetImpersonationDetector::new();
-        assert_eq!(detector.get_canonical_issuers().len(), 5);
+        // Built-in default: Circle's USDC issuer is canonical.
+        assert!(detector
+            .check_same_code_different_issuer(
+                "USDC",
+                "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN"
+            )
+            .is_none());
     }
 
     #[test]
@@ -863,8 +869,8 @@ mod tests {
     fn test_edit_distance_similarity() {
         let ed = EditDistance::new();
         assert_eq!(ed.similarity("USDC", "USDC"), 100);
-        assert!(ed.similarity("USDC", "USDc") >= 90);
-        assert!(ed.similarity("USDC", "USDE") >= 90);
+        assert_eq!(ed.similarity("USDC", "USDc"), 100);
+        assert_eq!(ed.similarity("USDC", "USDE"), 75);
     }
 
     #[test]

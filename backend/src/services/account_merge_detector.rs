@@ -336,6 +336,16 @@ mod tests {
             .run(&pool)
             .await
             .expect("run migrations");
+        // account_merges.ledger_sequence references ledgers(sequence).
+        for seq in [100_i64, 200, 201] {
+            sqlx::query("INSERT INTO ledgers (sequence, hash, close_time) VALUES (?, ?, ?)")
+                .bind(seq)
+                .bind(format!("hash-{seq}"))
+                .bind("2026-01-01T00:00:00Z")
+                .execute(&pool)
+                .await
+                .expect("seed ledger");
+        }
         let rpc_client = Arc::new(StellarRpcClient::new_with_defaults(true));
         AccountMergeDetector::new(pool, rpc_client)
     }

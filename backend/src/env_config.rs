@@ -888,7 +888,10 @@ mod tests {
         std::env::set_var("JWT_SECRET", "a".repeat(48));
 
         let result = validate_env();
-        assert!(result.is_ok(), "Should accept a valid JWT secret");
+        assert!(
+            result.is_ok(),
+            "Should accept a valid JWT secret: {result:?}"
+        );
 
         std::env::remove_var("STELLAR_NETWORK");
         std::env::remove_var("DATABASE_URL");
@@ -981,7 +984,10 @@ mod tests {
         std::env::set_var("JWT_SECRET", "a".repeat(48));
 
         let result = validate_env();
-        assert!(result.is_ok(), "Should accept a valid ENCRYPTION_KEY");
+        assert!(
+            result.is_ok(),
+            "Should accept a valid ENCRYPTION_KEY: {result:?}"
+        );
 
         std::env::remove_var("STELLAR_NETWORK");
         std::env::remove_var("DATABASE_URL");
