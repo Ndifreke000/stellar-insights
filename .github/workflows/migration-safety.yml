@@ -61,6 +61,12 @@ jobs:
             case "$up" in
               *.down.sql) continue ;;
             esac
+            # Migrations before 067 predate the rule and are already applied;
+            # down scripts are required from 067 on.
+            num="${up%%_*}"
+            if (( 10#$num < 67 )); then
+              continue
+            fi
             base="${up%.sql}"
             if [[ ! -f "${base}.down.sql" ]]; then
               MISSING_DOWN="$MISSING_DOWN $up"
