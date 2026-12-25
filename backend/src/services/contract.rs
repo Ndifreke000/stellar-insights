@@ -15,6 +15,7 @@ use stellar_xdr::curr::{
 
 use crate::services::envelope_policy;
 use crate::services::signature_audit::{SignatureAuditor, SignatureStatus};
+use crate::services::snapshot_chain::{self, ChainRecord};
 use crate::services::transaction_signer::{
     self, signature_hint_from_public_key, verify_ed25519_signature, LocalSeedSigner,
     TransactionSigner,
@@ -808,17 +809,128 @@ impl ContractService {
 
     /// Read the snapshot record for `epoch` straight from contract storage.
     ///
-    /// The `payraider` contract keeps every snapshot in one persistent entry,
-    /// `DataKey::Snapshots -> Map<u64, Snapshot>`, so this fetches that entry
-    /// with `getLedgerEntries` and picks out the epoch. Unlike simulating
-    /// `get_snapshot`, this needs no source account and no fee.
+    /// Storage v2 of the `payraider` contract keeps one persistent entry per
+    /// epoch (`DataKey::Snapshot(epoch)`, #2781). A contract that has not yet
+    /// run its v1 -> v2 migration still holds the legacy single
+    /// `DataKey::Snapshots -> Map<u64, Snapshot>` entry, so both keys are
+    /// fetched in one `getLedgerEntries` call and the per-epoch one wins.
+    /// Unlike simulating `get_snapshot`, this needs no source account and no fee.
     pub async fn get_snapshot_record(&self, epoch: u64) -> Result<Option<OnChainRecord>> {
-        let key = snapshots_ledger_key(&self.config.contract_id)?;
+        let contract_id = &self.config.contract_id;
+        let epoch_key = snapshot_ledger_key(contract_id, epoch)?;
+        let legacy_key = legacy_snapshots_ledger_key(contract_id)?;
+        let entries = self
+            .get_ledger_entries(vec![epoch_key.clone(), legacy_key.clone()])
+            .await?;
+
+        let found = if let Some(entry) = entries.iter().find(|e| e.key == epoch_key) {
+            let snap = parse_snapshot_struct(&entry.contract_data()?.val, epoch)?;
+            Some((entry, snap.hash, snap.timestamp))
+        } else if let Some(entry) = entries.iter().find(|e| e.key == legacy_key) {
+            find_snapshot_in_map(&entry.contract_data()?.val, epoch)?
+                .map(|(hash, timestamp)| (entry, hash, timestamp))
+        } else {
+            // No entry at all: nothing submitted for this epoch (or archived).
+            None
+        };
+
+        Ok(found.map(|(entry, hash, timestamp)| OnChainRecord {
+            contract_id: contract_id.clone(),
+            epoch,
+            hash: hex::encode(hash),
+            timestamp,
+            last_modified_ledger: entry.last_modified_ledger,
+            live_until_ledger: entry.live_until_ledger,
+        }))
+    }
+
+    /// Full chain record for `epoch` from the per-epoch (v2) storage entry.
+    pub async fn get_chain_record(&self, epoch: u64) -> Result<Option<ChainRecord>> {
+        let key = snapshot_ledger_key(&self.config.contract_id, epoch)?;
+        let entries = self.get_ledger_entries(vec![key.clone()]).await?;
+        match entries.iter().find(|e| e.key == key) {
+            Some(entry) => Ok(Some(
+                parse_snapshot_struct(&entry.contract_data()?.val, epoch)?.into_chain_record(),
+            )),
+            None => Ok(None),
+        }
+    }
+
+    /// The chain tip: `DataKey::Latest` from the contract's instance storage,
+    /// i.e. what `get_chain_head()` returns. `None` before the first snapshot.
+    pub async fn get_chain_head(&self) -> Result<Option<ChainRecord>> {
+        let key = instance_ledger_key(&self.config.contract_id)?;
+        let entries = self.get_ledger_entries(vec![key.clone()]).await?;
+        let Some(entry) = entries.iter().find(|e| e.key == key) else {
+            return Err(anyhow::anyhow!("Contract instance entry not found"));
+        };
+        let ScVal::ContractInstance(instance) = &entry.contract_data()?.val else {
+            return Err(anyhow::anyhow!("Instance entry is not a contract instance"));
+        };
+        let latest_key = data_key("Latest", vec![])?;
+        let Some(latest) = instance
+            .storage
+            .as_ref()
+            .and_then(|m| m.0.iter().find(|e| e.key == latest_key))
+        else {
+            return Ok(None);
+        };
+        let ScVal::Map(Some(fields)) = &latest.val else {
+            return Err(anyhow::anyhow!("Latest snapshot is not a struct"));
+        };
+        let epoch = match struct_field(fields, "epoch") {
+            Some(ScVal::U64(e)) => *e,
+            _ => return Err(anyhow::anyhow!("Latest snapshot has no epoch")),
+        };
+        Ok(Some(
+            parse_snapshot_struct(&latest.val, epoch)?.into_chain_record(),
+        ))
+    }
+
+    /// Verify the whole snapshot hash chain (#2782): walk back from the
+    /// on-chain tip via `prev_epoch` to genesis, then recompute every link
+    /// with [`snapshot_chain::verify_full_history`]. Reads at most
+    /// `max_epochs` records. Returns the number of epochs verified.
+    ///
+    /// The outer `Result` is an RPC/decoding failure; the inner one is the
+    /// verdict on the chain itself.
+    pub async fn verify_chain_history(
+        &self,
+        max_epochs: usize,
+    ) -> Result<std::result::Result<usize, snapshot_chain::ChainError>> {
+        let Some(head) = self.get_chain_head().await? else {
+            return Ok(Err(snapshot_chain::ChainError::Empty));
+        };
+        let head_hash = head.chain_hash;
+        let mut records = vec![head];
+        while let Some(prev) = records.last().map(|r| r.prev_epoch).filter(|e| *e != 0) {
+            if records.len() >= max_epochs {
+                return Err(anyhow::anyhow!(
+                    "Chain longer than {max_epochs} epochs; raise the limit"
+                ));
+            }
+            match self.get_chain_record(prev).await? {
+                Some(rec) => records.push(rec),
+                // A missing (e.g. archived) link means the history can't be
+                // proven; report it as a broken back-link.
+                None => {
+                    let epoch = records.last().map_or(prev, |r| r.epoch);
+                    return Ok(Err(snapshot_chain::ChainError::BadBackLink { epoch }));
+                }
+            }
+        }
+        records.reverse();
+        Ok(snapshot_chain::verify_full_history(&records, &head_hash).map(|()| records.len()))
+    }
+
+    /// `getLedgerEntries` for base64 `LedgerKey`s. Missing keys are simply
+    /// absent from the result.
+    async fn get_ledger_entries(&self, keys: Vec<String>) -> Result<Vec<LedgerEntryResult>> {
         let request = JsonRpcRequest {
             jsonrpc: "2.0".to_string(),
             id: 1,
             method: "getLedgerEntries".to_string(),
-            params: json!({ "keys": [key] }),
+            params: json!({ "keys": keys }),
         };
 
         let body: JsonRpcResponse<serde_json::Value> = self
@@ -840,84 +952,178 @@ impl ContractService {
             ));
         }
 
-        let Some(entry) = body
+        let entries = body
             .result
             .as_ref()
             .and_then(|r| r.get("entries"))
             .and_then(|e| e.as_array())
-            .and_then(|e| e.first())
-        else {
-            // No entry at all: nothing has ever been submitted (or it was archived).
-            return Ok(None);
-        };
+            .cloned()
+            .unwrap_or_default();
 
-        let entry_xdr = entry
-            .get("xdr")
-            .and_then(|x| x.as_str())
-            .context("getLedgerEntries entry missing xdr")?;
-        let data = LedgerEntryData::from_xdr_base64(entry_xdr, Limits::none())
-            .map_err(|e| anyhow::anyhow!("Failed to decode ledger entry XDR: {e}"))?;
-        let LedgerEntryData::ContractData(contract_data) = data else {
-            return Err(anyhow::anyhow!("Ledger entry is not contract data"));
-        };
+        entries.iter().map(LedgerEntryResult::from_json).collect()
+    }
+}
 
+/// One entry of a `getLedgerEntries` response.
+struct LedgerEntryResult {
+    /// Base64 `LedgerKey`, as sent in the request.
+    key: String,
+    data: LedgerEntryData,
+    last_modified_ledger: Option<u32>,
+    live_until_ledger: Option<u32>,
+}
+
+impl LedgerEntryResult {
+    fn from_json(entry: &serde_json::Value) -> Result<Self> {
         let as_u32 = |field: &str| {
             entry
                 .get(field)
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|v| u32::try_from(v).ok())
         };
+        let key = entry
+            .get("key")
+            .and_then(|k| k.as_str())
+            .context("getLedgerEntries entry missing key")?
+            .to_string();
+        let entry_xdr = entry
+            .get("xdr")
+            .and_then(|x| x.as_str())
+            .context("getLedgerEntries entry missing xdr")?;
+        let data = LedgerEntryData::from_xdr_base64(entry_xdr, Limits::none())
+            .map_err(|e| anyhow::anyhow!("Failed to decode ledger entry XDR: {e}"))?;
+        Ok(Self {
+            key,
+            data,
+            last_modified_ledger: as_u32("lastModifiedLedgerSeq"),
+            live_until_ledger: as_u32("liveUntilLedgerSeq"),
+        })
+    }
 
-        Ok(
-            find_snapshot_in_map(&contract_data.val, epoch)?.map(|(hash, timestamp)| {
-                OnChainRecord {
-                    contract_id: self.config.contract_id.clone(),
-                    epoch,
-                    hash: hex::encode(hash),
-                    timestamp,
-                    last_modified_ledger: as_u32("lastModifiedLedgerSeq"),
-                    live_until_ledger: as_u32("liveUntilLedgerSeq"),
-                }
-            }),
-        )
+    fn contract_data(&self) -> Result<&stellar_xdr::curr::ContractDataEntry> {
+        match &self.data {
+            LedgerEntryData::ContractData(cd) => Ok(cd),
+            _ => Err(anyhow::anyhow!("Ledger entry is not contract data")),
+        }
     }
 }
 
-/// Base64 `LedgerKey` for the contract's `DataKey::Snapshots` persistent entry.
-///
-/// A `#[contracttype]` unit enum variant is encoded as `ScVec[Symbol(name)]`.
-fn snapshots_ledger_key(contract_id: &str) -> Result<String> {
-    let contract = stellar_strkey::Contract::from_string(contract_id)
-        .map_err(|e| anyhow::anyhow!("Invalid SNAPSHOT_CONTRACT_ID: {e}"))?;
+/// A `#[contracttype]` enum variant key: `ScVec[Symbol(variant), args...]`.
+fn data_key(variant: &str, args: Vec<ScVal>) -> Result<ScVal> {
     let symbol = ScSymbol(
-        "Snapshots"
+        variant
             .try_into()
             .map_err(|e| anyhow::anyhow!("Invalid symbol: {e}"))?,
     );
+    let mut items = vec![ScVal::Symbol(symbol)];
+    items.extend(args);
     let key_vec = ScVec(
-        vec![ScVal::Symbol(symbol)]
+        items
             .try_into()
             .map_err(|e| anyhow::anyhow!("Invalid key vec: {e}"))?,
     );
+    Ok(ScVal::Vec(Some(key_vec)))
+}
 
+/// Base64 persistent `LedgerKey` for `key` in the contract's storage.
+fn contract_data_ledger_key(contract_id: &str, key: ScVal) -> Result<String> {
+    let contract = stellar_strkey::Contract::from_string(contract_id)
+        .map_err(|e| anyhow::anyhow!("Invalid SNAPSHOT_CONTRACT_ID: {e}"))?;
     LedgerKey::ContractData(LedgerKeyContractData {
         contract: ScAddress::Contract(ContractId(Hash(contract.0))),
-        key: ScVal::Vec(Some(key_vec)),
+        key,
         durability: ContractDataDurability::Persistent,
     })
     .to_xdr_base64(Limits::none())
     .context("Failed to encode ledger key")
 }
 
-/// Extract `(hash, timestamp)` for `epoch` from the stored `Map<u64, Snapshot>`.
-///
-/// `Snapshot` is a `#[contracttype]` struct, so it arrives as an `ScMap` keyed
-/// by field-name symbols (`epoch`, `hash`, `timestamp`).
+/// `DataKey::Snapshot(epoch)` — storage v2, one entry per epoch.
+fn snapshot_ledger_key(contract_id: &str, epoch: u64) -> Result<String> {
+    contract_data_ledger_key(contract_id, data_key("Snapshot", vec![ScVal::U64(epoch)])?)
+}
+
+/// `DataKey::Snapshots` — legacy storage v1 `Map<u64, Snapshot>`.
+fn legacy_snapshots_ledger_key(contract_id: &str) -> Result<String> {
+    contract_data_ledger_key(contract_id, data_key("Snapshots", vec![])?)
+}
+
+/// The contract instance entry, which holds instance storage
+/// (`DataKey::Latest`, `DataKey::ChainHead`, ...).
+fn instance_ledger_key(contract_id: &str) -> Result<String> {
+    contract_data_ledger_key(contract_id, ScVal::LedgerKeyContractInstance)
+}
+
+fn struct_field<'a>(fields: &'a stellar_xdr::curr::ScMap, name: &str) -> Option<&'a ScVal> {
+    fields.0.iter().find_map(|f| match &f.key {
+        ScVal::Symbol(sym) if sym.0.to_utf8_string_lossy() == name => Some(&f.val),
+        _ => None,
+    })
+}
+
+fn bytes32_field(fields: &stellar_xdr::curr::ScMap, name: &str) -> Option<[u8; 32]> {
+    match struct_field(fields, name) {
+        Some(ScVal::Bytes(bytes)) => <[u8; 32]>::try_from(bytes.0.as_vec().as_slice()).ok(),
+        _ => None,
+    }
+}
+
+fn u64_field(fields: &stellar_xdr::curr::ScMap, name: &str) -> Option<u64> {
+    match struct_field(fields, name) {
+        Some(ScVal::U64(v)) => Some(*v),
+        _ => None,
+    }
+}
+
+/// A decoded `payraider::Snapshot`. Chain fields are absent on legacy (v1)
+/// records and default to zero.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedSnapshot {
+    epoch: u64,
+    hash: [u8; 32],
+    timestamp: u64,
+    prev_epoch: u64,
+    prev_chain_hash: [u8; 32],
+    chain_hash: [u8; 32],
+}
+
+impl ParsedSnapshot {
+    fn into_chain_record(self) -> ChainRecord {
+        ChainRecord {
+            epoch: self.epoch,
+            hash: self.hash,
+            prev_epoch: self.prev_epoch,
+            prev_chain_hash: self.prev_chain_hash,
+            chain_hash: self.chain_hash,
+        }
+    }
+}
+
+/// Decode a `#[contracttype]` `Snapshot` struct (an `ScMap` keyed by field
+/// symbols) stored for `epoch`.
+fn parse_snapshot_struct(val: &ScVal, epoch: u64) -> Result<ParsedSnapshot> {
+    let ScVal::Map(Some(fields)) = val else {
+        return Err(anyhow::anyhow!(
+            "Snapshot for epoch {epoch} is not a struct"
+        ));
+    };
+    let hash = bytes32_field(fields, "hash")
+        .ok_or_else(|| anyhow::anyhow!("Snapshot for epoch {epoch} has no 32-byte hash field"))?;
+    Ok(ParsedSnapshot {
+        epoch: u64_field(fields, "epoch").unwrap_or(epoch),
+        hash,
+        timestamp: u64_field(fields, "timestamp").unwrap_or(0),
+        prev_epoch: u64_field(fields, "prev_epoch").unwrap_or(0),
+        prev_chain_hash: bytes32_field(fields, "prev_chain_hash").unwrap_or([0u8; 32]),
+        chain_hash: bytes32_field(fields, "chain_hash").unwrap_or([0u8; 32]),
+    })
+}
+
+/// Extract `(hash, timestamp)` for `epoch` from the legacy `Map<u64, Snapshot>`.
 fn find_snapshot_in_map(val: &ScVal, epoch: u64) -> Result<Option<([u8; 32], u64)>> {
     let ScVal::Map(Some(snapshots)) = val else {
         return Err(anyhow::anyhow!("Snapshots entry is not a map"));
     };
-
     let Some(entry) = snapshots
         .0
         .iter()
@@ -925,41 +1131,91 @@ fn find_snapshot_in_map(val: &ScVal, epoch: u64) -> Result<Option<([u8; 32], u64
     else {
         return Ok(None);
     };
-
-    let ScVal::Map(Some(fields)) = &entry.val else {
-        return Err(anyhow::anyhow!(
-            "Snapshot for epoch {epoch} is not a struct"
-        ));
-    };
-
-    let field = |name: &str| {
-        fields.0.iter().find_map(|f| match &f.key {
-            ScVal::Symbol(sym) if sym.0.to_utf8_string_lossy() == name => Some(&f.val),
-            _ => None,
-        })
-    };
-
-    let hash = match field("hash") {
-        Some(ScVal::Bytes(bytes)) => <[u8; 32]>::try_from(bytes.0.as_vec().as_slice())
-            .map_err(|_| anyhow::anyhow!("Snapshot hash is not 32 bytes"))?,
-        _ => {
-            return Err(anyhow::anyhow!(
-                "Snapshot for epoch {epoch} has no hash field"
-            ))
-        }
-    };
-    let timestamp = match field("timestamp") {
-        Some(ScVal::U64(ts)) => *ts,
-        _ => 0,
-    };
-
-    Ok(Some((hash, timestamp)))
+    let snap = parse_snapshot_struct(&entry.val, epoch)?;
+    Ok(Some((snap.hash, snap.timestamp)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
+
+    fn sym(name: &str) -> ScVal {
+        ScVal::Symbol(ScSymbol(name.try_into().unwrap()))
+    }
+
+    fn bytes32(b: u8) -> ScVal {
+        ScVal::Bytes(stellar_xdr::curr::ScBytes(vec![b; 32].try_into().unwrap()))
+    }
+
+    fn scmap(entries: Vec<(ScVal, ScVal)>) -> ScVal {
+        let entries: Vec<stellar_xdr::curr::ScMapEntry> = entries
+            .into_iter()
+            .map(|(key, val)| stellar_xdr::curr::ScMapEntry { key, val })
+            .collect();
+        ScVal::Map(Some(stellar_xdr::curr::ScMap(entries.try_into().unwrap())))
+    }
+
+    fn v2_snapshot(epoch: u64) -> ScVal {
+        scmap(vec![
+            (sym("chain_hash"), bytes32(3)),
+            (sym("epoch"), ScVal::U64(epoch)),
+            (sym("hash"), bytes32(1)),
+            (sym("prev_chain_hash"), bytes32(2)),
+            (sym("prev_epoch"), ScVal::U64(epoch - 1)),
+            (sym("timestamp"), ScVal::U64(1_700_000_000)),
+        ])
+    }
+
+    #[test]
+    fn per_epoch_key_differs_from_legacy_key() {
+        let id = &stellar_strkey::Contract([7u8; 32])
+            .to_string()
+            .as_str()
+            .to_owned();
+        let k1 = snapshot_ledger_key(id, 1).unwrap();
+        let k2 = snapshot_ledger_key(id, 2).unwrap();
+        let legacy = legacy_snapshots_ledger_key(id).unwrap();
+        assert_ne!(k1, k2);
+        assert_ne!(k1, legacy);
+        assert_ne!(instance_ledger_key(id).unwrap(), legacy);
+        assert_eq!(
+            data_key("Snapshot", vec![ScVal::U64(7)]).unwrap(),
+            ScVal::Vec(Some(ScVec(
+                vec![sym("Snapshot"), ScVal::U64(7)].try_into().unwrap()
+            )))
+        );
+    }
+
+    #[test]
+    fn parses_v2_snapshot_with_chain_fields() {
+        let snap = parse_snapshot_struct(&v2_snapshot(5), 5).unwrap();
+        assert_eq!(snap.hash, [1; 32]);
+        assert_eq!(snap.timestamp, 1_700_000_000);
+        let rec = snap.into_chain_record();
+        assert_eq!(rec.epoch, 5);
+        assert_eq!(rec.prev_epoch, 4);
+        assert_eq!(rec.prev_chain_hash, [2; 32]);
+        assert_eq!(rec.chain_hash, [3; 32]);
+    }
+
+    #[test]
+    fn legacy_map_lookup_still_works() {
+        let legacy = scmap(vec![(
+            ScVal::U64(9),
+            scmap(vec![
+                (sym("epoch"), ScVal::U64(9)),
+                (sym("hash"), bytes32(8)),
+                (sym("timestamp"), ScVal::U64(42)),
+            ]),
+        )]);
+        assert_eq!(
+            find_snapshot_in_map(&legacy, 9).unwrap(),
+            Some(([8; 32], 42))
+        );
+        assert_eq!(find_snapshot_in_map(&legacy, 10).unwrap(), None);
+        assert!(parse_snapshot_struct(&ScVal::U64(1), 1).is_err());
+    }
 
     fn fast_policy() -> SubmissionRetryPolicy {
         SubmissionRetryPolicy {

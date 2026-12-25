@@ -45,6 +45,7 @@ pub mod signature_audit;
 #[cfg(feature = "slack-bot")]
 pub mod slack_bot;
 pub mod snapshot;
+pub mod snapshot_chain;
 pub mod stellar_toml;
 pub mod transaction_signer;
 pub mod trustline_analyzer;

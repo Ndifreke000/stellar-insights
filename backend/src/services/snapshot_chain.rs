@@ -199,7 +199,10 @@ mod tests {
         );
         let mut chain = sample();
         chain.swap(1, 2);
-        assert_eq!(verify_chain(&chain), Err(ChainError::OutOfOrder { epoch: 2 }));
+        assert_eq!(
+            verify_chain(&chain),
+            Err(ChainError::OutOfOrder { epoch: 2 })
+        );
     }
 
     #[test]
