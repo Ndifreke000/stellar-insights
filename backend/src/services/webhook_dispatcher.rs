@@ -3,20 +3,30 @@
 use anyhow::Result;
 use reqwest::Client;
 use sqlx::SqlitePool;
-use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
 
 use crate::observability::tracing::send_traced;
-use crate::webhooks::queue::{WebhookJob, WebhookQueueManager};
-use crate::webhooks::{WebhookEventEnvelope, WebhookService};
-use crate::webhooks::{WebhookSignature, MAX_DISPATCH_RETRIES};
+use crate::webhooks::WebhookSignature;
+use crate::webhooks::{Webhook, WebhookEventEnvelope, WebhookService};
+
+/// A single webhook delivery job
+#[derive(Debug, Clone)]
+pub struct WebhookJob {
+    pub job_id: String,
+    pub webhook_id: String,
+    pub webhook: Webhook,
+    pub event_id: String,
+    pub event_type: String,
+    pub payload: String,
+    pub event_version: String,
+    pub created_at: i64,
+}
 
 /// Webhook dispatcher - sends events to webhooks asynchronously
 pub struct WebhookDispatcher {
     db: SqlitePool,
     http_client: Client,
-    queue_manager: Option<WebhookQueueManager>,
 }
 
 impl WebhookDispatcher {
@@ -28,27 +38,12 @@ impl WebhookDispatcher {
             .build()
             .unwrap_or_else(|_| Client::new());
 
-        Self {
-            db,
-            http_client,
-            queue_manager: None,
-        }
-    }
-
-    /// Initialize the dispatcher with queue manager
-    pub fn with_queue_manager(mut self, queue_manager: WebhookQueueManager) -> Self {
-        self.queue_manager = Some(queue_manager);
-        self
+        Self { db, http_client }
     }
 
     /// Start the webhook dispatcher
     pub async fn run(&mut self) -> Result<()> {
         tracing::info!("Starting webhook dispatcher");
-
-        // If queue manager is configured, start it
-        if let Some(ref mut qm) = self.queue_manager {
-            qm.start().await;
-        }
 
         let service = WebhookService::new(self.db.clone());
 
@@ -100,19 +95,13 @@ impl WebhookDispatcher {
                 created_at: chrono::Utc::now().timestamp(),
             };
 
-            // Queue the job
-            if let Some(ref qm) = self.queue_manager {
-                qm.add_job(job).await;
-            } else {
-                // Fallback to direct delivery if queue manager not configured
-                self.deliver_webhook_directly(service, &job).await?;
-            }
+            self.deliver_webhook_directly(service, &job).await?;
         }
 
         Ok(())
     }
 
-    /// Direct delivery fallback (when queue manager not configured)
+    /// Deliver one job to its webhook endpoint.
     async fn deliver_webhook_directly(
         &self,
         service: &WebhookService,

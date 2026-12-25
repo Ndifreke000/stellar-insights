@@ -3,7 +3,6 @@
 pub mod channel;
 pub mod events;
 pub mod filter;
-pub mod queue;
 
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
