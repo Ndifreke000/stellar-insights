@@ -97,9 +97,9 @@ impl TrustlineAnalyzer {
 
             let (total_trustlines, effective_authorized, effective_unauthorized, total_supply) =
                 compute_trustline_totals(
-                    asset.accounts.authorized,
-                    asset.accounts.authorized_to_maintain_liabilities,
-                    asset.accounts.unauthorized,
+                    i64::from(asset.accounts.authorized),
+                    i64::from(asset.accounts.authorized_to_maintain_liabilities),
+                    i64::from(asset.accounts.unauthorized),
                     &asset.balances.authorized,
                     &asset.balances.authorized_to_maintain_liabilities,
                     &asset.balances.unauthorized,

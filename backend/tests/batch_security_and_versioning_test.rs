@@ -19,7 +19,7 @@ use axum::{
     Extension, Json, Router,
 };
 use chrono::Utc;
-use jsonwebtoken::{encode, EncodingKey, Header};
+use payraider_backend::auth::key_ring::{KeyRing, DEFAULT_KID};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::collections::HashMap;
@@ -88,12 +88,11 @@ fn sign_token(user_id: &str, username: &str, is_admin: bool) -> String {
         sid: None,
         is_admin,
     };
-    encode(
-        &Header::default(),
-        &claims,
-        &EncodingKey::from_secret(TEST_JWT_SECRET.as_bytes()),
-    )
-    .expect("JWT signed")
+    test_key_ring().encode(&claims).expect("JWT signed")
+}
+
+fn test_key_ring() -> KeyRing {
+    KeyRing::new(DEFAULT_KID, TEST_JWT_SECRET).expect("test key ring")
 }
 
 async fn build_secured_app(
@@ -105,7 +104,7 @@ async fn build_secured_app(
     let ip_service = Arc::new(IpWhitelistService::new(pool.clone()));
     let field_selection = Arc::new(FieldSelectionParameter::new(FieldSelectionConfig::default()));
     let version_policy = Arc::new(ApiVersionPolicy::default());
-    let jwt_secret = JwtSecret(Arc::from(TEST_JWT_SECRET));
+    let jwt_secret = JwtSecret(Arc::new(test_key_ring()));
     let revocation_store = TokenRevocationStore(Arc::new(pool));
 
     let public_routes = Router::new()

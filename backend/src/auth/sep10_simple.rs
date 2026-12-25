@@ -1009,8 +1009,10 @@ mod tests {
     fn service_with_key() -> Sep10Service {
         let (server_account, server_key) = server();
         let secret = stellar_strkey::ed25519::PrivateKey(server_key.to_bytes())
+            .as_unredacted()
             .to_string()
-            .to_string();
+            .as_str()
+            .to_owned();
         Sep10Service::new(
             server_account,
             TESTNET.into(),
@@ -1219,8 +1221,10 @@ mod tests {
         let (server_account, _) = server();
         let (_, other) = account_and_key(9);
         let secret = stellar_strkey::ed25519::PrivateKey(other.to_bytes())
+            .as_unredacted()
             .to_string()
-            .to_string();
+            .as_str()
+            .to_owned();
         assert!(Sep10Service::new(
             server_account,
             TESTNET.into(),

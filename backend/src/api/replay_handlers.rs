@@ -451,8 +451,8 @@ mod tests {
         let pool = migrated_pool().await;
 
         let config = ReplayConfig {
-            mode: ReplayMode::Range,
-            range: ReplayRange::Range {
+            mode: ReplayMode::Full,
+            range: ReplayRange::FromTo {
                 start: 100,
                 end: 110,
             },
@@ -470,16 +470,18 @@ mod tests {
                 let event_storage = Arc::new(EventStorage::new(pool_clone.clone()));
                 let replay_storage = Arc::new(ReplayStorage::new(pool_clone.clone()));
                 let checkpoint_manager = Arc::new(CheckpointManager::new(pool_clone.clone()));
-                let state_builder = Arc::new(StateBuilder::new(pool_clone));
-                let processor = Arc::new(CompositeEventProcessor::new(vec![]));
+                let state_builder =
+                    Arc::new(tokio::sync::RwLock::new(StateBuilder::new(pool_clone)));
+                let processor = Arc::new(CompositeEventProcessor::new());
                 let engine = ReplayEngine::new(
                     cfg,
                     event_storage,
                     replay_storage,
                     checkpoint_manager,
-                    state_builder,
                     processor,
-                );
+                    state_builder,
+                )
+                .expect("valid replay config");
                 engine.start().await.expect("replay start")
             }
         };
@@ -487,7 +489,10 @@ mod tests {
         let first = run_once().await;
         let second = run_once().await;
 
-        assert_eq!(first.config.mode, second.config.mode);
+        assert_eq!(
+            format!("{:?}", first.config.mode),
+            format!("{:?}", second.config.mode)
+        );
         assert_eq!(
             format!("{:?}", first.status),
             format!("{:?}", second.status)

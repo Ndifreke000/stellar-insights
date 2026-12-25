@@ -1295,7 +1295,10 @@ mod tests {
         assert_eq!(all[0].transaction_hash, hex::encode([9u8; 32]));
         assert_eq!((all[1].op_index, all[1].event_index), (0, 2));
 
-        let c1 = stellar_strkey::Contract([1; 32]).to_string();
+        let c1 = stellar_strkey::Contract([1; 32])
+            .to_string()
+            .as_str()
+            .to_owned();
         let only: Vec<_> = batch
             .ledger_close_metas
             .iter()

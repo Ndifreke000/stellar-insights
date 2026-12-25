@@ -90,7 +90,7 @@ impl SuccessRateConfidence {
     /// Build the confidence summary from a period summary.
     #[must_use]
     pub fn from_summary(summary: &PeriodSummary) -> Self {
-        let n = summary.total_transactions;
+        let n = u64::try_from(summary.total_transactions).unwrap_or(0);
         let successes = summary
             .success_rate
             .map(|r| (r.clamp(0.0, 1.0) * n as f64).round() as u64)

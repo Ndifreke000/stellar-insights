@@ -74,7 +74,10 @@ mod tests {
 
     fn app() -> Router {
         Router::new()
-            .route("/json", get(|| async { axum::Json(serde_json::json!({"ok": true})) }))
+            .route(
+                "/json",
+                get(|| async { axum::Json(serde_json::json!({"ok": true})) }),
+            )
             .route(
                 "/html",
                 get(|| async { axum::response::Html("<html></html>") }),

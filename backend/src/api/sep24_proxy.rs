@@ -91,15 +91,9 @@ fn sanitize_url_field(map: &mut Map<String, Value>, key: &str, home_domain: &str
     }
 }
 
-/// Keep only `allowed` keys from a JSON object, dropping everything else.
-fn strip_fields(value: &mut Value, allowed: &[&str]) {
-    if let Value::Object(map) = value {
-        map.retain(|k, _| allowed.contains(&k.as_str()));
-    }
-}
-
-/// Validate and sanitize a SEP-24 `/info` response.
-fn sanitize_info(mut body: Value, home_domain: &str) -> Value {
+/// Validate and sanitize a SEP-24 `/info` response. It carries no URLs, so
+/// only an allow-list of keys is kept.
+fn sanitize_info(mut body: Value) -> Value {
     if let Value::Object(map) = &mut body {
         map.retain(|k, _| k == "deposit" || k == "withdraw" || k == "fee" || k == "features");
         for section in ["deposit", "withdraw"] {
@@ -299,7 +293,7 @@ pub async fn get_info(
         return Err(Sep24Error::Anchor(status.as_u16(), body));
     }
     state.record(&anchor, true);
-    Ok(Json(sanitize_info(body, &anchor)))
+    Ok(Json(sanitize_info(body)))
 }
 
 /// POST /api/sep24/deposit/interactive

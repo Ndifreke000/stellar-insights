@@ -104,7 +104,7 @@ pub fn unsubscribe_url(recipient: &str) -> String {
 /// Sign an unsubscribe token for `recipient` using HMAC-SHA256.
 #[must_use]
 pub fn sign_unsubscribe_token(recipient: &str) -> String {
-    use hmac::{Hmac, Mac};
+    use hmac::{Hmac, KeyInit, Mac};
     use sha2::Sha256;
 
     let secret = unsubscribe_secret();
@@ -125,7 +125,7 @@ pub fn sign_unsubscribe_token(recipient: &str) -> String {
 /// Returns `None` if the token is malformed or the signature does not match.
 #[must_use]
 pub fn verify_unsubscribe_token(token: &str) -> Option<String> {
-    use hmac::{Hmac, Mac};
+    use hmac::{Hmac, KeyInit, Mac};
     use sha2::Sha256;
 
     let mut parts = token.split(':');
@@ -354,6 +354,7 @@ impl DigestScheduler {
 mod tests {
     use super::*;
     use crate::cache::{CacheConfig, CacheManager};
+    use chrono::TimeZone;
 
     #[test]
     fn test_idempotency_key_scoped_by_user_template_period() {
@@ -403,7 +404,7 @@ mod tests {
             "pass".to_string(),
         ));
         let cache = Arc::new(CacheManager::new(CacheConfig::default()).await.unwrap());
-        let rpc_client = Arc::new(StellarRpcClient::new("http://localhost:8000".to_string()));
+        let rpc_client = Arc::new(StellarRpcClient::new(String::new(), String::new(), true));
         let scheduler = DigestScheduler::new(
             email_service,
             cache,

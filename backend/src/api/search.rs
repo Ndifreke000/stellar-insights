@@ -7,8 +7,6 @@
 //! substring matches, and ties are broken by a popularity signal (anchor
 //! reliability, asset holders, corridor volume).
 
-use std::collections::{HashMap, HashSet};
-
 use axum::{
     extract::{Query, State},
     routing::get,
@@ -335,7 +333,7 @@ async fn search_assets(
             Some(SearchResult {
                 result_type: SearchResultType::Asset,
                 id: format!("{code}:{issuer}"),
-                title: code,
+                title: code.clone(),
                 subtitle: if domain.is_empty() {
                     shorten_account(&issuer)
                 } else {
@@ -421,8 +419,19 @@ pub async fn search_all(
     Ok(sort_and_truncate(results, limit))
 }
 
-/// `GET /api/search` handler.
-pub async fn search_handler(
+/// Search anchors, assets and corridors.
+#[utoipa::path(
+    get,
+    path = "/api/search",
+    params(SearchQuery),
+    responses(
+        (status = 200, description = "Ranked matches across entity types", body = SearchResponse),
+        (status = 400, description = "Query too short/long or unknown type"),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = "Search"
+)]
+pub async fn search(
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
 ) -> ApiResult<Json<SearchResponse>> {
@@ -430,9 +439,24 @@ pub async fn search_handler(
     let types = parse_types(query.types.as_deref())?;
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
 
-    let cache_key = keys::search(&needle, &format!("{types:?}"), limit);
+    let type_key: Vec<&str> = types
+        .iter()
+        .map(|t| match t {
+            SearchResultType::Anchor => "anchor",
+            SearchResultType::Asset => "asset",
+            SearchResultType::Corridor => "corridor",
+        })
+        .collect();
+    let cache_key = format!(
+        "{}:search:{}:{}:{}",
+        keys::active_network(),
+        type_key.join(","),
+        limit,
+        urlencoding::encode(&needle)
+    );
+    let pool = state.db.pool().clone();
     let results = cached_query(&state.cache, &cache_key, CACHE_TTL_SECS, || async {
-        search_all(&state.db, &needle, &types, limit).await
+        search_all(&pool, &needle, &types, limit).await
     })
     .await?;
 
@@ -452,9 +476,11 @@ pub async fn search_handler(
     }))
 }
 
-/// Router for the search API.
-pub fn router() -> Router<AppState> {
-    Router::new().route("/api/search", get(search_handler))
+/// Router for the search API (merged into the v1 router).
+pub fn routes(state: AppState) -> Router {
+    Router::new()
+        .route("/search", get(search))
+        .with_state(state)
 }
 
 #[cfg(test)]

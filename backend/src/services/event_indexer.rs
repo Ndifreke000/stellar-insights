@@ -393,6 +393,13 @@ pub fn resolve_page_limit(limit: Option<i64>) -> i64 {
     limit.unwrap_or(DEFAULT_PAGE_SIZE).clamp(1, MAX_PAGE_SIZE)
 }
 
+/// Service for indexing and querying contract events
+pub struct EventIndexer {
+    db: Arc<Database>,
+    /// Network whose scan coverage this indexer records and reads (#2765).
+    network: crate::network::StellarNetwork,
+}
+
 impl EventIndexer {
     /// Create a new event indexer for mainnet. Prefer
     /// [`EventIndexer::for_network`] wherever the network is known.

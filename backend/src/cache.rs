@@ -3,10 +3,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-use tokio::sync::oneshot;
-use tokio::sync::{RwLock, RwLockReadGuard};
-use tokio::time::sleep;
+use tokio::sync::RwLock;
 
 #[path = "cache/helpers.rs"]
 pub mod helpers;
@@ -17,7 +14,6 @@ pub struct CacheStats {
     pub hits: u64,
     pub misses: u64,
     pub invalidations: u64,
-    pub coalesced: u64,
 }
 
 impl CacheStats {
@@ -30,24 +26,6 @@ impl CacheStats {
             (self.hits as f64 / total as f64) * 100.0
         }
     }
-
-    #[must_use]
-    pub fn coalesce_rate(&self) -> f64 {
-        let total = self.misses + self.coalesced;
-        if total == 0 {
-            0.0
-        } else {
-            (self.coalesced as f64 / total as f64) * 100.0
-        }
-    }
-}
-
-/// In-flight computation state for single-flight
-struct InFlightState {
-    /// Channel to notify waiters when computation completes
-    waiters: Vec<oneshot::Sender<anyhow::Result<String>>>,
-    /// When the computation started
-    started_at: Instant,
 }
 
 /// Cache configuration with TTL settings
@@ -106,17 +84,14 @@ impl Default for CacheConfig {
     }
 }
 
-/// Main cache manager with single-flight and early refresh support
+/// Main cache manager: Redis when reachable, in-memory map otherwise
 pub struct CacheManager {
     redis_connection: Arc<RwLock<Option<MultiplexedConnection>>>,
     pub config: CacheConfig,
     hits: Arc<AtomicU64>,
     misses: Arc<AtomicU64>,
     invalidations: Arc<AtomicU64>,
-    coalesced: Arc<AtomicU64>,
     in_memory_store: Arc<RwLock<HashMap<String, String>>>,
-    /// Per-key in-flight computations for single-flight
-    in_flight: Arc<RwLock<HashMap<String, Arc<RwLock<InFlightState>>>>>,
 }
 
 impl CacheManager {
@@ -146,9 +121,7 @@ impl CacheManager {
             hits: Arc::new(AtomicU64::new(0)),
             misses: Arc::new(AtomicU64::new(0)),
             invalidations: Arc::new(AtomicU64::new(0)),
-            coalesced: Arc::new(AtomicU64::new(0)),
             in_memory_store: Arc::new(RwLock::new(HashMap::new())),
-            in_flight: Arc::new(RwLock::new(HashMap::new())),
         })
     }
 
@@ -159,9 +132,7 @@ impl CacheManager {
             hits: Arc::new(AtomicU64::new(0)),
             misses: Arc::new(AtomicU64::new(0)),
             invalidations: Arc::new(AtomicU64::new(0)),
-            coalesced: Arc::new(AtomicU64::new(0)),
             in_memory_store: Arc::new(RwLock::new(HashMap::new())),
-            in_flight: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -250,187 +221,6 @@ impl CacheManager {
             crate::observability::metrics::record_cache_lookup(false);
             Ok(None)
         }
-    }
-
-    /// Get value from cache or compute it if missing, with single-flight protection.
-    ///
-    /// If multiple callers request the same key simultaneously and it's a cache miss,
-    /// only one computation will run and all others will wait for the result.
-    ///
-    /// Parameters:
-    /// - `key`: Cache key
-    /// - `compute_fn`: Async function to compute the value if not cached
-    /// - `ttl_seconds`: TTL for the cached value
-    /// - `early_refresh_threshold`: If set, refreshes when key is within this fraction of TTL
-    pub async fn get_or_compute<T: DeserializeOwned + Serialize + Send + 'static, F>(
-        &self,
-        key: &str,
-        compute_fn: F,
-        ttl_seconds: usize,
-        early_refresh_threshold: Option<f64>, // fraction of TTL (e.g., 0.1 = 10%)
-    ) -> anyhow::Result<T>
-    where
-        F: FnOnce() -> anyhow::Result<String> + Send + 'static,
-    {
-        // Try to get from cache first
-        if let Some(value) = self.get::<T>(key).await? {
-            // Check if early refresh is needed
-            if let Some(threshold) = early_refresh_threshold {
-                if self.should_early_refresh(key, threshold).await? {
-                    self.trigger_early_refresh(key, compute_fn, ttl_seconds)
-                        .await?;
-                }
-            }
-            return Ok(value);
-        }
-
-        // Cache miss - use single-flight
-        let compute_key = format!("compute:{}", key);
-        let state = {
-            let mut in_flight = self.in_flight.write().await;
-            match in_flight.get(&compute_key).cloned() {
-                Some(state) => {
-                    // Another computation is in flight, join it
-                    state
-                }
-                None => {
-                    // Start new computation
-                    let state = Arc::new(RwLock::new(InFlightState {
-                        waiters: Vec::new(),
-                        started_at: Instant::now(),
-                    }));
-                    in_flight.insert(compute_key.clone(), state.clone());
-                    state
-                }
-            }
-        };
-
-        // Wait for result (or start computation if we're the first waiter)
-        let (sender, receiver) = oneshot::channel();
-
-        {
-            let mut state = state.write().await;
-            state.waiters.push(sender);
-
-            // If we're the first waiter, start the computation
-            if state.waiters.len() == 1 {
-                let key_clone = key.to_string();
-                let compute_fn_clone = compute_fn;
-                let ttl_clone = ttl_seconds;
-                let in_flight_clone = self.in_flight.clone();
-                let compute_key_clone = compute_key.clone();
-
-                tokio::spawn(async move {
-                    let result = (move || compute_fn_clone()).map_err(|e| {
-                        tracing::error!("Cache compute function failed for {}: {}", key_clone, e);
-                        e
-                    });
-
-                    let result_str = match &result {
-                        Ok(s) => s.clone(),
-                        Err(e) => return,
-                    };
-
-                    // Store in cache
-                    if let Ok(()) = tokio::runtime::Handle::current().block_on(async {
-                        CacheManager::set(
-                            &CacheManager {
-                                redis_connection: CacheManager::redis_connection(
-                                    &CacheManager::new_in_memory_for_tests(Default::default()),
-                                )
-                                .unwrap()
-                                .0,
-                                config: CacheManager::new_in_memory_for_tests(Default::default())
-                                    .config,
-                                hits: CacheManager::new_in_memory_for_tests(Default::default())
-                                    .hits,
-                                misses: CacheManager::new_in_memory_for_tests(Default::default())
-                                    .misses,
-                                invalidations: CacheManager::new_in_memory_for_tests(
-                                    Default::default(),
-                                )
-                                .invalidations,
-                                coalesced:
-                                    CacheManager::new_in_memory_for_tests(Default::default())
-                                        .coalesced,
-                                in_memory_store: CacheManager::new_in_memory_for_tests(
-                                    Default::default(),
-                                )
-                                .in_memory_store,
-                                in_flight:
-                                    CacheManager::new_in_memory_for_tests(Default::default())
-                                        .in_flight,
-                            },
-                            &key_clone,
-                            &result_str,
-                            ttl_clone,
-                        )
-                        .await
-                    }) {
-                        tracing::debug!("Cache computed and stored for key: {}", key_clone);
-                    }
-
-                    // Notify all waiters
-                    let mut state = in_flight_clone.write().await;
-                    if let Some(s) = state.remove(&compute_key_clone) {
-                        let mut s = s.write().await;
-                        for waiter in s.waiters.drain(..) {
-                            let _ = waiter.send(Ok(result_str.clone()));
-                        }
-                    }
-                });
-            }
-        }
-
-        // Increment miss and coalesced counters
-        self.misses.fetch_add(1, Ordering::Relaxed);
-        if self.in_flight.read().await.contains_key(&compute_key) {
-            let state = self.in_flight.read().await.get(&compute_key).cloned();
-            if let Some(s) = state {
-                let s = s.read().await;
-                if s.waiters.len() > 1 {
-                    self.coalesced.fetch_add(1, Ordering::Relaxed);
-                }
-            }
-        }
-
-        // Wait for computation
-        match receiver.await {
-            Ok(Ok(value)) => match serde_json::from_str::<T>(&value) {
-                Ok(data) => Ok(data),
-                Err(e) => {
-                    tracing::warn!("Failed to deserialize computed value for {}: {}", key, e);
-                    Err(anyhow::anyhow!("Failed to deserialize: {}", e))
-                }
-            },
-            Ok(Err(e)) => Err(anyhow::anyhow!("Computation failed: {}", e)),
-            Err(_) => Err(anyhow::anyhow!("Computation was cancelled")),
-        }
-    }
-
-    /// Check if early refresh is needed based on remaining TTL
-    async fn should_early_refresh(&self, key: &str, threshold: f64) -> anyhow::Result<bool> {
-        // For now, return false - early refresh would require TTL tracking per key
-        // This can be implemented by storing metadata alongside the value
-        Ok(false)
-    }
-
-    /// Trigger early refresh in background
-    async fn trigger_early_refresh<F>(
-        &self,
-        key: &str,
-        compute_fn: F,
-        ttl_seconds: usize,
-    ) -> anyhow::Result<()>
-    where
-        F: FnOnce() -> anyhow::Result<String> + Send + 'static,
-    {
-        // Background refresh - don't wait for result
-        tokio::spawn(async move {
-            // This would implement background refresh logic
-            let _ = (key, compute_fn, ttl_seconds);
-        });
-        Ok(())
     }
 
     /// Set value in cache with TTL
@@ -632,7 +422,6 @@ impl CacheManager {
             hits: self.hits.load(Ordering::Relaxed),
             misses: self.misses.load(Ordering::Relaxed),
             invalidations: self.invalidations.load(Ordering::Relaxed),
-            coalesced: self.coalesced.load(Ordering::Relaxed),
         }
     }
 
@@ -641,7 +430,6 @@ impl CacheManager {
         self.hits.store(0, Ordering::Relaxed);
         self.misses.store(0, Ordering::Relaxed);
         self.invalidations.store(0, Ordering::Relaxed);
-        self.coalesced.store(0, Ordering::Relaxed);
     }
 
     /// Close Redis connection gracefully

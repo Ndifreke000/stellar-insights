@@ -432,7 +432,7 @@ mod tests {
         let merged_into_c = detector.merged_into("GACCOUNT_C").await.unwrap();
         let sources: Vec<&str> = merged_into_c
             .iter()
-            .map(|e| e.source_account.as_str())
+            .map(|e| e.merged_from.as_str())
             .collect();
         assert!(sources.contains(&"GACCOUNT_A"));
         assert!(sources.contains(&"GACCOUNT_B"));

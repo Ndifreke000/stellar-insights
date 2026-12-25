@@ -2,8 +2,7 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use sqlx::SqlitePool;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-use tokio_retry::strategy::{jitter, ExponentialBackoff};
+use std::time::Instant;
 use tokio_retry::Retry;
 use tracing::warn;
 
@@ -14,12 +13,10 @@ use crate::ingestion::adaptive_batch::{AimdConfig, AimdController, FetchOutcome}
 use crate::network::StellarNetwork;
 use crate::observability::metrics as obs_metrics;
 use crate::rpc::{RpcLedger, StellarRpcClient};
+use crate::shutdown::ShutdownFlag;
 
 /// Initial batch size before the scheduler's requested size is applied.
 const DEFAULT_BATCH: u32 = 50;
-use crate::services::account_merge_detector::AccountMergeDetector;
-use crate::services::fee_bump_tracker::FeeBumpTrackerService;
-use crate::shutdown::ShutdownFlag;
 
 /// Normalised, source-independent representation of a single ledger.
 ///
@@ -235,11 +232,8 @@ pub async fn compare_sources(
 pub struct LedgerIngestionService {
     rpc_client: Arc<StellarRpcClient>,
     ledger_source: Arc<dyn LedgerSource>,
-    fee_bump_tracker: Arc<FeeBumpTrackerService>,
-    account_merge_detector: Arc<AccountMergeDetector>,
     pool: SqlitePool,
     network: StellarNetwork,
-    webhook_event_service: Option<Arc<crate::services::webhook_event_service::WebhookEventService>>,
     /// Checked between ledgers (never mid-ledger) so a SIGTERM stops
     /// ingestion at a ledger boundary instead of leaving a ledger's payments
     /// half-persisted (#2655). `None` when the caller hasn't wired one up —
@@ -247,17 +241,6 @@ pub struct LedgerIngestionService {
     shutdown: Option<ShutdownFlag>,
     /// AIMD batch sizing state, carried across `run_ingestion` calls (#2767).
     batch_controller: Mutex<AimdController>,
-}
-
-/// Outcome of processing one fetched batch of ledgers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ProcessLedgersOutcome {
-    /// How many ledgers in the batch were fully persisted.
-    processed: u64,
-    /// `true` if ingestion stopped before the end of the batch because
-    /// shutdown was requested (see `ShutdownFlag`), rather than finishing
-    /// every fetched ledger.
-    stopped_early: bool,
 }
 
 /// Result of comparing the persisted cursor against the network head on
@@ -311,8 +294,6 @@ impl LedgerIngestionService {
     #[must_use]
     pub fn new(
         rpc_client: Arc<StellarRpcClient>,
-        fee_bump_tracker: Arc<FeeBumpTrackerService>,
-        account_merge_detector: Arc<AccountMergeDetector>,
         pool: SqlitePool,
         network: StellarNetwork,
     ) -> Self {
@@ -320,34 +301,8 @@ impl LedgerIngestionService {
         Self {
             rpc_client,
             ledger_source,
-            fee_bump_tracker,
-            account_merge_detector,
             pool,
             network,
-            webhook_event_service: None,
-            shutdown: None,
-            batch_controller: Mutex::new(AimdController::new(AimdConfig::default(), DEFAULT_BATCH)),
-        }
-    }
-
-    #[must_use]
-    pub fn new_with_webhooks(
-        rpc_client: Arc<StellarRpcClient>,
-        fee_bump_tracker: Arc<FeeBumpTrackerService>,
-        account_merge_detector: Arc<AccountMergeDetector>,
-        pool: SqlitePool,
-        network: StellarNetwork,
-        webhook_event_service: Arc<crate::services::webhook_event_service::WebhookEventService>,
-    ) -> Self {
-        let ledger_source = LedgerSourceKind::Horizon.build(rpc_client.clone());
-        Self {
-            rpc_client,
-            ledger_source,
-            fee_bump_tracker,
-            account_merge_detector,
-            pool,
-            network,
-            webhook_event_service: Some(webhook_event_service),
             shutdown: None,
             batch_controller: Mutex::new(AimdController::new(AimdConfig::default(), DEFAULT_BATCH)),
         }
@@ -648,13 +603,7 @@ mod tests {
             .await
             .unwrap();
         let rpc = Arc::new(StellarRpcClient::new(String::new(), String::new(), true));
-        LedgerIngestionService::new(
-            Arc::clone(&rpc),
-            Arc::new(FeeBumpTrackerService::new(pool.clone())),
-            Arc::new(AccountMergeDetector::new(pool.clone(), rpc)),
-            pool,
-            StellarNetwork::Testnet,
-        )
+        LedgerIngestionService::new(rpc, pool, StellarNetwork::Testnet)
     }
 
     async fn count(svc: &LedgerIngestionService) -> i64 {

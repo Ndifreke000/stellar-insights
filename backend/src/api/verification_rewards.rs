@@ -321,10 +321,13 @@ pub async fn get_cluster_info(
 }
 
 /// Error types for verification API
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum VerificationError {
+    #[error("verification failed: {0}")]
     VerificationFailed(String),
+    #[error("database error: {0}")]
     DatabaseError(String),
+    #[error("unauthorized: {0}")]
     Unauthorized(String),
 }
 

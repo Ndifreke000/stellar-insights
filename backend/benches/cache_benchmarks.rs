@@ -55,11 +55,6 @@ impl MockCacheManager {
         tokio::task::yield_now().await;
     }
 
-    async fn delete(&self, _key: &str) {
-        // Simulate cache delete
-        tokio::task::yield_now().await;
-    }
-
     fn hit_rate(&self) -> f64 {
         let hits = self.hit_count.load(std::sync::atomic::Ordering::Relaxed);
         let misses = self.miss_count.load(std::sync::atomic::Ordering::Relaxed);

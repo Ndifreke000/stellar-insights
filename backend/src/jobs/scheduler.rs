@@ -11,7 +11,6 @@ use crate::observability::job_metrics::JobMetricsCollector;
 use crate::cache::CacheManager;
 use crate::database::Database;
 use crate::ingestion::DataIngestionService;
-use crate::rpc::StellarRpcClient;
 use crate::services::price_feed::PriceFeedClient;
 
 pub use crate::jobs::config::{
@@ -74,7 +73,6 @@ impl JobConfig {
 
 pub struct JobScheduler {
     handles: Vec<JoinHandle<()>>,
-    pool: Option<Arc<Database>>,
     persistence: Option<Arc<JobPersistence>>,
     clock: Arc<dyn Clock>,
 }
@@ -90,17 +88,15 @@ impl JobScheduler {
     pub fn new() -> Self {
         Self {
             handles: Vec::new(),
-            pool: None,
             persistence: None,
             clock: Arc::new(SystemClock),
         }
     }
 
-    /// Create a new scheduler with database pool
-    pub fn with_pool(db: Arc<Database>, persistence: Arc<JobPersistence>) -> Self {
+    /// Create a new scheduler that records job runs through `persistence`.
+    pub fn with_persistence(persistence: Arc<JobPersistence>) -> Self {
         Self {
             handles: Vec::new(),
-            pool: Some(db),
             persistence: Some(persistence),
             clock: Arc::new(SystemClock),
         }
@@ -223,7 +219,6 @@ impl JobScheduler {
     pub fn start(
         db: Arc<Database>,
         cache: Arc<CacheManager>,
-        rpc: Arc<StellarRpcClient>,
         ingestion: Arc<DataIngestionService>,
         price_feed: Arc<PriceFeedClient>,
     ) -> Self {
@@ -237,7 +232,7 @@ impl JobScheduler {
             }
         });
 
-        let mut scheduler = Self::with_pool(db, persistence);
+        let mut scheduler = Self::with_persistence(persistence);
 
         // Corridor refresh job
         let config = JobConfig::from_env("corridor-refresh", 300);

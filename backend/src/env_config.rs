@@ -483,7 +483,8 @@ fn validate_port(value: &str) -> bool {
     value.parse::<u16>().map(|p| p > 0).unwrap_or(false)
 }
 
-/// Validate positive number
+/// Validate positive number (only the unbounded form exercised by tests).
+#[cfg(test)]
 fn validate_positive_number(value: &str) -> bool {
     value.parse::<u32>().map(|n| n > 0).unwrap_or(false)
 }

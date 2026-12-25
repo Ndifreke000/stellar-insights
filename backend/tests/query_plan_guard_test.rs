@@ -62,7 +62,10 @@ async fn migrated_pool() -> SqlitePool {
 /// Fetch the `detail` lines from `EXPLAIN QUERY PLAN <sql>`.
 async fn explain_query_plan(pool: &SqlitePool, sql: &str) -> Result<Vec<String>, sqlx::Error> {
     let explain_sql = format!("EXPLAIN QUERY PLAN {sql}");
-    let rows = sqlx::query(&explain_sql).fetch_all(pool).await?;
+    // Test-only: `sql` is a fixed query string from this file.
+    let rows = sqlx::query(sqlx::AssertSqlSafe(explain_sql))
+        .fetch_all(pool)
+        .await?;
     Ok(rows
         .into_iter()
         .map(|row| row.get::<String, _>("detail"))

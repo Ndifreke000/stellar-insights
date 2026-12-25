@@ -573,6 +573,7 @@ mod tests {
             background_task_timeout: Duration::from_millis(200),
             db_close_timeout: Duration::from_millis(200),
             websocket_close_timeout: Duration::from_millis(200),
+            metrics_flush_timeout: Duration::from_millis(200),
             batch_finish_timeout: Duration::from_millis(200),
             outbox_flush_timeout: Duration::from_millis(200),
         }
