@@ -21,3 +21,4 @@
 - Core/mobile: `*.testnet.test.ts` are excluded from the default jest run. Run them with `npm run test:testnet`.
 - Core/frontend: the service-worker build id now reads `NEXT_PUBLIC_BUILD_ID` / `NEXT_PUBLIC_APP_VERSION`. `import.meta.env.VITE_*` is never defined in Next.js.
 - Core/CI: `deploy-mainnet.yml` WASM path changed to `wasm32v1-none` (soroban-sdk 30), matching the deploy scripts. The image digest is still a placeholder and needs the user.
+- Platform/CI: deploy-mainnet.yml moved to stellar/stellar-cli:30.1.0-rust1.100.1-slim-trixie, pinned to its real digest (sha256:8e947e8a…). This replaces the all-zero placeholder. Verified locally: the payraider WASM builds in that image.
