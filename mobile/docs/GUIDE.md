@@ -32,7 +32,7 @@ React Native mobile application for PayRaider payment analytics.
 
 ## Prerequisites
 
-- Node.js 18+ (CI uses Node 22)
+- Node.js 22.19+ (`.nvmrc` at the repo root)
 - React Native CLI
 - Xcode (for iOS)
 - Android Studio (for Android)

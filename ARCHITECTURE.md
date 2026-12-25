@@ -76,7 +76,9 @@ flowchart LR
 | `payraider-web` | Node web, free | `NEXT_PUBLIC_API_URL` is baked in at build time |
 
 [`fly.toml`](fly.toml) is an alternative for the API only. CI is in
-`.github/workflows/` (see [CI_PIPELINE.md](docs/operations/CI_PIPELINE.md)).
+`.github/workflows/` (see [CI_PIPELINE.md](docs/operations/CI_PIPELINE.md)); actions are
+pinned to SHAs, Docker base images to digests, and toolchain versions are in
+[.github/TOOLCHAIN.md](.github/TOOLCHAIN.md).
 
 ## Further reading
 
