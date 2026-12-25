@@ -425,12 +425,10 @@ impl WebhookService {
 
     /// Get webhook by ID
     pub async fn get_webhook(&self, webhook_id: &str) -> anyhow::Result<Option<Webhook>> {
-        let mut webhook = sqlx::query_as::<_, Webhook>(
-            "SELECT id, user_id, url, event_types, filters, secret, is_active, created_at, last_fired_at FROM webhooks WHERE id = ?"
-        )
-        .bind(webhook_id)
-        .fetch_optional(&self.db)
-        .await?;
+        let mut webhook = sqlx::query_as::<_, Webhook>("SELECT * FROM webhooks WHERE id = ?")
+            .bind(webhook_id)
+            .fetch_optional(&self.db)
+            .await?;
 
         if let Some(ref mut w) = webhook {
             w.secret = crate::crypto::decrypt_data(&w.secret, &self.encryption_key)
@@ -443,7 +441,7 @@ impl WebhookService {
     /// List webhooks for a user
     pub async fn list_webhooks(&self, user_id: &str) -> anyhow::Result<Vec<Webhook>> {
         let mut webhooks = sqlx::query_as::<_, Webhook>(
-            "SELECT id, user_id, url, event_types, filters, secret, is_active, created_at, last_fired_at FROM webhooks WHERE user_id = ? AND is_active = 1 ORDER BY created_at DESC"
+            "SELECT * FROM webhooks WHERE user_id = ? AND is_active = 1 ORDER BY created_at DESC",
         )
         .bind(user_id)
         .fetch_all(&self.db)

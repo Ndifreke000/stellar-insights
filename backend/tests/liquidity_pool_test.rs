@@ -99,7 +99,9 @@ async fn test_liquidity_pool_sync_and_query() {
     // Verify pool stats
     let stats = analyzer.get_pool_stats().await.unwrap();
     assert_eq!(stats.total_pools, 5);
-    assert!(stats.total_value_locked_usd > 0.0);
+    // No price feed is configured, so pools are unpriced and TVL is not
+    // invented (see compute_pool_tvl_usd).
+    assert_eq!(stats.total_value_locked_usd, 0.0);
 }
 
 #[tokio::test]
@@ -144,7 +146,8 @@ async fn test_liquidity_pool_snapshots() {
     assert_eq!(snapshots.len(), 1); // One snapshot taken
 
     assert_eq!(snapshots[0].pool_id, *pool_id);
-    assert!(snapshots[0].total_value_usd > 0.0);
+    // Unpriced without a price feed.
+    assert_eq!(snapshots[0].total_value_usd, 0.0);
 }
 
 #[tokio::test]

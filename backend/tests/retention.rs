@@ -53,12 +53,14 @@ async fn insert_contract_events(pool: &SqlitePool, count: i64, days_old: i64) {
     for i in 0..count {
         sqlx::query(
             r"
-            INSERT INTO contract_events (id, ledger_sequence, event_type, event_body, created_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO contract_events
+                (id, contract_id, ledger, transaction_hash, event_type, data, created_at)
+            VALUES (?, 'CTEST', ?, ?, ?, ?, ?)
             ",
         )
         .bind(format!("event-{}", i))
         .bind(1000000 + i)
+        .bind(format!("tx-{i}"))
         .bind("contract_call")
         .bind("{}")
         .bind(cutoff_str.clone())
@@ -80,13 +82,12 @@ async fn insert_corridor_metrics(pool: &SqlitePool, count: i64, days_old: i64) {
         sqlx::query(
             r"
             INSERT INTO corridor_metrics (
-                id, corridor_key, asset_a_code, asset_a_issuer, asset_b_code, asset_b_issuer,
+                corridor_key, asset_a_code, asset_a_issuer, asset_b_code, asset_b_issuer,
                 date, total_transactions, successful_transactions, failed_transactions,
                 success_rate, volume_usd, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ",
         )
-        .bind(format!("metric-{}", i))
         .bind(format!("corridor-{}", i % 10))
         .bind("USDC")
         .bind("issuer-1")
@@ -98,7 +99,7 @@ async fn insert_corridor_metrics(pool: &SqlitePool, count: i64, days_old: i64) {
         .bind(5i64)
         .bind(95.0)
         .bind(1000.0)
-        .bind(cutoff.format("%Y-%m-%d %H:%M:%S").to_string())
+        .bind(cutoff.format("%Y-%m-%d 00:00:00").to_string())
         .execute(pool)
         .await
         .unwrap();
@@ -171,12 +172,14 @@ async fn test_retention_preserves_aggregates() {
     for i in 0..100 {
         sqlx::query(
             r"
-            INSERT INTO contract_events (id, ledger_sequence, event_type, event_body, created_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO contract_events
+                (id, contract_id, ledger, transaction_hash, event_type, data, created_at)
+            VALUES (?, 'CTEST', ?, ?, ?, ?, ?)
             ",
         )
         .bind(format!("recent-event-{}", i))
         .bind(2000000 + i as i64)
+        .bind(format!("tx-recent-{i}"))
         .bind("contract_call")
         .bind("{}")
         .bind(recent_cutoff.clone())
@@ -259,13 +262,12 @@ async fn test_corridor_metrics_retention() {
         sqlx::query(
             r"
             INSERT INTO corridor_metrics (
-                id, corridor_key, asset_a_code, asset_a_issuer, asset_b_code, asset_b_issuer,
+                corridor_key, asset_a_code, asset_a_issuer, asset_b_code, asset_b_issuer,
                 date, total_transactions, successful_transactions, failed_transactions,
                 success_rate, volume_usd, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ",
         )
-        .bind(format!("recent-metric-{}", i))
         .bind(format!("recent-corridor-{}", i))
         .bind("USDC")
         .bind("issuer-1")
@@ -341,10 +343,11 @@ async fn test_vacuum_runs_successfully() {
     // Insert and delete data to create free pages
     for i in 0..1000 {
         sqlx::query(
-            "INSERT INTO contract_events (id, ledger_sequence, event_type, event_body, created_at) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO contract_events (id, contract_id, ledger, transaction_hash, event_type, data, created_at) VALUES (?, 'CTEST', ?, ?, ?, ?, ?)",
         )
         .bind(format!("temp-{}", i))
         .bind(1000000 + i as i64)
+        .bind(format!("tx-temp-{i}"))
         .bind("contract_call")
         .bind("{}")
         .bind(Utc::now().format("%Y-%m-%d %H:%M:%S").to_string())

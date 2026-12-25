@@ -461,7 +461,7 @@ pub mod keys {
     #[must_use]
     pub fn active_network() -> StellarNetwork {
         static NETWORK: std::sync::OnceLock<StellarNetwork> = std::sync::OnceLock::new();
-        *NETWORK.get_or_init(|| crate::network::NetworkConfig::from_env().network)
+        *NETWORK.get_or_init(crate::network::active_network_from_env)
     }
 
     #[must_use]

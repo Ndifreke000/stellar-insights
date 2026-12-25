@@ -84,7 +84,9 @@ fn sign_token(user_id: &str, username: &str, is_admin: bool) -> String {
         iat: now,
         token_type: "access".to_string(),
         jti: Some(format!("jti-{user_id}")),
-        session_id: Some(format!("sess-{user_id}")),
+        // No session: auth_middleware only checks session revocation when
+        // the token names one, and this test has no sessions table.
+        session_id: None,
         sid: None,
         is_admin,
     };

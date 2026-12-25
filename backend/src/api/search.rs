@@ -299,12 +299,13 @@ async fn search_assets(
     let pattern = like_pattern(needle);
     let rows: Vec<(String, String, Option<String>, Option<String>, i64, bool)> = sqlx::query_as(
         r"
-        SELECT code, issuer, COALESCE(name, ''), COALESCE(home_domain, ''),
-               COALESCE(holders, 0), COALESCE(verified, 0)
-        FROM assets
-        WHERE LOWER(code) LIKE ?1 ESCAPE '\'
-           OR LOWER(issuer) LIKE ?1 ESCAPE '\'
-           OR LOWER(COALESCE(home_domain, '')) LIKE ?1 ESCAPE '\'
+        SELECT a.asset_code, a.asset_issuer, COALESCE(an.name, ''),
+               COALESCE(an.home_domain, ''), COALESCE(a.num_holders, 0), 0
+        FROM assets a
+        LEFT JOIN anchors an ON an.id = a.anchor_id
+        WHERE LOWER(a.asset_code) LIKE ?1 ESCAPE '\'
+           OR LOWER(a.asset_issuer) LIKE ?1 ESCAPE '\'
+           OR LOWER(COALESCE(an.home_domain, '')) LIKE ?1 ESCAPE '\'
         LIMIT ?2
         ",
     )
@@ -358,10 +359,13 @@ async fn search_corridors(
     let pattern = like_pattern(needle);
     let rows: Vec<(String, String, String, f64)> = sqlx::query_as(
         r"
-        SELECT id, source_asset, destination_asset, COALESCE(volume_usd, 0)
-        FROM corridors
-        WHERE LOWER(source_asset) LIKE ?1 ESCAPE '\'
-           OR LOWER(destination_asset) LIKE ?1 ESCAPE '\'
+        SELECT corridor_key, MAX(asset_a_code), MAX(asset_b_code),
+               CAST(COALESCE(SUM(volume_usd), 0) AS REAL)
+        FROM corridor_metrics
+        WHERE LOWER(asset_a_code) LIKE ?1 ESCAPE '\'
+           OR LOWER(asset_b_code) LIKE ?1 ESCAPE '\'
+           OR LOWER(corridor_key) LIKE ?1 ESCAPE '\'
+        GROUP BY corridor_key
         LIMIT ?2
         ",
     )

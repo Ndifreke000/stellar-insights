@@ -142,8 +142,10 @@ impl RetentionService {
         loop {
             // Delete a bounded batch
             let deleted: i64 = match sqlx::query(sqlx::AssertSqlSafe(format!(
-                "DELETE FROM {table} WHERE id IN (
-                    SELECT id FROM {table} WHERE date < {cutoff_datetime}
+                // corridor_metrics is keyed by (corridor_key, date) and has
+                // no `id` column, so batch on SQLite's rowid.
+                "DELETE FROM {table} WHERE rowid IN (
+                    SELECT rowid FROM {table} WHERE date < {cutoff_datetime}
                     LIMIT {batch_size}
                 )"
             )))

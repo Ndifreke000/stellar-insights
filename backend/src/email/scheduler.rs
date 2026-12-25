@@ -403,7 +403,7 @@ mod tests {
             "user@example.com".to_string(),
             "pass".to_string(),
         ));
-        let cache = Arc::new(CacheManager::new(CacheConfig::default()).await.unwrap());
+        let cache = Arc::new(CacheManager::new_in_memory_for_tests(CacheConfig::default()));
         let rpc_client = Arc::new(StellarRpcClient::new(String::new(), String::new(), true));
         let scheduler = DigestScheduler::new(
             email_service,

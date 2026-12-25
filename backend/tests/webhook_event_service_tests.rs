@@ -21,7 +21,18 @@ mod webhook_integration_tests {
                 secret TEXT NOT NULL,
                 is_active INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                last_fired_at TEXT
+                last_fired_at TEXT,
+                -- Columns added by migration 064.
+                secret_rotation_enabled INTEGER DEFAULT 0,
+                secondary_secret TEXT,
+                secret_rotation_period_days INTEGER DEFAULT 30,
+                next_rotation_date TEXT,
+                disabled_reason TEXT,
+                disabled_at TEXT,
+                enabled_at TEXT,
+                last_success_at TEXT,
+                consecutive_failures INTEGER DEFAULT 0,
+                max_consecutive_failures INTEGER DEFAULT 5
             )
             "#,
         )
@@ -39,7 +50,9 @@ mod webhook_integration_tests {
                 status TEXT NOT NULL,
                 retries INTEGER NOT NULL DEFAULT 0,
                 last_error TEXT,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                event_version TEXT DEFAULT 'v1',
+                signature TEXT
             )
             "#,
         )
@@ -86,7 +99,7 @@ mod webhook_integration_tests {
             )
             .await;
 
-        assert!(result.is_ok());
+        assert!(result.is_ok(), "{result:?}");
 
         let events: Vec<(String, String, String)> = sqlx::query_as(
             "SELECT id, webhook_id, event_type FROM webhook_events WHERE webhook_id = ?",
@@ -160,7 +173,7 @@ mod webhook_integration_tests {
             )
             .await;
 
-        assert!(result.is_ok());
+        assert!(result.is_ok(), "{result:?}");
 
         let events: Vec<(String, String, String)> = sqlx::query_as(
             "SELECT id, webhook_id, event_type FROM webhook_events WHERE webhook_id = ?",
@@ -211,7 +224,7 @@ mod webhook_integration_tests {
             )
             .await;
 
-        assert!(result.is_ok());
+        assert!(result.is_ok(), "{result:?}");
 
         let events: Vec<(String, String, String)> = sqlx::query_as(
             "SELECT id, webhook_id, event_type FROM webhook_events WHERE webhook_id = ?",
@@ -285,7 +298,7 @@ mod webhook_integration_tests {
             )
             .await;
 
-        assert!(result.is_ok());
+        assert!(result.is_ok(), "{result:?}");
 
         let events: Vec<(String, String, String)> = sqlx::query_as(
             "SELECT id, webhook_id, event_type FROM webhook_events WHERE webhook_id = ?",

@@ -6,6 +6,13 @@ mod session_tests {
     use std::time::Duration;
 
     async fn setup_test_db() -> SqlitePool {
+        // Session IP/user-agent fields are encrypted at rest.
+        if std::env::var("ENCRYPTION_KEY").is_err() {
+            std::env::set_var(
+                "ENCRYPTION_KEY",
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            );
+        }
         let db_url = "sqlite::memory:";
         let pool = SqlitePoolOptions::new()
             .connect(db_url)
@@ -25,7 +32,8 @@ mod session_tests {
                 expires_at TIMESTAMP NOT NULL,
                 idle_timeout_seconds INTEGER NOT NULL,
                 max_lifetime_seconds INTEGER NOT NULL,
-                revoked_at TIMESTAMP
+                revoked_at TIMESTAMP,
+                device_key TEXT
             )
             ",
         )

@@ -46,18 +46,7 @@ impl NetworkConfig {
     /// Create network configuration from environment variables
     #[must_use]
     pub fn from_env() -> Self {
-        let network_str =
-            std::env::var("STELLAR_NETWORK").unwrap_or_else(|_| "mainnet".to_string());
-
-        let network = network_str.parse::<StellarNetwork>().unwrap_or_else(|_| {
-            tracing::warn!(
-                "Invalid STELLAR_NETWORK value '{}', defaulting to mainnet",
-                network_str
-            );
-            StellarNetwork::Mainnet
-        });
-
-        Self::for_network(network)
+        Self::for_network(active_network_from_env())
     }
 
     /// Create network configuration for a specific network
@@ -319,6 +308,21 @@ impl NetworkStatusTracker {
     pub fn alerts_suppressed(&self, banner: &NetworkBanner) -> bool {
         banner.suppress_alerts
     }
+}
+
+/// The network selected by `STELLAR_NETWORK` (default mainnet). Reads only
+/// that variable, unlike [`NetworkConfig::from_env`], which also requires the
+/// network's RPC/Horizon URLs.
+#[must_use]
+pub fn active_network_from_env() -> StellarNetwork {
+    let network_str = std::env::var("STELLAR_NETWORK").unwrap_or_else(|_| "mainnet".to_string());
+    network_str.parse::<StellarNetwork>().unwrap_or_else(|_| {
+        tracing::warn!(
+            "Invalid STELLAR_NETWORK value '{}', defaulting to mainnet",
+            network_str
+        );
+        StellarNetwork::Mainnet
+    })
 }
 
 #[cfg(test)]

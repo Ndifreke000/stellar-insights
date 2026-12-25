@@ -49,7 +49,11 @@ const HOT_QUERIES: &[HotQuery] = &[
 ];
 
 async fn migrated_pool() -> SqlitePool {
-    let pool = SqlitePool::connect("sqlite::memory:")
+    // One connection: every in-memory connection is its own database, so a
+    // DROP INDEX must run on the same connection the EXPLAIN uses.
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
         .await
         .expect("connect to in-memory SQLite");
     sqlx::migrate!("./migrations")
@@ -63,7 +67,9 @@ async fn migrated_pool() -> SqlitePool {
 async fn explain_query_plan(pool: &SqlitePool, sql: &str) -> Result<Vec<String>, sqlx::Error> {
     let explain_sql = format!("EXPLAIN QUERY PLAN {sql}");
     // Test-only: `sql` is a fixed query string from this file.
+    // Not cached: a cached EXPLAIN keeps the plan from before a schema change.
     let rows = sqlx::query(sqlx::AssertSqlSafe(explain_sql))
+        .persistent(false)
         .fetch_all(pool)
         .await?;
     Ok(rows
@@ -127,7 +133,13 @@ async fn hot_queries_use_indexes() {
 async fn dropping_index_causes_query_plan_guard_to_fail() {
     let pool = migrated_pool().await;
 
-    let query = &HOT_QUERIES[0]; // api_key_lookup_by_hash
+    // admin_audit_log_by_action: backed only by idx_admin_audit_action. (The
+    // api_keys lookup also has key_hash's UNIQUE autoindex, so dropping its
+    // explicit index does not change the plan.)
+    let query = HOT_QUERIES
+        .iter()
+        .find(|q| q.name == "admin_audit_log_by_action")
+        .expect("hot query present");
     let plan_before = explain_query_plan(&pool, query.sql)
         .await
         .expect("explain before dropping index");
@@ -136,10 +148,10 @@ async fn dropping_index_causes_query_plan_guard_to_fail() {
         "expected index usage before dropping index, got: {plan_before:?}"
     );
 
-    sqlx::query("DROP INDEX idx_api_keys_key_hash")
+    sqlx::query("DROP INDEX idx_admin_audit_action")
         .execute(&pool)
         .await
-        .expect("drop idx_api_keys_key_hash");
+        .expect("drop idx_admin_audit_action");
 
     let plan_after = explain_query_plan(&pool, query.sql)
         .await
