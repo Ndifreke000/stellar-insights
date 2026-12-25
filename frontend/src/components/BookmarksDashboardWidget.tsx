@@ -31,7 +31,7 @@ export function BookmarksDashboardWidget() {
       <div className="space-y-3">
         {corridorBookmarks.length > 0 && (
           <div>
-            <p className="text-[9px] font-mono uppercase tracking-widest text-muted-foreground/50 mb-2">
+            <p className="text-[9px] font-mono uppercase tracking-widest text-muted-foreground mb-2">
               Corridors
             </p>
             <ul role="list" className="space-y-1">
@@ -68,7 +68,7 @@ export function BookmarksDashboardWidget() {
 
         {anchorBookmarks.length > 0 && (
           <div>
-            <p className="text-[9px] font-mono uppercase tracking-widest text-muted-foreground/50 mb-2">
+            <p className="text-[9px] font-mono uppercase tracking-widest text-muted-foreground mb-2">
               Anchors
             </p>
             <ul role="list" className="space-y-1">

@@ -27,6 +27,7 @@ import {
   BestTimeToTransact,
 } from "@/components/corridors/CorridorCompareCards";
 import { CorridorComparisonTable } from "@/components/CorridorComparisonTable";
+import { LoadingState } from "@/components/ui/states";
 
 function ComparisonContent() {
   const t = useTranslations("corridors.compare");
@@ -152,10 +153,7 @@ function ComparisonContent() {
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px]">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500 mb-4"></div>
-        <p className="text-gray-500 dark:text-gray-400">
-          {t("comparing")}
-        </p>
+        <LoadingState label={t("comparing")} className="max-w-md" />
       </div>
     );
   }
@@ -362,7 +360,7 @@ export default function ComparePage() {
         <Suspense
           fallback={
             <div className="flex items-center justify-center min-h-[400px]">
-              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
+              <LoadingState className="max-w-md" />
             </div>
           }
         >

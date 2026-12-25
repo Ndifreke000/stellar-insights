@@ -134,7 +134,7 @@ export function ProposalCard({ proposal }: ProposalCardProps) {
           </div>
         )}
 
-        <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground/50">
+        <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground">
           <div className="flex items-center gap-1">
             <Users className="w-3 h-3" />
             <span>{proposal.totalVoters} voters</span>

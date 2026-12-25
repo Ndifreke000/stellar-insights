@@ -61,7 +61,7 @@ export function VoteBreakdown({
           <div className="text-lg font-mono font-bold text-foreground">
             {votesFor}
           </div>
-          <div className="text-[10px] font-mono text-muted-foreground/50">
+          <div className="text-[10px] font-mono text-muted-foreground">
             {forPct.toFixed(1)}%
           </div>
         </div>
@@ -75,7 +75,7 @@ export function VoteBreakdown({
           <div className="text-lg font-mono font-bold text-foreground">
             {votesAgainst}
           </div>
-          <div className="text-[10px] font-mono text-muted-foreground/50">
+          <div className="text-[10px] font-mono text-muted-foreground">
             {againstPct.toFixed(1)}%
           </div>
         </div>
@@ -89,7 +89,7 @@ export function VoteBreakdown({
           <div className="text-lg font-mono font-bold text-foreground">
             {votesAbstain}
           </div>
-          <div className="text-[10px] font-mono text-muted-foreground/50">
+          <div className="text-[10px] font-mono text-muted-foreground">
             {abstainPct.toFixed(1)}%
           </div>
         </div>

@@ -285,7 +285,7 @@ const HealthDashboard = () => {
                   <div className="text-3xl font-black font-mono tracking-tighter">
                     {uptime.toFixed(1)}%
                   </div>
-                  <div className="text-[9px] font-mono text-muted-foreground/50 mt-1 uppercase">
+                  <div className="text-[9px] font-mono text-muted-foreground mt-1 uppercase">
                     {anchor.successful_transactions.toLocaleString()} /{" "}
                     {anchor.total_transactions.toLocaleString()} TX_PASS
                   </div>

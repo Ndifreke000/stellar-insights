@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { ConsentManager, DataExport, DataDeletion } from "@/components/gdpr";
 import { getGdprSummary, GdprSummary } from "@/lib/gdpr-api";
+import { ErrorState, LoadingState } from "@/components/ui/states";
 
 type TabType = "overview" | "consents" | "export" | "deletion";
 
@@ -266,23 +267,13 @@ export default function GdprSettingsPage() {
   const renderContent = () => {
     if (loading) {
       return (
-        <div className="flex items-center justify-center py-12">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-        </div>
+        <LoadingState label="Loading privacy settings…" />
       );
     }
 
     if (error) {
       return (
-        <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-6">
-          <p className="text-red-800 dark:text-red-300">{error}</p>
-          <button
-            onClick={loadSummary}
-            className="mt-4 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
-          >
-            Retry
-          </button>
-        </div>
+        <ErrorState title="Could not load privacy settings" message={error} onRetry={loadSummary} retryLabel="Retry" />
       );
     }
 

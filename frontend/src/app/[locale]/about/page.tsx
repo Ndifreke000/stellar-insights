@@ -112,7 +112,7 @@ export default function AboutPage() {
 
 
      <section className="text-center pb-8">
-       <p className="text-sm text-muted-foreground/60 font-mono">
+       <p className="text-sm text-muted-foreground font-mono">
          RPC_ID: STLR_MAIN_01 &nbsp;·&nbsp; Version 1.0.0 &nbsp;·&nbsp; Network: Mainnet
        </p>
      </section>

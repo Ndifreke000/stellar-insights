@@ -10,6 +10,7 @@ import { useAnchorDetail } from "@/lib/react-query/queries";
 import { sanitizeText } from "@/lib/sanitize";
 import dynamic from "next/dynamic";
 import { SkeletonChart } from "@/components/ui/Skeleton";
+import { LoadingState } from "@/components/ui/states";
 
 // recharts-based charts load as their own chunks (route-level code splitting).
 const ReliabilityTrend = dynamic(
@@ -195,7 +196,7 @@ export default function AnchorDetailPage(props: {
     <Suspense
       fallback={
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex items-center justify-center min-h-[400px]">
-          <div className="w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin"></div>
+          <LoadingState label="Loading anchor…" className="max-w-md" />
         </div>
       }
     >

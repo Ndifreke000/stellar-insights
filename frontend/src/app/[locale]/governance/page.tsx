@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ErrorState } from "@/components/ui/states";
+import { EmptyState, ErrorState } from "@/components/ui/states";
 import { useQueryClient } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
 import { ScrollText, Plus } from "lucide-react";
@@ -183,11 +183,7 @@ export default function GovernancePage() {
         </div>
 
         {proposals.length === 0 ? (
-          <div className="glass-card rounded-2xl p-12 border border-border/50 text-center">
-            <p className="text-xs font-mono text-muted-foreground/50 uppercase tracking-widest">
-              No proposals found
-            </p>
-          </div>
+          <EmptyState title="No proposals found" icon={ScrollText} />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {proposals.map((proposal) => (
