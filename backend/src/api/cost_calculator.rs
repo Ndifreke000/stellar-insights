@@ -356,16 +356,28 @@ async fn horizon_slippage_bps(
         "{horizon_url}/paths/strict-send?source_amount={source_amount:.7}&source_asset_type={src_type}&destination_asset_type={dst_type}"
     );
     if let Some(code) = src_code {
-        url.push_str(&format!("&source_asset_code={}", urlencoding::encode(&code)));
+        url.push_str(&format!(
+            "&source_asset_code={}",
+            urlencoding::encode(&code)
+        ));
     }
     if let Some(issuer) = src_issuer {
-        url.push_str(&format!("&source_asset_issuer={}", urlencoding::encode(&issuer)));
+        url.push_str(&format!(
+            "&source_asset_issuer={}",
+            urlencoding::encode(&issuer)
+        ));
     }
     if let Some(code) = dst_code {
-        url.push_str(&format!("&destination_asset_code={}", urlencoding::encode(&code)));
+        url.push_str(&format!(
+            "&destination_asset_code={}",
+            urlencoding::encode(&code)
+        ));
     }
     if let Some(issuer) = dst_issuer {
-        url.push_str(&format!("&destination_asset_issuer={}", urlencoding::encode(&issuer)));
+        url.push_str(&format!(
+            "&destination_asset_issuer={}",
+            urlencoding::encode(&issuer)
+        ));
     }
 
     let client = reqwest::Client::builder()

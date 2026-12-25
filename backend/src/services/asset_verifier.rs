@@ -482,7 +482,10 @@ impl AssetVerifier {
         };
 
         let Some(toml_url) = public_stellar_toml_url(&home_domain) else {
-            warn!("Refusing non-public home domain for issuer {}", asset_issuer);
+            warn!(
+                "Refusing non-public home domain for issuer {}",
+                asset_issuer
+            );
             return Ok(SepSupport::default());
         };
 
@@ -825,7 +828,15 @@ mod tests {
             super::public_stellar_toml_url("anchor.example.com").as_deref(),
             Some("https://anchor.example.com/.well-known/stellar.toml")
         );
-        for bad in ["127.0.0.1", "localhost", "10.0.0.5", "metadata.internal", "evil.com/x?", "a@b.com", ""] {
+        for bad in [
+            "127.0.0.1",
+            "localhost",
+            "10.0.0.5",
+            "metadata.internal",
+            "evil.com/x?",
+            "a@b.com",
+            "",
+        ] {
             assert!(super::public_stellar_toml_url(bad).is_none(), "{bad}");
         }
     }
