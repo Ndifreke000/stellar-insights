@@ -18,16 +18,27 @@ import { Link } from "@/i18n/navigation";
 import { CorridorDetailData } from "@/lib/api/corridors";
 import { useCorridorDetails } from "@/lib/react-query/queries";
 import {
-  SuccessRateCompareChart,
-  VolumeCompareChart,
-  SlippageCompareChart,
-} from "@/components/corridors/CorridorCompareCharts";
-import {
   CorridorCompareCards,
   BestTimeToTransact,
 } from "@/components/corridors/CorridorCompareCards";
 import { CorridorComparisonTable } from "@/components/CorridorComparisonTable";
 import { LoadingState } from "@/components/ui/states";
+import dynamic from "next/dynamic";
+import { SkeletonChart } from "@/components/ui/Skeleton";
+
+// recharts-based charts load as their own chunk (route-level code splitting).
+const SuccessRateCompareChart = dynamic(
+  () => import("@/components/corridors/CorridorCompareCharts").then((m) => m.SuccessRateCompareChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
+const VolumeCompareChart = dynamic(
+  () => import("@/components/corridors/CorridorCompareCharts").then((m) => m.VolumeCompareChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
+const SlippageCompareChart = dynamic(
+  () => import("@/components/corridors/CorridorCompareCharts").then((m) => m.SlippageCompareChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
 
 function ComparisonContent() {
   const t = useTranslations("corridors.compare");

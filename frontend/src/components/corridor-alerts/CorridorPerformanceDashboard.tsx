@@ -26,10 +26,17 @@ import {
   type CorridorPerformanceSnapshot,
 } from "@/lib/alerts-api";
 import { useCorridorPerformanceAlerts } from "@/hooks/useCorridorPerformanceAlerts";
-import { CorridorPerformanceChart } from "./CorridorPerformanceChart";
 import { CorridorAlertConfigForm } from "./CorridorAlertConfigForm";
 import { CorridorAlertEventsList } from "./CorridorAlertEventsList";
 import { logger } from "@/lib/logger";
+import dynamic from "next/dynamic";
+import { SkeletonChart } from "@/components/ui/Skeleton";
+
+// recharts-based charts load as their own chunk (route-level code splitting).
+const CorridorPerformanceChart = dynamic(
+  () => import("./CorridorPerformanceChart").then((m) => m.CorridorPerformanceChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
 
 function StatusDot({ status }: { status: string }) {
   const color =
