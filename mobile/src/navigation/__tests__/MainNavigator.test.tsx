@@ -16,8 +16,7 @@ const TAB_ROUTE_NAMES = [
   'Dashboard',
   'Corridors',
   'Anchors',
-  'NetworkSwitchDialog',
-  'SearchFunctionality',
+  'Search',
   'Settings',
 ] as const;
 
@@ -53,12 +52,8 @@ jest.mock('@components/AnchorDetail', () => ({
   AnchorDetail: mockScreen('Anchor Detail'),
 }));
 
-jest.mock('@components/NetworkSwitchDialog', () => ({
-  NetworkSwitchButton: mockScreen('Network Switch'),
-}));
-
-jest.mock('@components/SearchFunctionality', () => ({
-  SearchFunctionality: mockScreen('Search'),
+jest.mock('@components/SearchScreen', () => ({
+  SearchScreen: mockScreen('Search'),
 }));
 
 function createTabInitialState(activeTab: (typeof TAB_ROUTE_NAMES)[number]) {

@@ -3,7 +3,7 @@ import NetInfo from '@react-native-community/netinfo';
 import { renderHook, waitFor, act } from '@testing-library/react-native';
 
 import {
-  CORRIDORS_LIST_CACHE_KEY,
+  corridorsCacheKey,
   generateMockCorridorsList,
   normalizeCorridorsResponse,
   useCorridorsList,
@@ -77,7 +77,7 @@ describe('useCorridorsList', () => {
 
   it('falls back to cached data when API fails', async () => {
     const mockData = generateMockCorridorsList();
-    await AsyncStorage.setItem(CORRIDORS_LIST_CACHE_KEY, JSON.stringify(mockData));
+    await AsyncStorage.setItem(corridorsCacheKey('testnet'), JSON.stringify(mockData));
     (apiClient.get as jest.Mock).mockRejectedValue(new Error('Network error'));
 
     const { result } = await renderHook(() => useCorridorsList());
@@ -140,7 +140,7 @@ describe('useCorridorsList', () => {
 
   it('uses offline cache when device is offline', async () => {
     const mockData = generateMockCorridorsList();
-    await AsyncStorage.setItem(CORRIDORS_LIST_CACHE_KEY, JSON.stringify(mockData));
+    await AsyncStorage.setItem(corridorsCacheKey('testnet'), JSON.stringify(mockData));
     (NetInfo.fetch as jest.Mock).mockResolvedValue({
       isConnected: false,
       isInternetReachable: false,
