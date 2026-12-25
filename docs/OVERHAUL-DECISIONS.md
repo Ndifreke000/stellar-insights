@@ -22,3 +22,5 @@
 - Core/frontend: the service-worker build id now reads `NEXT_PUBLIC_BUILD_ID` / `NEXT_PUBLIC_APP_VERSION`. `import.meta.env.VITE_*` is never defined in Next.js.
 - Core/CI: `deploy-mainnet.yml` WASM path changed to `wasm32v1-none` (soroban-sdk 30), matching the deploy scripts. The image digest is still a placeholder and needs the user.
 - Platform/CI: deploy-mainnet.yml moved to stellar/stellar-cli:30.1.0-rust1.100.1-slim-trixie, pinned to its real digest (sha256:8e947e8a…). This replaces the all-zero placeholder. Verified locally: the payraider WASM builds in that image.
+- Frontend tests: fixed the 17 failing vitest tests. csrf, TransactionBuilder (jest→vitest), anchor-detail, corridor compare and pwa were rewritten to match the current APIs. SepFlows.test.tsx was deleted because it tested a validation-only form that the real SEP-24/31 flows replaced. frontend-lint.yml now runs `vitest run` after typecheck (job name unchanged).
+- SDK CI: matrix moved from Node 20/22 to 22/24 (20 is EOL). The 3 SDK packages now declare engines node >=22.

@@ -48,7 +48,10 @@ describe('PWA offline support', () => {
 
     await registerSW();
 
-    expect(navigator.serviceWorker.register).toHaveBeenCalledWith('/sw.js');
+    // The build id is appended so each deploy gets a fresh worker script URL.
+    expect(navigator.serviceWorker.register).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/sw\.js\?build=[^&]+$/),
+    );
   });
 
   it('ships every icon the web manifest references', () => {
