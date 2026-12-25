@@ -19,60 +19,92 @@ const REQUIRED_VARS: &[&str] = &["DATABASE_URL", "ENCRYPTION_KEY", "JWT_SECRET"]
 /// Variables not starting with a known prefix (e.g. `HOME`, `PATH`, `TERM`)
 /// are silently ignored so that the check is not disrupted by standard OS or
 /// shell variables.
+///
+/// Keep sorted. Every app-prefixed variable the backend reads must be listed,
+/// or startup fails when an operator sets it.
 const KNOWN_VARS: &[&str] = &[
-    // ── required ─────────────────────────────────────────────────────────────
-    "DATABASE_URL",
-    "ENCRYPTION_KEY",
-    "JWT_SECRET",
-    // ── network ──────────────────────────────────────────────────────────────
-    "STELLAR_NETWORK",
-    "SOROBAN_RPC_URL",
-    "RPC_MOCK_MODE",
-    "STELLAR_SOURCE_SECRET_KEY",
-    // ── server ───────────────────────────────────────────────────────────────
-    "SERVER_HOST",
-    "SERVER_PORT",
-    "RUST_LOG",
-    "REQUEST_TIMEOUT_SECONDS",
-    "MAX_IN_FLIGHT_REQUESTS",
+    "CACHE_ANCHOR_DATA_TTL",
+    "CACHE_CORRIDOR_METRICS_TTL",
+    "CACHE_DASHBOARD_STATS_TTL",
+    "COMPRESSION_ENABLED",
+    "COMPRESSION_LEVEL",
     "COMPRESSION_MIN_SIZE",
+    "COMPRESSION_MOBILE_ALGORITHM",
     "CORS_ALLOWED_ORIGINS",
-    // ── database pool ─────────────────────────────────────────────────────────
-    "DB_POOL_MAX_CONNECTIONS",
-    "DB_POOL_MIN_CONNECTIONS",
+    "DATABASE_BACKEND",
+    "DATABASE_PASSWORD",
+    "DATABASE_URL",
+    "DB_BACKEND",
+    "DB_BUSY_TIMEOUT_MS",
+    "DB_LOG_LEVEL",
     "DB_POOL_CONNECT_TIMEOUT_SECONDS",
     "DB_POOL_IDLE_TIMEOUT_SECONDS",
+    "DB_POOL_MAX_CONNECTIONS",
     "DB_POOL_MAX_LIFETIME_SECONDS",
-    "DB_BUSY_TIMEOUT_MS",
+    "DB_POOL_MIN_CONNECTIONS",
+    "DB_ROLE",
+    "DB_SLOW_QUERY_MS",
     "DB_WRITE_POOL_MAX_CONNECTIONS",
-    // ── RPC / circuit breaker ─────────────────────────────────────────────────
-    "RPC_MAX_RECORDS_PER_REQUEST",
-    "RPC_MAX_TOTAL_RECORDS",
-    "RPC_PAGINATION_DELAY_MS",
+    "ENCRYPTION_KEY",
+    "ENCRYPTION_KEY_PREVIOUS",
+    "ENCRYPTION_KEY_VERSION",
+    "JWT_ACTIVE_KID",
+    "JWT_AUDIENCE",
+    "JWT_RETIRED_KEYS",
+    "JWT_SECRET",
+    "MAX_IN_FLIGHT_REQUESTS",
+    "PRICE_FEED_API_KEY",
+    "PRICE_FEED_CACHE_TTL_SECONDS",
+    "PRICE_FEED_MAD_THRESHOLD",
+    "PRICE_FEED_MAX_STALENESS_SECONDS",
+    "PRICE_FEED_MIN_SOURCES",
+    "PRICE_FEED_PROVIDER",
+    "PRICE_FEED_REQUEST_TIMEOUT_SECONDS",
+    "REDIS_URL",
+    "REQUEST_TIMEOUT_SECONDS",
     "RPC_CIRCUIT_BREAKER_FAILURE_THRESHOLD",
     "RPC_CIRCUIT_BREAKER_SUCCESS_THRESHOLD",
     "RPC_CIRCUIT_BREAKER_TIMEOUT_SECONDS",
-    "RPC_MAX_RETRIES",
     "RPC_INITIAL_BACKOFF_MS",
     "RPC_MAX_BACKOFF_MS",
-    // ── observability ─────────────────────────────────────────────────────────
-    "SLOW_QUERY_THRESHOLD_MS",
-    // ── cache ─────────────────────────────────────────────────────────────────
-    "CACHE_CORRIDOR_METRICS_TTL",
-    "CACHE_ANCHOR_DATA_TTL",
-    "CACHE_DASHBOARD_STATS_TTL",
-    // ── webhooks ──────────────────────────────────────────────────────────────
-    "WEBHOOK_DISPATCHER_MAX_RESTARTS",
-    "SLACK_WEBHOOK_URL",
-    // ── contracts ─────────────────────────────────────────────────────────────
-    "SNAPSHOT_CONTRACT_ID",
-    // ── SEP-10 ───────────────────────────────────────────────────────────────
+    "RPC_MAX_RECORDS_PER_REQUEST",
+    "RPC_MAX_RETRIES",
+    "RPC_MAX_TOTAL_RECORDS",
+    "RPC_MOCK_MODE",
+    "RPC_PAGINATION_DELAY_MS",
+    "RPC_PROVIDER_EJECTION_COOLDOWN_SECS",
+    "RPC_PROVIDER_ERROR_THRESHOLD",
+    "RPC_PROVIDER_MAX_LEDGER_LAG",
+    "RPC_RATE_LIMIT_BURST_SIZE",
+    "RPC_RATE_LIMIT_QUEUE_SIZE",
+    "RPC_RATE_LIMIT_REQUESTS_PER_MINUTE",
+    "SEP10_CHALLENGE_EXPIRY_SECONDS",
+    "SEP10_HOME_DOMAIN",
     "SEP10_SERVER_PUBLIC_KEY",
-    // ── external services ─────────────────────────────────────────────────────
-    "REDIS_URL",
-    "PRICE_FEED_PROVIDER",
-    "PRICE_FEED_API_KEY",
+    "SEP10_SERVER_SECRET",
+    "SEP10_SESSION_EXPIRY_DAYS",
+    "SEP10_WEB_AUTH_DOMAIN",
+    "SERVER_HOST",
+    "SERVER_PORT",
+    "SLACK_WEBHOOK_URL",
+    "SLOW_QUERY_LOG_PATH",
+    "SLOW_QUERY_THRESHOLD_MS",
+    "SNAPSHOT_CONTRACT_ID",
+    "SOROBAN_RPC_URL",
+    "STELLAR_CONTRACT_TESTS_TESTNET",
+    "STELLAR_HORIZON_URL",
+    "STELLAR_HORIZON_URL_MAINNET",
+    "STELLAR_HORIZON_URL_TESTNET",
+    "STELLAR_NETWORK",
+    "STELLAR_NETWORK_PASSPHRASE",
+    "STELLAR_PRIMARY_NETWORK",
+    "STELLAR_RPC_PROVIDERS_MAINNET",
+    "STELLAR_RPC_PROVIDERS_TESTNET",
+    "STELLAR_RPC_URL_MAINNET",
+    "STELLAR_RPC_URL_TESTNET",
+    "STELLAR_SOURCE_SECRET_KEY",
     "TELEGRAM_BOT_TOKEN",
+    "WEBHOOK_DISPATCHER_MAX_RESTARTS",
 ];
 
 /// Variable-name prefixes that belong to this application. Any env var that
@@ -874,6 +906,21 @@ mod tests {
         std::env::remove_var("DATABASE_URL");
         std::env::remove_var("ENCRYPTION_KEY");
         std::env::remove_var("JWT_SECRET");
+    }
+
+    #[test]
+    fn known_vars_are_sorted_and_cover_rpc_urls() {
+        assert!(
+            KNOWN_VARS.windows(2).all(|w| w[0] < w[1]),
+            "KNOWN_VARS not sorted/unique"
+        );
+        for var in [
+            "STELLAR_RPC_URL_MAINNET",
+            "STELLAR_HORIZON_URL_MAINNET",
+            "JWT_ACTIVE_KID",
+        ] {
+            assert!(KNOWN_VARS.contains(&var), "{var} missing from KNOWN_VARS");
+        }
     }
 
     #[test]

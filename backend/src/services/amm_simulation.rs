@@ -388,7 +388,8 @@ mod tests {
         );
 
         // Large trade should have higher price impact
-        let impact_large = pool.calculate_price_impact(10000.0, true);
+        // 10% of the reserve: constant-product slippage dominates the fee.
+        let impact_large = pool.calculate_price_impact(100_000_000_000.0, true);
         assert!(
             impact_large > impact,
             "Large trade should have higher impact"
