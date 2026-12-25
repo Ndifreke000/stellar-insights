@@ -105,7 +105,9 @@ latency, liquidity depth, recent volume).  Higher is healthier.
 
 When a payment `amount_usd` is provided, the preflight endpoint includes a
 **slippage estimate** that compares Horizon's path finding with a local
-simulation of the same path.
+simulation of the same path (`PathSimulationService`: Horizon strict-send path
+plus order-book walk). It is only computed when both assets are `XLM` or
+`CODE:ISSUER`; otherwise the field is omitted.
 
 ### Why Slippage Matters
 
