@@ -11,13 +11,18 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
-use unicode_segmentation::UnicodeSegmentation;
 
 /// Edit distance algorithm for similarity comparison
 #[derive(Debug, Clone)]
 pub struct EditDistance {
     /// The threshold below which strings are considered similar (0-100)
     similarity_threshold: u8,
+}
+
+impl Default for EditDistance {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl EditDistance {
@@ -44,11 +49,11 @@ impl EditDistance {
 
         let mut dp = vec![vec![0; len2 + 1]; len1 + 1];
 
-        for i in 0..=len1 {
-            dp[i][0] = i;
+        for (i, row) in dp.iter_mut().enumerate() {
+            row[0] = i;
         }
-        for j in 0..=len2 {
-            dp[0][j] = j;
+        for (j, cell) in dp[0].iter_mut().enumerate() {
+            *cell = j;
         }
 
         for i in 1..=len1 {
@@ -226,6 +231,12 @@ pub struct CanonicalIssuerAllowlist {
     entries: BTreeMap<(String, String), AllowlistEntry>,
     /// Default known issuers for popular assets
     known_issuers: HashMap<String, Vec<String>>,
+}
+
+impl Default for CanonicalIssuerAllowlist {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl CanonicalIssuerAllowlist {
@@ -536,6 +547,12 @@ pub struct AssetImpersonationDetector {
     home_domain_cache: RwLock<HashMap<String, CachedHomeDomain>>,
 }
 
+impl Default for AssetImpersonationDetector {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AssetImpersonationDetector {
     /// Create a new detector
     pub fn new() -> Self {
@@ -770,7 +787,7 @@ impl AssetImpersonationDetector {
         if self.edit_distance.is_similar(&normalized1, &normalized2) {
             let similarity = self.edit_distance.similarity(&normalized1, &normalized2);
 
-            if similarity >= 70 && similarity < 100 {
+            if (70..100).contains(&similarity) {
                 return Some(ImpersonationReport {
                     asset_code: format!("{} vs {}", domain1, domain2),
                     asset_issuer: "domain_check".to_string(),

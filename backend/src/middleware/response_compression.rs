@@ -109,8 +109,10 @@ mod tests {
 
     #[test]
     fn test_disabled_returns_none() {
-        let mut cfg = CompressionConfig::default();
-        cfg.enabled = false;
+        let cfg = CompressionConfig {
+            enabled: false,
+            ..CompressionConfig::default()
+        };
         let m = ResponseCompression::new(cfg);
         assert_eq!(
             m.effective_algorithm(Network::Mainnet, false),
@@ -120,8 +122,10 @@ mod tests {
 
     #[test]
     fn test_validate_rejects_zero_min_size() {
-        let mut cfg = CompressionConfig::default();
-        cfg.min_size_bytes = 0;
+        let cfg = CompressionConfig {
+            min_size_bytes: 0,
+            ..CompressionConfig::default()
+        };
         let m = ResponseCompression::new(cfg);
         assert!(m.validate().is_err());
     }

@@ -11,8 +11,7 @@ use crate::models::asset_verification::{
     StellarTomlData, VerificationResult, VerificationStatus, VerifiedAsset,
 };
 use crate::services::asset_impersonation_detector::{
-    AssetImpersonationDetector, CanonicalIssuerAllowlist, EditDistance, HomoglyphDetector,
-    ImpersonationReport, ImpersonationReportType, RiskLevel,
+    AssetImpersonationDetector, ImpersonationReport, RiskLevel,
 };
 
 const STELLAR_EXPERT_API: &str = "https://api.stellar.expert/explorer/public";
@@ -795,6 +794,9 @@ pub struct VerificationWithImpersonation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::asset_impersonation_detector::{
+        CanonicalIssuerAllowlist, EditDistance, HomoglyphDetector, ImpersonationReportType,
+    };
 
     #[test]
     fn test_impersonation_detector_creation() {

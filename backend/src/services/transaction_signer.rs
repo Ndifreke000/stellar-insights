@@ -151,7 +151,7 @@ const GCP_KMS_SCOPE: &str = "https://www.googleapis.com/auth/cloudkms";
 const TOKEN_EXPIRY_MARGIN: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone)]
-enum GcpCredentials {
+pub enum GcpCredentials {
     /// Static bearer token (development / testing only).
     StaticToken(String),
     /// Service-account JWT-bearer flow.
@@ -390,10 +390,7 @@ impl GcpKmsSigner {
             .await
             .context("Failed to parse asymmetricSign response")?;
         if !status.is_success() {
-            bail!(
-                "asymmetricSign failed with status {status}: {}",
-                body.to_string()
-            );
+            bail!("asymmetricSign failed with status {status}: {}", body);
         }
 
         let signature_b64 = body

@@ -18,8 +18,8 @@
 //! # Start Redis: docker run -p 6379:6379 redis:alpine
 //! ```
 
-use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
-use std::time::Duration;
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
+use std::hint::black_box;
 use tokio::runtime::Runtime;
 
 // Mock cache manager for benchmarking (avoids Redis dependency in benchmarks)

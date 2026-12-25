@@ -166,7 +166,7 @@ impl WebhookDispatcher {
             "failed"
         };
 
-        let http_status = resp_status.as_u16().try_into().ok();
+        let http_status = Some(resp_status.as_u16().into());
         let response_body = response.text().await.ok();
 
         let _ = service

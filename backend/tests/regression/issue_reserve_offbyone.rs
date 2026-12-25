@@ -101,7 +101,7 @@ fn make_pool_with_reserves(id: &str, reserve_count: usize) -> HorizonLiquidityPo
             asset: if i == 0 {
                 "native".to_string()
             } else {
-                format!("USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN")
+                "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN".to_string()
             },
             amount: "1000.0".to_string(),
         })

@@ -326,7 +326,7 @@ fn pii_spans(input: &str) -> Vec<(usize, usize)> {
             while end < n && is_strkey_char(b[end]) {
                 end += 1;
             }
-            if end - i - 1 >= 50 {
+            if end - i > 50 {
                 spans.push((i, end));
                 i = end;
                 continue;

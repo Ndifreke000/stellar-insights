@@ -154,10 +154,8 @@ pub fn evaluate_short_window(
     // the first `max_payments` that fall inside the window.
     let mut recent: VecDeque<&PaymentOutcome> = VecDeque::new();
     for outcome in outcomes {
-        if outcome.age_minutes <= config.window_minutes {
-            if recent.len() < config.max_payments {
-                recent.push_back(outcome);
-            }
+        if outcome.age_minutes <= config.window_minutes && recent.len() < config.max_payments {
+            recent.push_back(outcome);
         }
     }
 

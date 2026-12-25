@@ -438,8 +438,7 @@ impl TrustlineAnalyzer {
                     // Find latest event for this account <= week_end
                     let latest_ev = events
                         .iter()
-                        .filter(|e| &e.account_id == acct && e.recorded_at <= week_end)
-                        .last();
+                        .rfind(|e| &e.account_id == acct && e.recorded_at <= week_end);
 
                     if let Some(ev) = latest_ev {
                         if ev.event_type != "remove" && ev.balance > 0.0 {

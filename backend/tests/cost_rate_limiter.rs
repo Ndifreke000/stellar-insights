@@ -1,16 +1,5 @@
 //! Integration tests for cost-based rate limiting.
 
-use axum::{
-    body::Body,
-    extract::State,
-    http::{header, Request, StatusCode},
-    response::IntoResponse,
-    routing::get,
-    Router,
-};
-use std::sync::Arc;
-use tokio::sync::RwLock;
-
 use payraider_backend::{
     middleware::cost_rate_limiter::{extract_client_key, get_client_tier, CostRateLimiter},
     models::cost::{CostConfig, CostHeaders},
@@ -54,7 +43,7 @@ fn test_app_state(pool: &sqlx::SqlitePool) -> AppState {
 
 #[tokio::test]
 async fn test_cost_estimate_headers() {
-    let config = CostConfig::default();
+    let _config = CostConfig::default();
     let state = payraider_backend::models::cost::ClientCostState::new(
         100.0,
         payraider_backend::models::cost::ClientTier::Authenticated,

@@ -3,8 +3,6 @@
 //! This module provides constant-product AMM (Uniswap v2 style) and order-book
 //! walk simulation to estimate path slippage for a given payment amount.
 
-use std::collections::HashMap;
-
 use crate::rpc::horizon::models::{OrderBook, OrderBookEntry};
 use crate::rpc::stellar::Asset;
 

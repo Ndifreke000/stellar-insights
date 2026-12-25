@@ -689,10 +689,8 @@ pub fn parse_challenge(
                     "Challenge operation {name} must have the server as source"
                 ));
             }
-            "web_auth_domain" => {
-                if value != web_auth_domain.as_bytes() {
-                    return Err(anyhow!("Challenge web_auth_domain does not match"));
-                }
+            "web_auth_domain" if value != web_auth_domain.as_bytes() => {
+                return Err(anyhow!("Challenge web_auth_domain does not match"));
             }
             _ => {}
         }

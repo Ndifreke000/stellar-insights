@@ -1142,7 +1142,6 @@ pub struct WsQueryParams {
 }
 
 /// `MethodRouter` for `GET /ws` (built in the library crate so Axum types stay consistent).
-#[must_use]
 pub fn ws_route() -> MethodRouter<Arc<WsState>> {
     axum::routing::get(ws_handler)
 }

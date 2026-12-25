@@ -3,7 +3,6 @@ mod tests {
 
     use super::super::schema::*;
     use super::super::types::*;
-    use async_graphql::*;
     use std::sync::Arc;
 
     // ── Type Construction Tests ────────────────────────────────────────────────

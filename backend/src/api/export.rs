@@ -17,7 +17,7 @@ use rust_xlsxwriter::{Color, Format, Workbook};
 use serde::Deserialize;
 
 use crate::error::{ApiError, ApiResult};
-use crate::middleware::cost_rate_limiter::{extract_client_key, get_client_tier, CostRateLimiter};
+use crate::middleware::cost_rate_limiter::{extract_client_key, get_client_tier};
 use crate::models::cost::{CostConfig, CostHeaders};
 use crate::models::PaymentRow;
 use crate::state::AppState;

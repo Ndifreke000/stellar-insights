@@ -4,13 +4,10 @@
 //! contention. It also rolls up data to aggregates before deletion so that
 //! analytics survive beyond raw data retention.
 
-use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::Duration;
 use tokio::time;
-use tracing::{debug, error, info, warn};
+use tracing::{error, info};
 
-use crate::db::aggregates::CorridorAggregates;
 use crate::models::retention::{RetentionConfig, RetentionResult, VacuumConfig};
 use crate::state::AppState;
 

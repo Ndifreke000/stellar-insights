@@ -376,8 +376,8 @@ impl AnchorMonitor {
         guard
             .values()
             .filter(|m| {
-                let sep_ok = sep.map_or(true, |s| m.seps.iter().any(|c| c.sep == s && c.enabled));
-                let asset_ok = asset.map_or(true, |a| m.assets.iter().any(|x| x == a));
+                let sep_ok = sep.is_none_or(|s| m.seps.iter().any(|c| c.sep == s && c.enabled));
+                let asset_ok = asset.is_none_or(|a| m.assets.iter().any(|x| x == a));
                 sep_ok && asset_ok
             })
             .cloned()

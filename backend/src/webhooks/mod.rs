@@ -717,7 +717,7 @@ impl WebhookService {
 
     /// Increment consecutive failures for a webhook
     pub async fn increment_consecutive_failures(&self, webhook_id: &str) -> anyhow::Result<i32> {
-        let result = sqlx::query(
+        let _result = sqlx::query(
             "UPDATE webhooks SET consecutive_failures = consecutive_failures + 1 WHERE id = ?",
         )
         .bind(webhook_id)

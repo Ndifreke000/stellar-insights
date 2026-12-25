@@ -1,12 +1,10 @@
 //! Integration tests for non-blocking retention system.
 
-use anyhow::Result;
 use chrono::Utc;
 use std::time::Duration;
 use tokio::time;
 
-use payraider_backend::db::aggregates::CorridorAggregates;
-use payraider_backend::models::retention::{RetentionConfig, RetentionResult, VacuumConfig};
+use payraider_backend::models::retention::{RetentionConfig, VacuumConfig};
 use payraider_backend::services::retention::RetentionService;
 use payraider_backend::state::AppState;
 use sqlx::SqlitePool;
@@ -60,7 +58,7 @@ async fn insert_contract_events(pool: &SqlitePool, count: i64, days_old: i64) {
             ",
         )
         .bind(format!("event-{}", i))
-        .bind(1000000 + i as i64)
+        .bind(1000000 + i)
         .bind("contract_call")
         .bind("{}")
         .bind(cutoff_str.clone())
@@ -75,7 +73,7 @@ async fn insert_corridor_metrics(pool: &SqlitePool, count: i64, days_old: i64) {
     let cutoff = Utc::now().date_naive() - chrono::Duration::days(days_old);
 
     for i in 0..count {
-        let date_str = (cutoff - chrono::Duration::days(i as i64))
+        let date_str = (cutoff - chrono::Duration::days(i))
             .format("%Y-%m-%d")
             .to_string();
 
@@ -315,7 +313,7 @@ async fn test_corridor_metrics_retention() {
         }),
     );
 
-    let results = service.run_retention().await;
+    let _results = service.run_retention().await;
 
     // Verify old metrics were deleted
     let old_count: i64 = sqlx::query_scalar(
@@ -362,7 +360,7 @@ async fn test_vacuum_runs_successfully() {
         .unwrap();
 
     // Run vacuum
-    let vacuum_config = VacuumConfig {
+    let _vacuum_config = VacuumConfig {
         enabled: true,
         pages_per_batch: 50,
         max_pages: 500,
@@ -407,7 +405,7 @@ async fn test_no_blocking_during_retention() {
 
     // Try to read from the table during retention
     // This should not block
-    for i in 0..10 {
+    for _i in 0..10 {
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM contract_events")
             .fetch_one(&pool)
             .await

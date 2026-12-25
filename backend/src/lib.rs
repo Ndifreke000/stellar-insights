@@ -1,3 +1,7 @@
+// Tests serialise env mutation with a std Mutex guard held for the whole
+// async test body (`lock_env_test`); that is intentional there.
+#![cfg_attr(test, allow(clippy::await_holding_lock))]
+
 pub mod admin_audit_log;
 pub mod admin_ip_whitelist;
 pub mod alerts;
