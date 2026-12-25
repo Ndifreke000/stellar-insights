@@ -716,6 +716,7 @@ pub async fn preflight_get(
     ),
     tag = "Preflight"
 )]
+#[allow(clippy::result_large_err)] // axum Response is the handler error type
 pub async fn preflight_batch(
     State((_db, cache, rpc_client, price_feed)): State<PreflightState>,
     headers: HeaderMap,

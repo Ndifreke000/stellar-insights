@@ -228,8 +228,8 @@ pub fn aggregate_route_stats(corridor_key: &str, routes: &[ExecutedRoute]) -> Ro
         successful_routes: ok,
         hop_count_distribution: hops,
         top_intermediates: top,
-        avg_slippage_vs_quoted: (slippage_n > 0).then(|| slippage_sum / slippage_n as f64),
-        success_rate: (total > 0).then(|| ok as f64 / total as f64),
+        avg_slippage_vs_quoted: (slippage_n > 0).then_some(slippage_sum / slippage_n as f64),
+        success_rate: (total > 0).then_some(ok as f64 / total as f64),
         success_rate_lower_bound: wilson_lower_bound(ok as usize, total as usize),
     }
 }

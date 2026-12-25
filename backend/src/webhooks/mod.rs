@@ -183,6 +183,9 @@ impl WebhookDispatcherHealth {
 /// The task is wrapped so that panics are caught and logged instead of
 /// silently killing the dispatcher, and its liveness/failure state is exposed
 /// through the returned [`WebhookDispatcherHealth`] handle for health checks.
+// The dispatch loop never returns, so newer compilers see the `Ok` arm of
+// `catch_unwind` as uninhabited; the `if let Err` is still how a panic is caught.
+#[allow(irrefutable_let_patterns)]
 pub fn spawn_webhook_dispatcher<F, Fut>(
     health: Arc<WebhookDispatcherHealth>,
     mut dispatch: F,

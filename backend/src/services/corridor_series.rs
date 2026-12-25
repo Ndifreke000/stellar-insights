@@ -33,7 +33,7 @@ impl HourlyRow {
     #[must_use]
     pub fn failure_rate(&self) -> Option<f64> {
         (self.total_transactions > 0)
-            .then(|| self.failed_transactions as f64 / self.total_transactions as f64 * 100.0)
+            .then_some(self.failed_transactions as f64 / self.total_transactions as f64 * 100.0)
     }
 }
 
