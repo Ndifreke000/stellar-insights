@@ -89,8 +89,13 @@ jobs:
           set_env STELLAR_HORIZON_URL_MAINNET https://horizon.stellar.org
           set_env JWT_SECRET "$(openssl rand -base64 48 | tr -d '\n')"
           set_env ENCRYPTION_KEY "$(openssl rand -hex 32)"
-          # Public key only (no secret): enables the SEP-10 wallet sign-in routes.
-          set_env SEP10_SERVER_PUBLIC_KEY GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN
+          # SEP-10 challenges are signed by the server (#2982), so the sign-in
+          # routes only mount with a server keypair. Generate a throwaway one
+          # for this run; it never leaves the runner.
+          read -r sep10_pub sep10_sec < <(node -e "const {Keypair}=require('@stellar/stellar-sdk');const k=Keypair.random();console.log(k.publicKey(),k.secret())")
+          echo "::add-mask::$sep10_sec"
+          set_env SEP10_SERVER_PUBLIC_KEY "$sep10_pub"
+          set_env SEP10_SERVER_SECRET "$sep10_sec"
 
       - name: Run database migrations
         working-directory: backend
