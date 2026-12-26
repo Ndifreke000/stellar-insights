@@ -81,6 +81,12 @@ jobs:
           set_env DATABASE_URL "sqlite:./e2e_test.db"
           set_env REDIS_URL redis://localhost:6379
           set_env RPC_MOCK_MODE true
+          # Required: the server panics at startup without it.
+          set_env STELLAR_NETWORK testnet
+          # Mainnet config is built at startup too and has no default on purpose.
+          # RPC_MOCK_MODE means neither URL is called.
+          set_env STELLAR_RPC_URL_MAINNET https://mainnet.sorobanrpc.com
+          set_env STELLAR_HORIZON_URL_MAINNET https://horizon.stellar.org
           set_env JWT_SECRET "$(openssl rand -base64 48 | tr -d '\n')"
           set_env ENCRYPTION_KEY "$(openssl rand -hex 32)"
           # Public key only (no secret): enables the SEP-10 wallet sign-in routes.
