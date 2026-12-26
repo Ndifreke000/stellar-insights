@@ -12,7 +12,7 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.10.1",
     "@commitlint/cli": "^19.5.0",
-    "@commitlint/config-conventional": "^19.5.0",
+    "@commitlint/config-conventional": "^21.3.0",
     "@playwright/test": "^1.48.0",
     "@stellar/stellar-sdk": "17.2.1"
   },
