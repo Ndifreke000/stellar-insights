@@ -233,6 +233,7 @@ impl Modify for SecurityAddon {
         crate::api::snapshots::contract_health_check,
         crate::api::snapshots::get_snapshot_data,
         crate::api::snapshots::verify_snapshot,
+        crate::api::snapshots::verify_snapshot_chain,
         // Search
         crate::api::search::search,
         // Corridor insights
@@ -282,6 +283,7 @@ impl Modify for SecurityAddon {
             crate::api::cost_calculator::RouteCostBreakdown,
             crate::api::cost_calculator::RouteEstimate,
             crate::api::cost_calculator::CostCalculationResponse,
+            crate::api::cost_calculator::FeeModel,
             crate::api::snapshots::SnapshotResponse,
             crate::api::snapshots::SubmissionInfo,
             crate::api::snapshots::GenerateSnapshotRequest,
@@ -294,6 +296,7 @@ impl Modify for SecurityAddon {
             crate::services::verification_rewards::ReviewQueueItem,
             crate::services::verification_rewards::ClusterInfo,
             crate::snapshot::verify::VerificationReport,
+            crate::api::snapshots::ChainVerificationReport,
             crate::snapshot::verify::VerificationStatus,
             crate::snapshot::verify::VerificationChecks,
             crate::snapshot::verify::OnChainRecord,

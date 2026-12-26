@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
+import { renderWithProviders as render } from "@/test-utils/render";
 import * as fs from "fs";
 import * as path from "path";
 import { generateMockCorridorData } from "@/__tests__/fixtures/generateMockCorridorData";

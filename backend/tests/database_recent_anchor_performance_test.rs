@@ -83,6 +83,11 @@ async fn test_anchor_health_scoring_and_stages() {
     use payraider_backend::services::anchor_monitor::AnchorMonitor;
 
     let db = setup_test_db().await;
+    // anchor_stage_latencies.anchor_id references anchors(id).
+    sqlx::query("INSERT INTO anchors (id, name, stellar_account) VALUES ('anchor-1', 'Anchor 1', 'GANCHOR1')")
+        .execute(db.pool())
+        .await
+        .unwrap();
 
     // 1. Health scoring model
     let metrics = AnchorMetrics {

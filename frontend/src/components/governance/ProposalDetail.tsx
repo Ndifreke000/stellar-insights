@@ -133,7 +133,7 @@ export function ProposalDetail({ proposal, onVoted }: ProposalDetailProps) {
           </span>
         </div>
 
-        <div className="flex flex-wrap gap-4 text-[10px] font-mono text-muted-foreground/50 uppercase tracking-widest mb-6">
+        <div className="flex flex-wrap gap-4 text-[10px] font-mono text-muted-foreground uppercase tracking-widest mb-6">
           <span>
             By {proposal.createdBy.slice(0, 8)}...{proposal.createdBy.slice(-4)}
           </span>
@@ -246,7 +246,7 @@ export function ProposalDetail({ proposal, onVoted }: ProposalDetailProps) {
         </h3>
 
         {comments.length === 0 && (
-          <p className="text-xs font-mono text-muted-foreground/50 uppercase tracking-widest">
+          <p className="text-xs font-mono text-muted-foreground uppercase tracking-widest">
             No comments yet
           </p>
         )}
@@ -262,7 +262,7 @@ export function ProposalDetail({ proposal, onVoted }: ProposalDetailProps) {
                   {comment.authorAddress.slice(0, 8)}...
                   {comment.authorAddress.slice(-4)}
                 </span>
-                <span className="text-[10px] font-mono text-muted-foreground/30">
+                <span className="text-[10px] font-mono text-muted-foreground">
                   {new Date(comment.createdAt).toLocaleString()}
                 </span>
               </div>
@@ -280,7 +280,7 @@ export function ProposalDetail({ proposal, onVoted }: ProposalDetailProps) {
               value={newComment}
               onChange={(e) => setNewComment(e.target.value)}
               placeholder="Add a comment..."
-              className="flex-1 bg-white/5 border border-border/50 rounded-xl px-4 py-2 text-xs font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none focus:border-accent/50 transition-colors"
+              className="flex-1 bg-white/5 border border-border/50 rounded-xl px-4 py-2 text-xs font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-accent/50 transition-colors"
             />
             <button
               aria-label="Post comment"

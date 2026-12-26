@@ -31,6 +31,7 @@ import { AnomaliesWidget } from "@/components/dashboard/widgets/AnomaliesWidget"
 import { applyCorridorUpdate } from "@/lib/dashboard-realtime";
 import { useDashboardLayoutSync, type SyncStatus } from "@/hooks/useDashboardLayoutSync";
 import dynamic from "next/dynamic";
+import { ErrorState } from "@/components/ui/states";
 
 // recharts-based charts load as their own chunks (route-level code splitting).
 const LiquidityChart = dynamic(
@@ -282,9 +283,7 @@ export default function DashboardPage() {
   if (error) {
     return (
       <div className="flex h-[80vh] items-center justify-center">
-        <div className="px-6 py-4 glass border-red-500/50 text-red-500 font-mono text-sm uppercase tracking-widest">
-          {t("error")}: {error}
-        </div>
+        <ErrorState title={t("error")} message={error} className="max-w-lg" />
       </div>
     );
   }

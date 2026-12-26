@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   lint:
     name: Lint & Type Check
@@ -50,6 +54,9 @@ jobs:
 
       - name: TypeScript Type Check
         run: npx tsc --noEmit
+
+      - name: Unit tests
+        run: pnpm exec vitest run
 
       - name: Check missing translations
         run: node scripts/i18n-audit.js

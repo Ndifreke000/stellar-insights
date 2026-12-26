@@ -17,7 +17,6 @@ describe('SettingsScreen', () => {
     isSyncing: false,
     platformLabel: 'iOS',
     toggleTheme: jest.fn(),
-    toggleNetwork: jest.fn(),
     clearMessage: jest.fn(),
   };
 
@@ -47,5 +46,13 @@ describe('SettingsScreen', () => {
     await fireEvent.press(themeButton);
 
     expect(state.toggleTheme).toHaveBeenCalled();
+  });
+
+  it('opens the network switch dialog from the network row', async () => {
+    const { getByText, queryByText } = await render(<SettingsScreen />);
+
+    expect(queryByText('Switch Network')).toBeNull();
+    await fireEvent.press(getByText('Current Network'));
+    expect(getByText('Switch Network')).toBeTruthy();
   });
 });

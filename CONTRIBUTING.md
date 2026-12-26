@@ -16,6 +16,10 @@ This is a monorepo:
 
 ## Development setup
 
+Prerequisites: Node.js 22.19+ (`.nvmrc`), pnpm 10.33.0 for the frontend, npm 10.9 at the
+root, and stable Rust. Versions shared across repos are in
+[`.github/TOOLCHAIN.md`](.github/TOOLCHAIN.md).
+
 1. Fork the repo and clone your fork.
 2. Backend: `cd backend && cargo build`. Run `cargo clippy --workspace --all-targets --all-features -- -D warnings` before committing.
 3. Contracts: `cd contracts && cargo clippy --workspace --all-targets --all-features -- -D warnings`.

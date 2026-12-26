@@ -4,7 +4,14 @@ import React, { useEffect, useState } from "react";
 import { RefreshCw, Activity, ChevronLeft } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import { fetchApiUsageOverview, ApiUsageOverview } from "@/lib/analytics-api";
-import { ApiUsageDashboard } from "@/components/analytics/ApiUsageDashboard";
+import dynamic from "next/dynamic";
+import { SkeletonChart } from "@/components/ui/Skeleton";
+
+// recharts-based charts load as their own chunk (route-level code splitting).
+const ApiUsageDashboard = dynamic(
+  () => import("@/components/analytics/ApiUsageDashboard").then((m) => m.ApiUsageDashboard),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
 
 export default function ApiAnalyticsPage() {
     const [data, setData] = useState<ApiUsageOverview | null>(null);

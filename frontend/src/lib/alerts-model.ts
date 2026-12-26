@@ -30,7 +30,7 @@ export function formatThreshold(metric: string, value: number): string {
   if (unit === "%") return `${value}%`;
   if (unit === "ms") return `${value.toLocaleString()} ms`;
   if (unit === "USD") {
-    return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 }).format(value);
+    return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", minimumFractionDigits: 0, maximumFractionDigits: 1 }).format(value);
   }
   return String(value);
 }

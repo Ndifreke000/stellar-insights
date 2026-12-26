@@ -14,7 +14,7 @@ const SEVERITY_STYLE: Record<string, string> = {
 function formatValue(metric: string, v: number): string {
   if (!Number.isFinite(v)) return "–";
   if (metric === "volume_usd") {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 }).format(v);
+    return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", notation: "compact", minimumFractionDigits: 0, maximumFractionDigits: 1 }).format(v);
   }
   if (metric === "failure_rate") return `${(v <= 1 ? v * 100 : v).toFixed(1)}%`;
   if (metric === "latency") return `${Math.round(v)}ms`;

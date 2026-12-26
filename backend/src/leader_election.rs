@@ -92,7 +92,7 @@ impl LeaderElection {
                 ticker.tick().await;
 
                 lease = match lease.take() {
-                    Some(mut guard) => {
+                    Some(guard) => {
                         // Attempt to extend the lease
                         if guard.extend(ttl).await {
                             // Successfully extended; continue leading
@@ -255,8 +255,6 @@ async fn wait_until(rx: &mut watch::Receiver<bool>, want: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
 
     #[tokio::test]
     async fn leadership_changes_trigger_abort() {

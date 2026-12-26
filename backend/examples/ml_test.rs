@@ -11,7 +11,7 @@ async fn main() -> Result<()> {
 
     // Test prediction endpoint
     let response = client
-        .get(&format!(
+        .get(format!(
             "{}/api/ml/predict?corridor=USDC-USD&amount_usd=100.0",
             api_base
         ))
@@ -30,7 +30,7 @@ async fn main() -> Result<()> {
 
     // Test model status
     let status_response = client
-        .get(&format!("{}/api/ml/status", api_base))
+        .get(format!("{}/api/ml/status", api_base))
         .send()
         .await?;
 

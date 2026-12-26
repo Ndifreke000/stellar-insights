@@ -84,7 +84,6 @@ pub fn scheduler_from_env(
 }
 
 /// Digest routes, mounted under `/digest`.
-#[must_use]
 pub fn routes(scheduler: Arc<DigestScheduler>) -> Router {
     Router::new()
         .route("/send", post(send_digest_manual))

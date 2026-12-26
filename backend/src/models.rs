@@ -855,10 +855,10 @@ mod amount_tests {
     #[test]
     fn summing_point_one_ten_times_is_exactly_one() {
         let tenth = Amount::parse("0.1").unwrap();
-        let total: Amount = std::iter::repeat(tenth).take(10).sum();
+        let total: Amount = std::iter::repeat_n(tenth, 10).sum();
         assert_eq!(total, Amount::parse("1").unwrap());
         // The f64 equivalent is not exact.
-        let float_total: f64 = std::iter::repeat(0.1f64).take(10).sum();
+        let float_total: f64 = std::iter::repeat_n(0.1f64, 10).sum();
         assert_ne!(float_total, 1.0);
     }
 

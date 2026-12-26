@@ -18,15 +18,27 @@ import { Link } from "@/i18n/navigation";
 import { CorridorDetailData } from "@/lib/api/corridors";
 import { useCorridorDetails } from "@/lib/react-query/queries";
 import {
-  SuccessRateCompareChart,
-  VolumeCompareChart,
-  SlippageCompareChart,
-} from "@/components/corridors/CorridorCompareCharts";
-import {
   CorridorCompareCards,
   BestTimeToTransact,
 } from "@/components/corridors/CorridorCompareCards";
 import { CorridorComparisonTable } from "@/components/CorridorComparisonTable";
+import { LoadingState } from "@/components/ui/states";
+import dynamic from "next/dynamic";
+import { SkeletonChart } from "@/components/ui/Skeleton";
+
+// recharts-based charts load as their own chunk (route-level code splitting).
+const SuccessRateCompareChart = dynamic(
+  () => import("@/components/corridors/CorridorCompareCharts").then((m) => m.SuccessRateCompareChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
+const VolumeCompareChart = dynamic(
+  () => import("@/components/corridors/CorridorCompareCharts").then((m) => m.VolumeCompareChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
+const SlippageCompareChart = dynamic(
+  () => import("@/components/corridors/CorridorCompareCharts").then((m) => m.SlippageCompareChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
 
 function ComparisonContent() {
   const t = useTranslations("corridors.compare");
@@ -152,10 +164,7 @@ function ComparisonContent() {
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px]">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500 mb-4"></div>
-        <p className="text-gray-500 dark:text-gray-400">
-          {t("comparing")}
-        </p>
+        <LoadingState label={t("comparing")} className="max-w-md" />
       </div>
     );
   }
@@ -362,7 +371,7 @@ export default function ComparePage() {
         <Suspense
           fallback={
             <div className="flex items-center justify-center min-h-[400px]">
-              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500"></div>
+              <LoadingState className="max-w-md" />
             </div>
           }
         >

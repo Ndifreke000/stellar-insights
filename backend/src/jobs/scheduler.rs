@@ -11,7 +11,6 @@ use crate::observability::job_metrics::JobMetricsCollector;
 use crate::cache::CacheManager;
 use crate::database::Database;
 use crate::ingestion::DataIngestionService;
-use crate::rpc::StellarRpcClient;
 use crate::services::price_feed::PriceFeedClient;
 
 pub use crate::jobs::config::{
@@ -74,9 +73,18 @@ impl JobConfig {
 
 pub struct JobScheduler {
     handles: Vec<JoinHandle<()>>,
-    pool: Option<Arc<Database>>,
     persistence: Option<Arc<JobPersistence>>,
     clock: Arc<dyn Clock>,
+}
+
+/// Dropping the scheduler stops its jobs, so whoever starts it owns their
+/// lifetime (e.g. `main` holds it for the life of the process).
+impl Drop for JobScheduler {
+    fn drop(&mut self) {
+        for handle in &self.handles {
+            handle.abort();
+        }
+    }
 }
 
 impl Default for JobScheduler {
@@ -90,17 +98,15 @@ impl JobScheduler {
     pub fn new() -> Self {
         Self {
             handles: Vec::new(),
-            pool: None,
             persistence: None,
             clock: Arc::new(SystemClock),
         }
     }
 
-    /// Create a new scheduler with database pool
-    pub fn with_pool(db: Arc<Database>, persistence: Arc<JobPersistence>) -> Self {
+    /// Create a new scheduler that records job runs through `persistence`.
+    pub fn with_persistence(persistence: Arc<JobPersistence>) -> Self {
         Self {
             handles: Vec::new(),
-            pool: Some(db),
             persistence: Some(persistence),
             clock: Arc::new(SystemClock),
         }
@@ -111,6 +117,12 @@ impl JobScheduler {
     pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = clock;
         self
+    }
+
+    /// Number of jobs currently scheduled (disabled jobs are not counted).
+    #[must_use]
+    pub fn job_count(&self) -> usize {
+        self.handles.len()
     }
 
     pub fn add_job<F>(&mut self, config: JobConfig, job_fn: F)
@@ -223,7 +235,6 @@ impl JobScheduler {
     pub fn start(
         db: Arc<Database>,
         cache: Arc<CacheManager>,
-        rpc: Arc<StellarRpcClient>,
         ingestion: Arc<DataIngestionService>,
         price_feed: Arc<PriceFeedClient>,
     ) -> Self {
@@ -237,7 +248,7 @@ impl JobScheduler {
             }
         });
 
-        let mut scheduler = Self::with_pool(db, persistence);
+        let mut scheduler = Self::with_persistence(persistence);
 
         // Corridor refresh job
         let config = JobConfig::from_env("corridor-refresh", 300);
@@ -276,5 +287,43 @@ impl JobScheduler {
         });
 
         scheduler
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(name: &str, enabled: bool) -> JobConfig {
+        JobConfig {
+            name: name.to_string(),
+            interval_seconds: 3600,
+            enabled,
+            catch_up_policy: CatchUpPolicy::LatestOnly,
+        }
+    }
+
+    #[tokio::test]
+    async fn disabled_jobs_are_not_scheduled_and_drop_stops_jobs() {
+        let marker = Arc::new(());
+        let mut scheduler = JobScheduler::new();
+        let held = Arc::clone(&marker);
+        scheduler.add_job(config("enabled-job", true), move || {
+            let _keep = Arc::clone(&held);
+            Box::pin(async { Ok(()) })
+        });
+        scheduler.add_job(config("disabled-job", false), || Box::pin(async { Ok(()) }));
+        assert_eq!(scheduler.job_count(), 1);
+        // The spawned job task owns a clone of `marker` through its closure.
+        assert_eq!(Arc::strong_count(&marker), 2);
+
+        drop(scheduler);
+        for _ in 0..50 {
+            if Arc::strong_count(&marker) == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(Arc::strong_count(&marker), 1, "job task was not aborted");
     }
 }

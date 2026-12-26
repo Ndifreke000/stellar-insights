@@ -296,7 +296,7 @@ async fn test_batch_load_single_anchor() {
     )
     .await;
 
-    let result = batch_load_assets(&pool, &[anchor_id.clone()]).await;
+    let result = batch_load_assets(&pool, std::slice::from_ref(&anchor_id)).await;
 
     assert_eq!(result.len(), 1);
     let assets = result.get(&anchor_id).expect("anchor missing");

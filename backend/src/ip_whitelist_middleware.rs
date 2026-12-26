@@ -94,7 +94,7 @@ impl IpWhitelistConfig {
 }
 
 /// Extract client IP address from request
-fn extract_client_ip(req: &Request, config: &IpWhitelistConfig) -> Result<IpAddr, String> {
+fn extract_client_ip(req: &Request, _config: &IpWhitelistConfig) -> Result<IpAddr, String> {
     // Delegate to the shared client_ip module so the admin whitelist and the
     // rest of the application use the same trusted-proxy-chain logic (#2801).
     // The module reads TRUST_PROXY_HEADERS and TRUSTED_PROXY_HOPS from env,

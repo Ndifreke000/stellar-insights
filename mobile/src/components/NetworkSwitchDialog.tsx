@@ -50,14 +50,13 @@ export const NetworkSwitchDialog: React.FC<NetworkSwitchDialogProps> = ({
 
   const handleNetworkSwitch = React.useCallback(
     async (network: StellarNetwork) => {
-      try {
-        await switchNetwork(network);
-        Alert.alert('Success', `Switched to ${network} network`);
-      } catch {
-        Alert.alert('Error', `Failed to switch to ${network} network`);
+      // Failures are shown inline via the hook's `error`.
+      if (await switchNetwork(network)) {
+        onDismiss?.();
+        Alert.alert('Network switched', `Now using ${network}`);
       }
     },
-    [switchNetwork]
+    [switchNetwork, onDismiss]
   );
 
   React.useEffect(() => {
@@ -207,36 +206,6 @@ export const NetworkSwitchDialog: React.FC<NetworkSwitchDialogProps> = ({
         </View>
       </SafeAreaView>
     </Modal>
-  );
-};
-
-/**
- * Network Switch Button component
- * Button that opens the network switch dialog
- */
-export interface NetworkSwitchButtonProps {
-  onPress?: () => void;
-  testID?: string;
-}
-
-export const NetworkSwitchButton: React.FC<NetworkSwitchButtonProps> = ({ onPress: _onPress, testID }) => {
-  const { network } = useAppStore();
-  const [showDialog, setShowDialog] = React.useState(false);
-
-  return (
-    <>
-      <Pressable
-        style={({ pressed }) => [styles.switchButton, { opacity: pressed ? 0.7 : 1 }]}
-        onPress={() => setShowDialog(true)}
-        accessibilityRole="button"
-        accessibilityLabel={`Switch network, currently on ${network}`}
-        testID={testID}>
-        <Text style={styles.switchButtonIcon}>🌐</Text>
-        <Text style={styles.switchButtonText}>{network.toUpperCase()}</Text>
-      </Pressable>
-
-      <NetworkSwitchDialog visible={showDialog} onDismiss={() => setShowDialog(false)} />
-    </>
   );
 };
 
@@ -432,23 +401,4 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   // Switch button styles
-  switchButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    backgroundColor: '#E3F2FD',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#BBDEFB',
-  },
-  switchButtonIcon: {
-    fontSize: 16,
-  },
-  switchButtonText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#0066CC',
-  },
 });

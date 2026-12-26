@@ -441,7 +441,7 @@ function CorridorsPageContent() {
         </div>
       ) : filteredCorridors.length === 0 ? (
         <div className="py-20 flex flex-col items-center justify-center glass-card rounded-3xl border-dashed">
-          <AlertCircle className="w-12 h-12 text-muted-foreground/30 mb-4" />
+          <AlertCircle className="w-12 h-12 text-muted-foreground mb-4" />
           <p className="text-sm font-mono text-muted-foreground uppercase tracking-widest">
             {t("empty")}
           </p>
@@ -488,7 +488,7 @@ function CorridorsPageContent() {
                       </span>{" "}
                       {corridor.destination_asset}
                     </h2>
-                    <p className="text-[10px] font-mono text-muted-foreground/50 uppercase tracking-tighter mt-1 truncate">
+                    <p className="text-[10px] font-mono text-muted-foreground uppercase tracking-tighter mt-1 truncate">
                       ID: {corridor.id}
                     </p>
                   </div>

@@ -18,7 +18,7 @@ Outbound calls that use `send_traced()`:
 |------|----------------|--------|
 | Horizon REST requests (ledgers, payments, pools, pagination) | `horizon` | `backend/src/rpc/horizon/` |
 | Soroban JSON-RPC requests (`getHealth`, `getLedgers`) | `soroban` | `backend/src/rpc/soroban/client.rs` |
-| Webhook deliveries | `webhook` | `backend/src/services/webhook_dispatcher.rs`, `backend/src/webhooks/queue.rs`, `backend/src/webhooks/channel.rs` |
+| Webhook deliveries | `webhook` | `backend/src/services/webhook_dispatcher.rs`, `backend/src/webhooks/channel.rs` |
 
 `inject_trace_context()` remains available for requests that build their own send step.
 

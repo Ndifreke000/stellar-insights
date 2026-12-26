@@ -24,7 +24,9 @@
       "require": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "prebuild": "node ../scripts/ensure-local-sdk.mjs",
     "build": "tsup src/index.ts --format cjs,esm --dts --external react",
@@ -61,5 +63,8 @@
   },
   "overrides": {
     "esbuild": "^0.28.2"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

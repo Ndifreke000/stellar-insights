@@ -455,7 +455,7 @@ jobs:
         if: matrix.sdk == 'typescript' || matrix.sdk == 'mcp-server'
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: sdk/${{ matrix.sdk }}/package-lock.json
 

@@ -133,7 +133,7 @@ export default function LiquidityPage() {
         </div>
         {empty || points.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 text-center">
-            <Droplets className="w-12 h-12 text-muted-foreground/30 mb-4" />
+            <Droplets className="w-12 h-12 text-muted-foreground mb-4" />
             <p className="text-sm font-mono text-muted-foreground uppercase tracking-widest">
               {empty
                 ? "No liquidity pools observed"

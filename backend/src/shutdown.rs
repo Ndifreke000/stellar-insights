@@ -530,13 +530,7 @@ pub async fn flush_metrics(timeout_duration: Duration) {
     let flush_future = async {
         // prometheus-based metrics are pull-based (scraped), so the final
         // set of gauge / counter values is already in memory and will be
-        // served on the next scrape.  For push-based OTLP pipelines we call
-        // the global MeterProvider shutdown which forces a final export.
-        #[cfg(feature = "otlp")]
-        {
-            use opentelemetry::global;
-            global::shutdown_tracer_provider();
-        }
+        // served on the next scrape.
         // Always give a brief window for any in-flight Prometheus scrape to
         // complete so the collector does not miss the last data point.
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -573,6 +567,7 @@ mod tests {
             background_task_timeout: Duration::from_millis(200),
             db_close_timeout: Duration::from_millis(200),
             websocket_close_timeout: Duration::from_millis(200),
+            metrics_flush_timeout: Duration::from_millis(200),
             batch_finish_timeout: Duration::from_millis(200),
             outbox_flush_timeout: Duration::from_millis(200),
         }

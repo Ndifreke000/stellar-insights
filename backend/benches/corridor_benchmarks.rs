@@ -21,8 +21,9 @@
 //! cargo bench --bench corridor_benchmarks -- --baseline main
 //! ```
 
-use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use payraider_backend::models::corridor::{compute_median, Corridor, PaymentRecord};
+use std::hint::black_box;
 use uuid::Uuid;
 
 /// Benchmark corridor creation with normalization
@@ -128,11 +129,11 @@ fn bench_median_computation(c: &mut Criterion) {
 
     // Test with different dataset sizes
     for size in [10, 100, 1000, 10000].iter() {
-        let mut values: Vec<i64> = (0..*size).map(|i| (i % 5000) as i64).collect();
+        let values: Vec<i64> = (0..*size).map(|i| (i % 5000) as i64).collect();
 
         group.bench_with_input(
             BenchmarkId::from_parameter(format!("size_{}", size)),
-            &mut values,
+            &values,
             |b, values| {
                 b.iter(|| {
                     let mut test_values = values.clone();

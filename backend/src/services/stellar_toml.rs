@@ -809,10 +809,11 @@ pub fn validate_sep1_content(content: &str) -> TomlValidationReport {
         });
     }
 
-    // 2. Parse as generic toml::Value
-    let parsed: Result<toml::Value, _> = content.parse();
+    // 2. Parse as a TOML document. (In toml 1.x `str::parse::<Value>` parses
+    // a single value, which rejects every real stellar.toml.)
+    let parsed: Result<toml::Table, _> = content.parse();
     let root = match parsed {
-        Ok(val) => val,
+        Ok(table) => toml::Value::Table(table),
         Err(e) => {
             diagnostics.push(TomlDiagnostic {
                 field: "SYNTAX".to_string(),

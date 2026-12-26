@@ -9,7 +9,7 @@ use axum::{
 };
 use dashmap::DashMap;
 use futures::{sink::SinkExt, stream::SplitSink, stream::StreamExt};
-use redis::ConnectionManager;
+use redis::aio::ConnectionManager;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
 use std::net::{IpAddr, SocketAddr};
@@ -113,15 +113,7 @@ fn ws_replay_buffer_size() -> usize {
         .unwrap_or(DEFAULT_REPLAY_BUFFER_SIZE)
 }
 
-// Legacy constant aliases kept for any internal code that still references them.
-const MAX_CONCURRENT_CONNECTIONS: usize = DEFAULT_MAX_CONCURRENT_CONNECTIONS;
-const MAX_CONNECTIONS_PER_IP: usize = DEFAULT_MAX_CONNECTIONS_PER_IP;
-const MAX_CONNECT_ATTEMPTS_PER_IP: u32 = DEFAULT_MAX_CONNECT_ATTEMPTS_PER_IP;
-const IP_RATE_LIMIT_WINDOW: Duration = Duration::from_secs(DEFAULT_IP_RATE_LIMIT_WINDOW_SECS);
-const MAX_PENDING_OUTGOING_MESSAGES: usize = DEFAULT_MAX_PENDING_OUTGOING_MESSAGES;
-const MAX_TEXT_MESSAGE_SIZE: usize = DEFAULT_MAX_TEXT_MESSAGE_SIZE;
-const MAX_BINARY_MESSAGE_SIZE: usize = DEFAULT_MAX_BINARY_MESSAGE_SIZE;
-const WS_IDLE_TIMEOUT: Duration = Duration::from_secs(DEFAULT_WS_IDLE_TIMEOUT_SECS);
+// Compile-time aliases for the per-connection message rate limit.
 const MAX_MESSAGES_PER_WINDOW: u32 = DEFAULT_MAX_MESSAGES_PER_WINDOW;
 const MESSAGE_RATE_LIMIT_WINDOW: Duration =
     Duration::from_secs(DEFAULT_MESSAGE_RATE_LIMIT_WINDOW_SECS);
@@ -287,7 +279,7 @@ impl ReplayBuffer {
             .arg(seq.to_string())
             .arg("message")
             .arg(payload)
-            .query_async::<_, ()>(conn)
+            .query_async::<()>(conn)
             .await
             .map_err(|e| warn!("ReplayBuffer XADD failed: {}", e))
             .ok()?;
@@ -341,7 +333,7 @@ impl ReplayBuffer {
                 .arg("-")
                 .arg("COUNT")
                 .arg(1)
-                .query_async(conn)
+                .query_async(&mut conn)
                 .await
                 .unwrap_or_default();
             if let Some((_, fields)) = raw.into_iter().next() {
@@ -1150,7 +1142,6 @@ pub struct WsQueryParams {
 }
 
 /// `MethodRouter` for `GET /ws` (built in the library crate so Axum types stay consistent).
-#[must_use]
 pub fn ws_route() -> MethodRouter<Arc<WsState>> {
     axum::routing::get(ws_handler)
 }
@@ -1160,7 +1151,7 @@ pub fn ws_route() -> MethodRouter<Arc<WsState>> {
 /// WebSocket upgrade handler.
 ///
 /// Rejects with `503 Service Unavailable` when the server has reached
-/// `MAX_CONCURRENT_CONNECTIONS`, and with `401 Unauthorized` for invalid tokens.
+/// `WS_MAX_CONNECTIONS`, and with `401 Unauthorized` for invalid tokens.
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
     Query(params): Query<WsQueryParams>,
@@ -1619,7 +1610,7 @@ mod tests {
         let state = Arc::new(WsState::new());
         let ip: IpAddr = "127.0.0.1".parse().unwrap();
 
-        for _ in 0..MAX_CONNECTIONS_PER_IP {
+        for _ in 0..DEFAULT_MAX_CONNECTIONS_PER_IP {
             assert!(state.check_ip_limits(ip).is_ok());
         }
         // Next attempt should be blocked by active connection limit.
@@ -1631,7 +1622,7 @@ mod tests {
         let state = Arc::new(WsState::new());
         let ip: IpAddr = "10.0.0.1".parse().unwrap();
 
-        for _ in 0..MAX_CONNECTIONS_PER_IP {
+        for _ in 0..DEFAULT_MAX_CONNECTIONS_PER_IP {
             state.check_ip_limits(ip).unwrap();
         }
         assert!(state.check_ip_limits(ip).is_err());
@@ -1648,8 +1639,8 @@ mod tests {
 
         // Exhaust attempt budget (active connections will also cap at MAX_CONNECTIONS_PER_IP,
         // so release after each to keep active count low).
-        for i in 0..MAX_CONNECT_ATTEMPTS_PER_IP {
-            if i < MAX_CONNECTIONS_PER_IP as u32 {
+        for i in 0..DEFAULT_MAX_CONNECT_ATTEMPTS_PER_IP {
+            if i < DEFAULT_MAX_CONNECTIONS_PER_IP as u32 {
                 assert!(
                     state.check_ip_limits(ip).is_ok(),
                     "attempt {} should pass",
@@ -1679,7 +1670,7 @@ mod tests {
         let ip_a: IpAddr = "1.2.3.4".parse().unwrap();
         let ip_b: IpAddr = "5.6.7.8".parse().unwrap();
 
-        for _ in 0..MAX_CONNECTIONS_PER_IP {
+        for _ in 0..DEFAULT_MAX_CONNECTIONS_PER_IP {
             state.check_ip_limits(ip_a).unwrap();
         }
         assert!(state.check_ip_limits(ip_a).is_err());

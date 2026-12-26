@@ -157,7 +157,7 @@ export default function Home() {
             {t("footer.governance")}
           </Link>
         </div>
-        <p className="text-xs text-muted-foreground/50 font-mono">
+        <p className="text-xs text-muted-foreground font-mono">
           {t("footer.copyright")}
         </p>
       </footer>

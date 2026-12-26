@@ -1303,7 +1303,7 @@ impl Database {
                     }
                 })
                 .collect();
-            top_muxed_by_activity.sort_by(|a, b| b.total_payments.cmp(&a.total_payments));
+            top_muxed_by_activity.sort_by_key(|a| std::cmp::Reverse(a.total_payments));
 
             let limit = std::cmp::max(0, top_limit) as usize;
             top_muxed_by_activity.truncate(limit);

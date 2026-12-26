@@ -141,3 +141,7 @@ CHANGES_3014_3017.md
 # Kubernetes secret manifests with real values - NEVER commit!
 # Secrets are synced by External Secrets Operator (see k8s/config/external-secret.yaml).
 k8s/config/secrets.yaml
+
+# Locally generated keys/certificates. Never commit.
+.auth-keys/
+*.pem

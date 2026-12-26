@@ -336,6 +336,16 @@ mod tests {
             .run(&pool)
             .await
             .expect("run migrations");
+        // account_merges.ledger_sequence references ledgers(sequence).
+        for seq in [100_i64, 200, 201] {
+            sqlx::query("INSERT INTO ledgers (sequence, hash, close_time) VALUES (?, ?, ?)")
+                .bind(seq)
+                .bind(format!("hash-{seq}"))
+                .bind("2026-01-01T00:00:00Z")
+                .execute(&pool)
+                .await
+                .expect("seed ledger");
+        }
         let rpc_client = Arc::new(StellarRpcClient::new_with_defaults(true));
         AccountMergeDetector::new(pool, rpc_client)
     }
@@ -432,7 +442,7 @@ mod tests {
         let merged_into_c = detector.merged_into("GACCOUNT_C").await.unwrap();
         let sources: Vec<&str> = merged_into_c
             .iter()
-            .map(|e| e.source_account.as_str())
+            .map(|e| e.merged_from.as_str())
             .collect();
         assert!(sources.contains(&"GACCOUNT_A"));
         assert!(sources.contains(&"GACCOUNT_B"));

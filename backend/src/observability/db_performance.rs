@@ -226,7 +226,7 @@ pub fn slow_query_report(threshold_ms: u64) -> SlowQueryReport {
             last_seen,
         })
         .collect();
-    summary.sort_by(|a, b| b.max_ms.cmp(&a.max_ms));
+    summary.sort_by_key(|s| std::cmp::Reverse(s.max_ms));
 
     SlowQueryReport {
         threshold_ms,

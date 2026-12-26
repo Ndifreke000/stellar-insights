@@ -159,12 +159,10 @@ impl ReplayConfig {
                     });
                 }
             }
-            ReplayRange::FromCheckpoint { checkpoint_id } => {
-                if checkpoint_id.is_empty() {
-                    return Err(DomainError::InvalidConfiguration(
-                        "Checkpoint ID cannot be empty".to_string(),
-                    ));
-                }
+            ReplayRange::FromCheckpoint { checkpoint_id } if checkpoint_id.is_empty() => {
+                return Err(DomainError::InvalidConfiguration(
+                    "Checkpoint ID cannot be empty".to_string(),
+                ));
             }
             _ => {}
         }

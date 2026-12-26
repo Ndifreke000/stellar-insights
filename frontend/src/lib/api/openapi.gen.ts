@@ -269,7 +269,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Handler for GET /api/analytics/contract-events */
+        /**
+         * Handler for GET /api/analytics/contract-events
+         * @description Returns one bounded page of events plus an opaque `next_cursor` built from
+         *     the `(ledger, id)` of the last event in the page. Walking pages with that
+         *     cursor returns every event exactly once, without an offset scan.
+         */
         get: operations["list_contract_events"];
         put?: never;
         post?: never;
@@ -456,6 +461,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/anchors/{id}/score": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/anchors/:id/score - Get transparent anchor health score explanation (#2816) */
+        get: operations["get_anchor_health_score"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/anchors/{id}/settlement-stages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/anchors/:id/settlement-stages - Get end-to-end settlement stage latencies (#2814) */
+        get: operations["get_anchor_settlement_stages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/anomalies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Anomalies across every corridor with recent data (7-day baseline). */
+        get: operations["get_anomaly_feed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/api-keys": {
         parameters: {
             query?: never;
@@ -503,6 +559,23 @@ export interface paths {
         put?: never;
         /** POST /api/api-keys/{id}/rotate - Rotate an API key */
         post: operations["rotate_api_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/api-keys/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/api-keys/{id}/usage - Usage statistics for one of the caller's keys */
+        get: operations["get_api_key_usage"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -814,7 +887,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Confirm payment of an invoice by transaction hash. */
+        /**
+         * Confirm payment of an invoice by transaction hash. Payments may be split
+         *     across transactions sharing the invoice memo; each confirmed hash adds to
+         *     the invoice's paid amount. The subscription is returned once the invoice
+         *     is fully paid.
+         */
         post: operations["confirm_invoice"];
         delete?: never;
         options?: never;
@@ -940,6 +1018,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/corridors/{corridor_key}/anomalies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Anomalies in one corridor's recent hours. */
+        get: operations["get_corridor_anomalies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/corridors/{corridor_key}/failures": {
         parameters: {
             query?: never;
@@ -949,6 +1044,40 @@ export interface paths {
         };
         /** Get recent failed payments for a corridor with result codes */
         get: operations["get_corridor_failures"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/corridors/{corridor_key}/health-score": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Explainable health score for a corridor. */
+        get: operations["get_corridor_health_score"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/corridors/{corridor_key}/trends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Corridor time series with current-vs-previous period comparison. */
+        get: operations["get_corridor_trends"];
         put?: never;
         post?: never;
         delete?: never;
@@ -984,6 +1113,23 @@ export interface paths {
         put?: never;
         /** Estimate total cross-border payment costs and compare available routes. */
         post: operations["estimate_costs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/export/corridors/{corridor_key}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download a corridor report. */
+        get: operations["export_corridor_report"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1084,6 +1230,23 @@ export interface paths {
         };
         /** GET /api/liquidity-pools/{pool_id} - Get liquidity pool details */
         get: operations["get_pool_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/liquidity-pools/{pool_id}/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/liquidity-pools/{pool_id}/analytics - Get LP impermanent loss and fee APR analytics */
+        get: operations["get_lp_analytics"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1279,7 +1442,7 @@ export interface paths {
          * Get prices for multiple assets
          * @description Returns the current USD prices for multiple Stellar assets.
          *
-         *     **DATA SOURCE: `CoinGecko` API**
+         *     **DATA SOURCE: Multi-source aggregated median (CoinGecko, DEX VWAP, Reflector)**
          */
         get: operations["get_prices"];
         put?: never;
@@ -1426,6 +1589,23 @@ export interface paths {
         };
         /** Get recent trades */
         get: operations["get_trades"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search anchors, assets and corridors. */
+        get: operations["search"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1747,6 +1927,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/toml/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/toml/validate - Validate raw stellar.toml text (#2818) */
+        post: operations["validate_toml_content"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/toml/validate/{domain}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/toml/validate/{domain} - Fetch and validate stellar.toml for a domain (#2818) */
+        get: operations["validate_toml_domain"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/transactions": {
         parameters: {
             query?: never;
@@ -1849,6 +2063,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/trustlines/{asset_code}/{asset_issuer}/cohorts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/trustlines/{asset_code}/{asset_issuer}/cohorts - Get trustline cohort retention matrix */
+        get: operations["get_trustline_cohorts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/trustlines/{asset_code}/{asset_issuer}/history": {
         parameters: {
             query?: never;
@@ -1859,6 +2090,24 @@ export interface paths {
         /** GET /api/trustlines/{asset_code}/{asset_issuer}/history - Get trustline history for an asset */
         get: operations["get_trustline_history"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the caller's preferences (defaults when none are stored). */
+        get: operations["get_preferences"];
+        /** Replace the caller's preferences. */
+        put: operations["put_preferences"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1992,6 +2241,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/snapshots/chain/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Verify the contract's whole snapshot hash chain (#2782).
+         * @description GET /api/v1/snapshots/chain/verify
+         *
+         *     Walks back from the contract's chain head to genesis and recomputes every
+         *     `chain_hash`, so any rewritten past epoch is detected.
+         */
+        get: operations["verify_snapshot_chain"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/snapshots/{id}": {
         parameters: {
             query?: never;
@@ -2091,6 +2363,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/verifications/cluster/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/verifications/cluster/{user_id} - Get cluster information for sybil tracking */
+        get: operations["get_cluster_info"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/verifications/history": {
         parameters: {
             query?: never;
@@ -2119,6 +2408,57 @@ export interface paths {
         get: operations["get_leaderboard"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/verifications/review-queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/verifications/review-queue - Get items in verification review queue (#2823) */
+        get: operations["get_review_queue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/verifications/review-queue/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/verifications/review-queue/{id}/approve - Approve review item */
+        post: operations["approve_review"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/verifications/review-queue/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/verifications/review-queue/{id}/reject - Reject review item */
+        post: operations["reject_review"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2247,6 +2587,17 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        AnchorHealthScoreExplanation: {
+            anchor_id: string;
+            components: components["schemas"]["ScoreComponentDetail"][];
+            /** Format: double */
+            composite_score: number;
+            /** Format: date-time */
+            computed_at: string;
+            methodology_doc_url: string;
+            methodology_version: string;
+            status: string;
+        };
         AnchorMetricsResponse: {
             /**
              * @description Number of assets supported
@@ -2304,6 +2655,16 @@ export interface components {
              */
             total_transactions: number;
         };
+        AnchorSettlementStagesResponse: {
+            anchor_id: string;
+            /** Format: double */
+            overall_p50_ms: number;
+            /** Format: double */
+            overall_p95_ms: number;
+            stages: components["schemas"]["StageLatencyStat"][];
+            /** Format: int64 */
+            total_sample_count: number;
+        };
         AnchorsResponse: {
             /** @description List of anchors with their metrics */
             anchors: components["schemas"]["AnchorMetricsResponse"][];
@@ -2312,6 +2673,50 @@ export interface components {
              * @example 25
              */
             total: number;
+        };
+        Anomaly: {
+            /** @description True when the movement is harmful (volume drop, failure/latency spike). */
+            adverse: boolean;
+            corridor_key: string;
+            direction: components["schemas"]["Direction"];
+            /**
+             * Format: double
+             * @description Baseline median.
+             */
+            expected: number;
+            explanation: string;
+            /**
+             * Format: date-time
+             * @description Start of the anomalous hour.
+             */
+            hour: string;
+            metric: components["schemas"]["AnomalyMetric"];
+            /** Format: double */
+            observed: number;
+            /** Format: double */
+            robust_z: number;
+            severity: components["schemas"]["Severity"];
+        };
+        /** @enum {string} */
+        AnomalyMetric: "volume_usd" | "failure_rate" | "latency";
+        AnomalyReport: {
+            anomalies: components["schemas"]["Anomaly"][];
+            /** @description Set for the per-corridor endpoint, `null` for the feed. */
+            corridor_key?: string | null;
+            /** @description Corridors that had data in the range. */
+            corridors_scanned: number;
+            detect_hours: number;
+            /**
+             * Format: date-time
+             * @description Start of the baseline history.
+             */
+            from: string;
+            /** Format: date-time */
+            generated_at: string;
+            /** Format: double */
+            threshold: number;
+            /** Format: date-time */
+            to: string;
         };
         ApiAnalyticsOverview: {
             /** Format: double */
@@ -2322,6 +2727,42 @@ export interface components {
             top_endpoints: components["schemas"]["EndpointStat"][];
             /** Format: int64 */
             total_requests: number;
+        };
+        ApiKeyUsageResponse: {
+            /** Format: double */
+            avg_latency_ms?: number | null;
+            by_day: components["schemas"]["UsageByDay"][];
+            /**
+             * Format: double
+             * @description Percent of requests that errored (0 with no traffic).
+             */
+            error_rate: number;
+            /**
+             * Format: int64
+             * @description Responses with status >= 400.
+             */
+            error_requests: number;
+            /** Format: date-time */
+            from: string;
+            key_id: string;
+            last_used_at?: string | null;
+            /** Format: int64 */
+            p95_latency_ms?: number | null;
+            /**
+             * Format: int64
+             * @description Responses with status 429 (rate limited).
+             */
+            rate_limited_requests: number;
+            /** @description Twenty most recent requests. */
+            recent: components["schemas"]["RecentRequest"][];
+            status_codes: components["schemas"]["UsageByStatus"][];
+            /** Format: date-time */
+            to: string;
+            /** @description Ten busiest routes. */
+            top_routes: components["schemas"]["UsageByRoute"][];
+            /** Format: int64 */
+            total_requests: number;
+            window: string;
         };
         Asset: {
             anchor_id: string;
@@ -2337,6 +2778,8 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /** @enum {string} */
+        Bucket: "hour" | "day";
         CacheStatsResponse: {
             /** Format: double */
             hit_rate_percent: number;
@@ -2348,6 +2791,15 @@ export interface components {
             misses: number;
             /** Format: int64 */
             total_requests: number;
+        };
+        /** @description Result of verifying the on-chain snapshot hash chain. */
+        ChainVerificationReport: {
+            /** @description Number of epochs checked (only when verified). */
+            epochs_checked?: number | null;
+            /** @description Why verification failed, if it did. */
+            error?: string | null;
+            /** @description `true` when every link from genesis to the on-chain head recomputes. */
+            verified: boolean;
         };
         /** @description SEP-10 Challenge Request */
         ChallengeRequest: {
@@ -2361,13 +2813,36 @@ export interface components {
          * @enum {string}
          */
         CheckStatus: "pass" | "warn" | "fail";
+        /** @description Cluster statistics and information for sybil resistance (#2823) */
+        ClusterInfo: {
+            /** Format: int64 */
+            accounts_in_cluster: number;
+            cluster_id: string;
+            /** Format: int32 */
+            current_day_rewards: number;
+            /** Format: int32 */
+            daily_reward_cap: number;
+            funding_account?: string | null;
+            user_id: string;
+        };
+        /** @description Retention of one weekly trustline cohort `week_number` weeks after it formed (#2916). */
+        CohortWeekRetention: {
+            /** Format: int64 */
+            active_accounts: number;
+            /** Format: double */
+            churn_rate: number;
+            /** Format: double */
+            retention_rate: number;
+            /** Format: int32 */
+            week_number: number;
+        };
         ConfirmInvoiceRequest: {
             /** @description Hash of the Stellar transaction that paid the invoice. */
             transaction_hash: string;
         };
         ConfirmInvoiceResponse: {
             invoice: components["schemas"]["Invoice"];
-            subscription: components["schemas"]["Subscription"];
+            subscription?: components["schemas"]["Subscription"] | null;
         };
         ContractHealthResponse: {
             status: string;
@@ -2433,6 +2908,18 @@ export interface components {
             timestamp: string;
             transaction_hash: string;
         };
+        CorridorHealthResponse: components["schemas"]["HealthScore"] & {
+            /** @description Anomalies from the last 24 hours that fed the penalty. */
+            anomalies: components["schemas"]["Anomaly"][];
+            corridor_key: string;
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            generated_at: string;
+            /** Format: date-time */
+            to: string;
+            window: components["schemas"]["Window"];
+        };
         /**
          * @example {
          *       "amount_usd": 250,
@@ -2446,6 +2933,13 @@ export interface components {
             /** Format: int32 */
             settlement_latency_ms?: number | null;
             successful: boolean;
+        };
+        CorridorReport: {
+            corridor_key: string;
+            /** Format: date-time */
+            generated_at: string;
+            health?: components["schemas"]["CorridorHealthResponse"] | null;
+            trends: components["schemas"]["CorridorTrendsResponse"];
         };
         CorridorResponse: {
             /**
@@ -2540,6 +3034,31 @@ export interface components {
              */
             total_attempts: number;
         };
+        CorridorTrendsResponse: {
+            bucket: components["schemas"]["Bucket"];
+            change: components["schemas"]["PeriodChange"];
+            corridor_key: string;
+            current: components["schemas"]["PeriodSummary"];
+            /** @description Success rate confidence interval for the current period. */
+            current_success_confidence: components["schemas"]["SuccessRateConfidence"];
+            /**
+             * Format: date-time
+             * @description Inclusive start of the current period.
+             */
+            from: string;
+            /** Format: date-time */
+            generated_at: string;
+            previous: components["schemas"]["PeriodSummary"];
+            /** @description Success rate confidence interval for the previous period. */
+            previous_success_confidence: components["schemas"]["SuccessRateConfidence"];
+            series: components["schemas"]["SeriesPoint"][];
+            /**
+             * Format: date-time
+             * @description Exclusive end (end of the current hour).
+             */
+            to: string;
+            window: components["schemas"]["Window"];
+        };
         CostCalculationRequest: {
             /**
              * Format: double
@@ -2564,9 +3083,16 @@ export interface components {
             destination_currency: string;
             /** Format: double */
             destination_usd_rate: number;
+            /**
+             * @description Current network fee model from Horizon `/fee_stats` (fallback values
+             *     when Horizon is unavailable; see `live`).
+             */
+            fee_model: components["schemas"]["FeeModel"];
             /** Format: double */
             mid_market_rate: number;
             routes: components["schemas"]["RouteEstimate"][];
+            /** @description Side-by-side comparison against World Bank RPW benchmarks for $200 / $500. */
+            rpw_comparison?: components["schemas"]["RpwComparison"][] | null;
             /** Format: double */
             source_amount: number;
             source_currency: string;
@@ -2645,8 +3171,22 @@ export interface components {
         /** @description Webhook creation request */
         CreateWebhookRequest: {
             event_types: string[];
+            event_version?: string | null;
             filters?: unknown;
+            secret_rotation_enabled?: boolean | null;
+            /** Format: int32 */
+            secret_rotation_period_days?: number | null;
             url: string;
+        };
+        DashboardWidget: {
+            /** @description Widget identifier: 1-64 chars of `[A-Za-z0-9_-]`. */
+            id: string;
+            /**
+             * Format: int64
+             * @description Display order, 0-1000.
+             */
+            order: number;
+            visible: boolean;
         };
         /** @description POST /api/sep24/deposit/interactive */
         DepositInteractiveBody: unknown & {
@@ -2661,6 +3201,8 @@ export interface components {
             memo_type?: string | null;
             transfer_server: string;
         };
+        /** @enum {string} */
+        Direction: "spike" | "drop";
         DisableTwoFaRequest: {
             /**
              * @description Current TOTP or backup code, proving the caller still controls the
@@ -2767,6 +3309,30 @@ export interface components {
             signatures_count: number;
             transaction_hash: string;
         };
+        FeeModel: {
+            /**
+             * Format: int64
+             * @description Current base fee in stroops (minimum fee per operation).
+             */
+            base_fee_stroops: number;
+            /** @description Whether the values came from live Horizon fee_stats (false = fallback). */
+            live: boolean;
+            /**
+             * Format: int64
+             * @description 50th percentile fee charged in the last ledger (stroops).
+             */
+            p50_fee_stroops: number;
+            /**
+             * Format: int64
+             * @description 90th percentile fee charged in the last ledger (stroops).
+             */
+            p90_fee_stroops: number;
+            /**
+             * Format: int64
+             * @description 99th percentile fee charged in the last ledger (stroops).
+             */
+            p99_fee_stroops: number;
+        };
         FrontendError: {
             message: string;
             metadata?: Record<string, never>;
@@ -2835,6 +3401,52 @@ export interface components {
             epoch: number;
             submit_to_contract?: boolean;
         };
+        HealthComponent: {
+            /**
+             * Format: double
+             * @description Contribution to the final score after renormalization.
+             */
+            contribution: number;
+            explanation: string;
+            /** @description `success_rate`, `latency`, `liquidity`, `volume_stability`, `activity`. */
+            name: string;
+            /**
+             * Format: double
+             * @description Sub-score 0-100, or `null` when there was no data.
+             */
+            score?: number | null;
+            unit: string;
+            /**
+             * Format: double
+             * @description Raw input value (percent, ms, USD or ratio; see `unit`).
+             */
+            value?: number | null;
+            /**
+             * Format: double
+             * @description Nominal weight (0-1) before renormalization.
+             */
+            weight: number;
+        };
+        HealthPenalty: {
+            /** Format: double */
+            points: number;
+            reason: string;
+        };
+        HealthScore: {
+            components: components["schemas"]["HealthComponent"][];
+            /** @description Hours of stored data the score was computed from. */
+            data_points: number;
+            /** @description A (>=90), B (>=80), C (>=70), D (>=60), F. */
+            grade: string;
+            penalties: components["schemas"]["HealthPenalty"][];
+            /** @description Most important reasons first: low-scoring components and penalties. */
+            reasons: string[];
+            /** Format: double */
+            score: number;
+            status: components["schemas"]["HealthStatus"];
+        };
+        /** @enum {string} */
+        HealthStatus: "healthy" | "degraded" | "critical";
         /**
          * @description Indexed contract event with full metadata from the Stellar protocol.
          *
@@ -2870,6 +3482,8 @@ export interface components {
          *         transaction_hash: "TX_123...".to_string(),
          *         created_at: chrono::Utc::now(),
          *         verification_status: Some("verified".to_string()),
+         *         op_index: 0,
+         *         event_index: 0,
          *     };
          *     ```
          */
@@ -2879,11 +3493,22 @@ export interface components {
             created_at: string;
             /** Format: int64 */
             epoch?: number | null;
+            /**
+             * Format: int32
+             * @description Index of the event within the operation. Part of the idempotency key.
+             */
+            event_index?: number;
             event_type: string;
             hash?: string | null;
             id: string;
             /** Format: int64 */
             ledger: number;
+            /**
+             * Format: int32
+             * @description Index of the operation within the transaction that emitted the event.
+             *     Part of the idempotency key (#2769).
+             */
+            op_index?: number;
             /** Format: int64 */
             timestamp?: number | null;
             transaction_hash: string;
@@ -2905,11 +3530,15 @@ export interface components {
             limit_per_minute: number;
             /** @description Text memo the payment transaction must carry. */
             memo: string;
+            /** @description Amount verified on-chain so far, in USDC. */
+            paid_amount: string;
             paid_at?: string | null;
+            /** @description Paging token of the oldest payment record the memo scan has seen. */
+            payment_scan_cursor?: string | null;
             /** Format: int64 */
             period_days: number;
             plan: string;
-            /** @description `pending`, `paid` or `expired`. */
+            /** @description `pending`, `partially_paid`, `paid`, `overpaid` or `expired`. */
             status: string;
             transaction_hash?: string | null;
             wallet_address: string;
@@ -3040,6 +3669,43 @@ export interface components {
         /** @description Logout request */
         LogoutRequest: {
             refresh_token: string;
+        };
+        LpReturnsAnalytics: {
+            /** Format: double */
+            current_price_ratio: number;
+            /** Format: double */
+            fee_apr: number;
+            /** Format: double */
+            fee_income_24h_usd: number;
+            /** Format: double */
+            fee_income_30d_usd: number;
+            /** Format: double */
+            fee_income_7d_usd: number;
+            historical_returns: components["schemas"]["LpSnapshotReturn"][];
+            /** Format: double */
+            hodl_value_usd: number;
+            /** Format: double */
+            impermanent_loss_pct: number;
+            /** Format: double */
+            initial_price_ratio: number;
+            /** Format: double */
+            net_apr: number;
+            pool_id: string;
+            /** Format: double */
+            pool_value_usd: number;
+            price_source: string;
+        };
+        LpSnapshotReturn: {
+            /** Format: double */
+            cumulative_fees_usd: number;
+            /** Format: double */
+            fee_apr: number;
+            /** Format: double */
+            impermanent_loss_pct: number;
+            /** Format: double */
+            net_apr: number;
+            /** Format: date-time */
+            snapshot_at: string;
         };
         MetricsOverview: {
             /** Format: int64 */
@@ -3390,6 +4056,44 @@ export interface components {
         PendingTransactionWithSignatures: components["schemas"]["PendingTransaction"] & {
             collected_signatures: components["schemas"]["Signature"][];
         };
+        /** @description Change of the current period against the previous one of equal length. */
+        PeriodChange: {
+            /** Format: double */
+            avg_latency_ms_pct?: number | null;
+            /** Format: double */
+            avg_liquidity_depth_usd_pct?: number | null;
+            /**
+             * Format: double
+             * @description Difference in percentage points.
+             */
+            success_rate_pts?: number | null;
+            /** Format: double */
+            total_transactions_pct?: number | null;
+            /**
+             * Format: double
+             * @description Percent change; `null` when the previous period had none.
+             */
+            volume_usd_pct?: number | null;
+        };
+        /** @description Aggregated figures for a whole period. */
+        PeriodSummary: {
+            /** @description Hours that had a stored aggregate. */
+            active_hours: number;
+            /** Format: double */
+            avg_latency_ms?: number | null;
+            /** Format: double */
+            avg_liquidity_depth_usd: number;
+            /** Format: int64 */
+            failed_transactions: number;
+            /** Format: double */
+            success_rate?: number | null;
+            /** Format: int64 */
+            successful_transactions: number;
+            /** Format: int64 */
+            total_transactions: number;
+            /** Format: double */
+            volume_usd: number;
+        };
         /** @description The paid plan on offer. */
         PlanResponse: {
             /** Format: int64 */
@@ -3505,6 +4209,7 @@ export interface components {
              * @description Corridor health score (0-100) when the corridor is known.
              */
             score?: number | null;
+            slippage_estimate?: components["schemas"]["SlippageEstimate"] | null;
             /** @description One-line summary suitable for showing to an operator. */
             summary: string;
         };
@@ -3515,11 +4220,27 @@ export interface components {
              */
             asset: string;
             /**
+             * @description Confidence category: high, medium, low, stale
+             * @example high
+             */
+            confidence_level: string;
+            /**
+             * Format: double
+             * @description Confidence score from multi-source aggregation (0.0 to 1.0)
+             * @example 1
+             */
+            price_confidence: number;
+            /**
              * Format: double
              * @description Price in USD
              * @example 0.12
              */
             price_usd: number;
+            /**
+             * @description Price sources that contributed to the median
+             * @example ["CoinGecko", "DexVwap", "ReflectorOracle"]
+             */
+            sources: string[];
             /**
              * @description Whether the oracle data is stale (>15 min since last update)
              * @example false
@@ -3532,10 +4253,17 @@ export interface components {
             timestamp: string;
         };
         PricesResponse: {
+            /**
+             * @description Confidence category for aggregate
+             * @example high
+             */
+            confidence_level: string;
             /** @description Map of asset to price in USD */
             prices: {
                 [key: string]: number;
             };
+            /** @description Price sources that contributed */
+            sources: string[];
             /** @description Whether any of the oracle data is stale */
             stale: boolean;
             /**
@@ -3554,6 +4282,15 @@ export interface components {
             jwt?: string | null;
             transfer_server: string;
         };
+        RecentRequest: {
+            created_at: string;
+            /** Format: int64 */
+            latency_ms: number;
+            method: string;
+            route: string;
+            /** Format: int64 */
+            status_code: number;
+        };
         /** @description Refresh token request */
         RefreshTokenRequest: {
             refresh_token: string;
@@ -3568,6 +4305,21 @@ export interface components {
         };
         /** @enum {string} */
         ReportType: "suspicious" | "scam" | "impersonation" | "other";
+        /** @description Item in the manual review queue for flagged sybil or capped reward claims (#2823) */
+        ReviewQueueItem: {
+            cluster_id?: string | null;
+            created_at: string;
+            /** Format: int64 */
+            epoch: number;
+            id: string;
+            reason: string;
+            reviewed_at?: string | null;
+            reviewed_by?: string | null;
+            snapshot_id: string;
+            status: string;
+            user_id: string;
+            verification_id: string;
+        };
         RouteCostBreakdown: {
             /** Format: double */
             additional_source_required?: number | null;
@@ -3601,6 +4353,105 @@ export interface components {
             route: components["schemas"]["PaymentRoute"];
             route_name: string;
         };
+        /**
+         * @description Side-by-side comparison of a Stellar route against the RPW benchmark for a
+         *     given send amount.  `stellar_cost_pct` is the total cost as a percentage of
+         *     the send amount; `rpw_cost_pct` is the World Bank benchmark.
+         */
+        RpwComparison: {
+            /** Format: double */
+            rpw_cost_pct: number;
+            /** Format: double */
+            rpw_cost_usd: number;
+            /** Format: double */
+            savings_pct_points: number;
+            /**
+             * Format: double
+             * @description Positive when Stellar is cheaper than the RPW benchmark.
+             */
+            savings_usd: number;
+            /** Format: double */
+            send_amount_usd: number;
+            /** Format: double */
+            stellar_cost_pct: number;
+            /** Format: double */
+            stellar_cost_usd: number;
+        };
+        ScoreComponentDetail: {
+            description: string;
+            name: string;
+            /** Format: double */
+            normalized_score: number;
+            /** Format: double */
+            raw_metric: number;
+            /** Format: double */
+            weight: number;
+            /** Format: double */
+            weighted_score: number;
+        };
+        SearchCounts: {
+            anchor: number;
+            asset: number;
+            corridor: number;
+        };
+        SearchResponse: {
+            counts: components["schemas"]["SearchCounts"];
+            query: string;
+            results: components["schemas"]["SearchResult"][];
+        };
+        SearchResult: {
+            /** @description Relative path of the frontend page for this result. */
+            href: string;
+            /** @description Anchor UUID, `CODE:ISSUER` for assets, or the corridor key. */
+            id: string;
+            /** @description Human-readable explanation of why this result matched. */
+            match_reason: string;
+            /** @description Which field matched (`name`, `home_domain`, `code`, ...). */
+            matched_field: string;
+            /**
+             * Format: double
+             * @description Relevance in 0..=100; higher is better.
+             */
+            score: number;
+            subtitle: string;
+            title: string;
+            type: components["schemas"]["SearchResultType"];
+        };
+        /** @enum {string} */
+        SearchResultType: "anchor" | "asset" | "corridor";
+        /** @description One point of a bucketed series. */
+        SeriesPoint: {
+            /**
+             * Format: double
+             * @description Transaction-weighted mean settlement latency.
+             */
+            avg_latency_ms?: number | null;
+            /**
+             * Format: date-time
+             * @description Bucket start (RFC 3339, UTC).
+             */
+            bucket_start: string;
+            /** Format: int64 */
+            failed_transactions: number;
+            /**
+             * Format: double
+             * @description Mean liquidity depth across the hours in the bucket.
+             */
+            liquidity_depth_usd: number;
+            /**
+             * Format: double
+             * @description Percent, or `null` when the bucket had no transactions.
+             */
+            success_rate?: number | null;
+            /** Format: int64 */
+            successful_transactions: number;
+            /** Format: int64 */
+            total_transactions: number;
+            /** Format: double */
+            volume_usd: number;
+        };
+        /** @enum {string} */
+        Severity: "medium" | "high" | "critical";
         Signature: {
             /** Format: date-time */
             created_at: string;
@@ -3608,6 +4459,36 @@ export interface components {
             signature: string;
             signer: string;
             transaction_id: string;
+        };
+        /** @description Slippage estimation for a payment path */
+        SlippageEstimate: {
+            /**
+             * Format: double
+             * @description Horizon's destination amount
+             */
+            horizon_destination_amount: number;
+            /** @description Path segments used */
+            path_segments: string[];
+            /**
+             * Format: double
+             * @description Price impact delta (simulated - horizon)
+             */
+            price_impact_delta: number;
+            /**
+             * Format: double
+             * @description Relative difference as percentage
+             */
+            relative_difference_pct: number;
+            /**
+             * Format: double
+             * @description Simulated destination amount
+             */
+            simulated_destination_amount: number;
+            /**
+             * Format: double
+             * @description Source amount
+             */
+            source_amount: number;
         };
         /** @description Response for snapshot generation */
         SnapshotResponse: {
@@ -3627,6 +4508,17 @@ export interface components {
         };
         /** @enum {string} */
         SortBy: "success_rate" | "volume" | "health_score";
+        StageLatencyStat: {
+            /** Format: double */
+            avg_ms: number;
+            /** Format: double */
+            p50_ms: number;
+            /** Format: double */
+            p95_ms: number;
+            /** Format: int64 */
+            sample_count: number;
+            stage: string;
+        };
         StatusStat: {
             /** Format: int64 */
             count: number;
@@ -3651,6 +4543,34 @@ export interface components {
             paid_until: string;
             plan: string;
             updated_at: string;
+        };
+        /** @description Success rate with sample size and Wilson confidence interval. */
+        SuccessRateConfidence: {
+            /**
+             * Format: double
+             * @description Lower bound of the 95% Wilson interval in `[0, 1]`.
+             */
+            ci_lower: number;
+            /**
+             * Format: double
+             * @description Upper bound of the 95% Wilson interval in `[0, 1]`.
+             */
+            ci_upper: number;
+            /**
+             * @description `true` when the sample is large enough and the interval narrow enough
+             *     to trust the point estimate.
+             */
+            low_confidence: boolean;
+            /**
+             * Format: int64
+             * @description Number of transactions the rate is based on.
+             */
+            sample_size: number;
+            /**
+             * Format: double
+             * @description Observed success rate in `[0, 1]`; `null` when there were no transactions.
+             */
+            success_rate?: number | null;
         };
         SuccessRateDataPoint: {
             /**
@@ -3680,9 +4600,44 @@ export interface components {
             scope: string;
             token_type: string;
         };
+        /** @description Individual validation diagnostic finding (#2818) */
+        TomlDiagnostic: {
+            field: string;
+            fix_hint: string;
+            message: string;
+            severity: string;
+        };
+        /** @description Comprehensive SEP-1 validation report (#2818) */
+        TomlValidationReport: {
+            /** Format: date-time */
+            checked_at: string;
+            content_size_bytes: number;
+            diagnostics: components["schemas"]["TomlDiagnostic"][];
+            error_count: number;
+            info_count: number;
+            is_valid: boolean;
+            warning_count: number;
+        };
         TransactionResult: {
             hash: string;
             status: string;
+        };
+        /** @description Weekly cohort retention matrix for one asset's trustlines. */
+        TrustlineCohortMatrix: {
+            asset_code: string;
+            asset_issuer: string;
+            cohorts: components["schemas"]["TrustlineCohortRetention"][];
+            /** Format: int64 */
+            spam_accounts_excluded: number;
+            /** Format: int64 */
+            total_tracked_accounts: number;
+        };
+        /** @description Accounts that opened a trustline in `cohort_week`, and how many stayed. */
+        TrustlineCohortRetention: {
+            /** Format: int64 */
+            cohort_size: number;
+            cohort_week: string;
+            retention: components["schemas"]["CohortWeekRetention"][];
         };
         TrustlineMetrics: {
             /** Format: int64 */
@@ -3761,6 +4716,48 @@ export interface components {
             /** Format: double */
             volume_usd?: number | null;
         };
+        UsageByDay: {
+            /** @description `YYYY-MM-DD` (UTC). */
+            date: string;
+            /** Format: int64 */
+            errors: number;
+            /** Format: int64 */
+            requests: number;
+        };
+        UsageByRoute: {
+            /** Format: double */
+            avg_latency_ms: number;
+            /** Format: int64 */
+            errors: number;
+            method: string;
+            /** Format: int64 */
+            requests: number;
+            route: string;
+        };
+        UsageByStatus: {
+            /** Format: int64 */
+            requests: number;
+            /** Format: int64 */
+            status_code: number;
+        };
+        UserPreferences: {
+            /** @description Dashboard widgets with visibility and order (max 50, unique ids). */
+            dashboard_layout?: components["schemas"]["DashboardWidget"][];
+            /** @description Default chart window: `24h`, `7d`, `30d` or `90d`. */
+            default_window?: string | null;
+            /** @description Pinned corridor keys (max 50). */
+            favorite_corridors?: string[];
+        };
+        UserPreferencesResponse: components["schemas"]["UserPreferences"] & {
+            /**
+             * Format: date-time
+             * @description `null` when the user has never saved preferences.
+             */
+            updated_at?: string | null;
+        };
+        ValidateTomlRequest: {
+            content: string;
+        };
         VerificationChecks: {
             /** @description `SHA-256(data) == on-chain hash`; `null` when no on-chain record was read */
             on_chain_hash_matches_data?: boolean | null;
@@ -3786,11 +4783,10 @@ export interface components {
         /** @description SEP-10 Verification Request */
         VerificationRequest: {
             /**
-             * @description Base64 Ed25519 signature, by the challenged account's key, over the
-             *     UTF-8 bytes of `transaction`. Proves the caller holds that account.
+             * @description The challenge transaction (base64 XDR envelope) as returned by
+             *     `/api/sep10/auth`, with the client's signature(s) added — and, for
+             *     `client_domain` challenges, the wallet's SIGNING_KEY signature.
              */
-            signature?: string | null;
-            /** @description The challenge exactly as `generate_challenge` returned it. */
             transaction: string;
         };
         /**
@@ -3840,6 +4836,11 @@ export interface components {
             is_active: boolean;
             url: string;
         };
+        /**
+         * @description Window of history a request covers.
+         * @enum {string}
+         */
+        Window: "24h" | "7d" | "30d" | "90d";
         /** @description POST /api/sep24/withdraw/interactive */
         WithdrawInteractiveBody: unknown & {
             account?: string | null;
@@ -4148,6 +5149,20 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApiAnalyticsOverview"];
                 };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Internal server error */
             500: {
@@ -4510,12 +5525,10 @@ export interface operations {
     list_contract_events: {
         parameters: {
             query?: {
-                /** @description Maximum number of events to return (default 50, max 200) */
+                /** @description Maximum number of events to return (default 50, max 1000) */
                 limit?: number;
-                /** @description Opaque cursor from `pagination.next_cursor` / `prev_cursor` */
+                /** @description Opaque cursor from `pagination.next_cursor`; returns events after that position */
                 cursor?: string;
-                /** @description Deprecated: number of events to skip. Prefer `cursor` */
-                offset?: number;
                 /** @description Filter by event type */
                 event_type?: string;
                 /** @description Filter by verification status */
@@ -4529,7 +5542,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Paginated list of contract events (`PaginatedResponse<IndexedEvent>`; `total` is null) */
+            /** @description One cursor-paginated page of contract events (`PaginatedResponse<IndexedEvent>`; `total` and `offset` are null) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5003,6 +6016,119 @@ export interface operations {
             };
         };
     };
+    get_anchor_health_score: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Anchor UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Transparent health score explanation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnchorHealthScoreExplanation"];
+                };
+            };
+            /** @description Anchor not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_anchor_settlement_stages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Anchor UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stage latency statistics retrieved successfully */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnchorSettlementStagesResponse"];
+                };
+            };
+            /** @description Anchor not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_anomaly_feed: {
+        parameters: {
+            query?: {
+                /** @description Robust z-score threshold, 2-10 (default 3.5). */
+                threshold?: number | null;
+                /**
+                 * @description Only report anomalies at or above this severity
+                 *     (`medium` default, `high`, `critical`).
+                 */
+                min_severity?: string | null;
+                /** @description Only harmful movements (volume drops, failure/latency spikes). */
+                adverse_only?: boolean | null;
+                /** @description Maximum anomalies returned, 1-200 (default 50). */
+                limit?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Anomalies across corridors, most severe first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnomalyReport"];
+                };
+            };
+            /** @description Invalid parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_api_keys: {
         parameters: {
             query?: never;
@@ -5197,6 +6323,53 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_api_key_usage: {
+        parameters: {
+            query?: {
+                /** @description `24h`, `7d` (default) or `30d`. */
+                window?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description API key ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Usage statistics */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKeyUsageResponse"];
+                };
+            };
+            /** @description Invalid window */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid SEP-10 session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such key owned by the caller */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5768,7 +6941,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Invoice paid; subscription extended */
+            /** @description Payment recorded; subscription extended once fully paid */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5913,6 +7086,11 @@ export interface operations {
                 /** @description Sort by field (`success_rate`, `volume`/`liquidity`, or `health_score`) */
                 sort_by?: components["schemas"]["SortBy"];
                 /**
+                 * @description Sort direction (`desc` default, or `asc`)
+                 * @example desc
+                 */
+                sort_order?: string;
+                /**
                  * @description Minimum success rate filter
                  * @example 95
                  */
@@ -5933,10 +7111,30 @@ export interface operations {
                  */
                 volume_max?: number;
                 /**
-                 * @description Filter by asset code
+                 * @description Filter by asset code (matches either source or destination)
                  * @example USDC
                  */
                 asset_code?: string;
+                /**
+                 * @description Filter by source asset code
+                 * @example USDC
+                 */
+                source_asset?: string;
+                /**
+                 * @description Filter by destination asset code
+                 * @example NGN
+                 */
+                destination_asset?: string;
+                /**
+                 * @description Filter by derived corridor health status (`active`, `degraded`, `inactive`)
+                 * @example active
+                 */
+                status?: string;
+                /**
+                 * @description Free-text search across corridor ID and asset codes
+                 * @example USDC
+                 */
+                search?: string;
                 /**
                  * @description Time period for metrics (24h, 7d, 30d)
                  * @example 24h
@@ -6056,6 +7254,43 @@ export interface operations {
             };
         };
     };
+    get_corridor_anomalies: {
+        parameters: {
+            query?: {
+                /** @description Baseline history to compare against: `24h`, `7d` (default), `30d`. */
+                lookback?: string | null;
+                /** @description Robust z-score threshold, 2-10 (default 3.5). */
+                threshold?: number | null;
+                /** @description Most recent hours that are scored, 1-72 (default 24). */
+                detect_hours?: number | null;
+            };
+            header?: never;
+            path: {
+                /** @description Corridor key */
+                corridor_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detected anomalies, most severe first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnomalyReport"];
+                };
+            };
+            /** @description Invalid corridor key or parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     get_corridor_failures: {
         parameters: {
             query?: {
@@ -6089,6 +7324,95 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_corridor_health_score: {
+        parameters: {
+            query?: {
+                /** @description Scoring window: `24h`, `7d` (default) or `30d`. */
+                window?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description Corridor key */
+                corridor_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Score, grade, weighted components and reasons */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorridorHealthResponse"];
+                };
+            };
+            /** @description Invalid corridor key or window */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No stored data for this corridor */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_corridor_trends: {
+        parameters: {
+            query?: {
+                /** @description `24h`, `7d` (default), `30d` or `90d`. */
+                window?: string | null;
+                /** @description `hour` or `day`; defaults to hourly up to 7d, daily beyond. */
+                bucket?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description Corridor key, e.g. USDC:GA5Z...->XLM:native */
+                corridor_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bucketed series and period comparison */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorridorTrendsResponse"];
+                };
+            };
+            /** @description Not modified (ETag match) */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid corridor key, window or bucket */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No stored data for this corridor in the window or the one before it */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6182,6 +7506,50 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    export_corridor_report: {
+        parameters: {
+            query?: {
+                /** @description `json` (default) or `csv`. */
+                format?: string | null;
+                /** @description `24h`, `7d` (default), `30d` or `90d`. */
+                window?: string | null;
+                /** @description `hour` or `day`; defaults to hourly up to 7d, daily beyond. */
+                bucket?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description Corridor key */
+                corridor_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Report file (application/json or text/csv) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorridorReport"];
+                };
+            };
+            /** @description Invalid key, format, window or bucket */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No stored data for this corridor */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6362,6 +7730,36 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_lp_analytics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Liquidity pool ID */
+                pool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description LP analytics with fee APR, IL and net APR */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LpReturnsAnalytics"];
+                };
+            };
+            /** @description Liquidity pool not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7015,6 +8413,47 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
+            };
+        };
+    };
+    search: {
+        parameters: {
+            query: {
+                /** @description Search text (2-64 characters). */
+                q: string;
+                /** @description Comma-separated subset of `anchor`, `asset`, `corridor` (default: all). */
+                types?: string | null;
+                /** @description Maximum results per type, 1-50 (default 10). */
+                limit?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ranked matches across entity types */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResponse"];
+                };
+            };
+            /** @description Query too short/long or unknown type */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -7683,6 +9122,60 @@ export interface operations {
             };
         };
     };
+    validate_toml_content: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValidateTomlRequest"];
+            };
+        };
+        responses: {
+            /** @description Validation report */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TomlValidationReport"];
+                };
+            };
+        };
+    };
+    validate_toml_domain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Home domain of anchor/organization */
+                domain: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Validation report */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TomlValidationReport"];
+                };
+            };
+            /** @description Validation or network error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     create_transaction: {
         parameters: {
             query?: never;
@@ -7898,6 +9391,41 @@ export interface operations {
             };
         };
     };
+    get_trustline_cohorts: {
+        parameters: {
+            query?: {
+                /** @description Number of cohort weeks to return (1-52, default 12) */
+                weeks?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Asset code (e.g., 'USDC') */
+                asset_code: string;
+                /** @description Asset issuer account ID */
+                asset_issuer: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Trustline cohort retention matrix */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustlineCohortMatrix"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     get_trustline_history: {
         parameters: {
             query?: {
@@ -7926,6 +9454,78 @@ export interface operations {
             };
             /** @description Internal server error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_preferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stored preferences, or defaults */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPreferencesResponse"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_preferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserPreferences"];
+            };
+        };
+        responses: {
+            /** @description Preferences saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPreferencesResponse"];
+                };
+            };
+            /** @description Validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed JSON or unknown field */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8005,6 +9605,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Rate limited - insufficient budget */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Internal server error */
             500: {
                 headers: {
@@ -8038,6 +9645,13 @@ export interface operations {
             };
             /** @description Unsupported export format */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limited - insufficient budget */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8218,6 +9832,33 @@ export interface operations {
             };
         };
     };
+    verify_snapshot_chain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Chain verification result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChainVerificationReport"];
+                };
+            };
+            /** @description Contract not configured or RPC unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     get_snapshot_data: {
         parameters: {
             query?: never;
@@ -8344,7 +9985,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Invalid webhook URL or missing event types */
+            /** @description Invalid webhook URL, missing event types or invalid filters */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -8509,6 +10150,29 @@ export interface operations {
             };
         };
     };
+    get_cluster_info: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User ID */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cluster info */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterInfo"];
+                };
+            };
+        };
+    };
     get_user_verifications: {
         parameters: {
             query?: {
@@ -8550,6 +10214,73 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Leaderboard of top verifiers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_review_queue: {
+        parameters: {
+            query?: {
+                /** @description Status filter ('pending', 'approved', 'rejected') */
+                status?: string;
+                /** @description Maximum items to return */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Verification review queue items */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewQueueItem"][];
+                };
+            };
+        };
+    };
+    approve_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Review item ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Review item approved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    reject_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Review item ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Review item rejected */
             200: {
                 headers: {
                     [name: string]: unknown;

@@ -151,7 +151,7 @@ const GCP_KMS_SCOPE: &str = "https://www.googleapis.com/auth/cloudkms";
 const TOKEN_EXPIRY_MARGIN: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone)]
-enum GcpCredentials {
+pub enum GcpCredentials {
     /// Static bearer token (development / testing only).
     StaticToken(String),
     /// Service-account JWT-bearer flow.
@@ -233,6 +233,9 @@ impl GcpKmsSigner {
         let key_version_name = std::env::var("GCP_KMS_KEY_VERSION_NAME")
             .context("GCP_KMS_KEY_VERSION_NAME environment variable not set")?;
 
+        // Token endpoint: explicit env override, else the service account
+        // file's own `token_uri`, else Google's default.
+        let mut token_url = std::env::var("GCP_KMS_TOKEN_URL").ok();
         let credentials = if let Ok(token) = std::env::var("GCP_ACCESS_TOKEN") {
             GcpCredentials::StaticToken(token)
         } else {
@@ -244,6 +247,9 @@ impl GcpKmsSigner {
                 .with_context(|| format!("Failed to read service account file {path}"))?;
             let sa: ServiceAccountFile = serde_json::from_str(&contents)
                 .context("Service account file is not valid JSON")?;
+            if token_url.is_none() {
+                token_url = sa.token_uri;
+            }
             GcpCredentials::ServiceAccount {
                 client_email: sa.client_email,
                 private_key_pem: sa.private_key,
@@ -254,7 +260,7 @@ impl GcpKmsSigner {
             &key_version_name,
             credentials,
             std::env::var("GCP_KMS_BASE_URL").ok(),
-            std::env::var("GCP_KMS_TOKEN_URL").ok(),
+            token_url,
         )
         .await
     }
@@ -384,10 +390,7 @@ impl GcpKmsSigner {
             .await
             .context("Failed to parse asymmetricSign response")?;
         if !status.is_success() {
-            bail!(
-                "asymmetricSign failed with status {status}: {}",
-                body.to_string()
-            );
+            bail!("asymmetricSign failed with status {status}: {}", body);
         }
 
         let signature_b64 = body

@@ -133,7 +133,7 @@ export function CreateProposalModal({
               required
               value={form.title}
               onChange={(e) => setForm({ ...form, title: e.target.value })}
-              className="w-full bg-white/5 border border-border/50 rounded-xl px-4 py-3 text-sm font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none focus:border-accent/50 transition-colors"
+              className="w-full bg-white/5 border border-border/50 rounded-xl px-4 py-3 text-sm font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-accent/50 transition-colors"
               placeholder="Proposal title..."
               aria-required="true"
             />
@@ -154,7 +154,7 @@ export function CreateProposalModal({
               onChange={(e) =>
                 setForm({ ...form, description: e.target.value })
               }
-              className="w-full bg-white/5 border border-border/50 rounded-xl px-4 py-3 text-sm font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none focus:border-accent/50 transition-colors resize-none"
+              className="w-full bg-white/5 border border-border/50 rounded-xl px-4 py-3 text-sm font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-accent/50 transition-colors resize-none"
               placeholder="Describe the proposal..."
               aria-required="true"
             />
@@ -175,7 +175,7 @@ export function CreateProposalModal({
               onChange={(e) =>
                 setForm({ ...form, targetContract: e.target.value })
               }
-              className="w-full bg-white/5 border border-border/50 rounded-xl px-4 py-3 text-sm font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none focus:border-accent/50 transition-colors"
+              className="w-full bg-white/5 border border-border/50 rounded-xl px-4 py-3 text-sm font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-accent/50 transition-colors"
               placeholder="C..."
               aria-required="true"
             />
@@ -196,7 +196,7 @@ export function CreateProposalModal({
               onChange={(e) =>
                 setForm({ ...form, newWasmHash: e.target.value })
               }
-              className="w-full bg-white/5 border border-border/50 rounded-xl px-4 py-3 text-sm font-mono text-foreground placeholder:text-muted-foreground/30 focus:outline-none focus:border-accent/50 transition-colors"
+              className="w-full bg-white/5 border border-border/50 rounded-xl px-4 py-3 text-sm font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-accent/50 transition-colors"
               placeholder="WASM hash..."
               aria-required="true"
             />

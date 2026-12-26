@@ -771,7 +771,7 @@ mod tests {
             .unwrap();
         let text = String::from_utf8(body.to_vec()).unwrap();
 
-        assert!(HTTP_REQUESTS_TOTAL.get() >= before + 1);
+        assert!(HTTP_REQUESTS_TOTAL.get() > before);
         assert!(text.contains("http_requests_total"));
     }
 
