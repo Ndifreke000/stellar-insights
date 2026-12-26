@@ -314,6 +314,12 @@
               }
             }
           },
+          "401": {
+            "description": "Missing or invalid token"
+          },
+          "403": {
+            "description": "Not an admin"
+          },
           "500": {
             "description": "Internal server error"
           }
@@ -1181,6 +1187,158 @@
         ]
       }
     },
+    "/api/anchors/{id}/score": {
+      "get": {
+        "tags": [
+          "Anchors"
+        ],
+        "summary": "GET /api/anchors/:id/score - Get transparent anchor health score explanation (#2816)",
+        "operationId": "get_anchor_health_score",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Anchor UUID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Transparent health score explanation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnchorHealthScoreExplanation"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Anchor not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/anchors/{id}/settlement-stages": {
+      "get": {
+        "tags": [
+          "Anchors"
+        ],
+        "summary": "GET /api/anchors/:id/settlement-stages - Get end-to-end settlement stage latencies (#2814)",
+        "operationId": "get_anchor_settlement_stages",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Anchor UUID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stage latency statistics retrieved successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnchorSettlementStagesResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Anchor not found"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/anomalies": {
+      "get": {
+        "tags": [
+          "Corridors"
+        ],
+        "summary": "Anomalies across every corridor with recent data (7-day baseline).",
+        "operationId": "get_anomaly_feed",
+        "parameters": [
+          {
+            "name": "threshold",
+            "in": "query",
+            "description": "Robust z-score threshold, 2-10 (default 3.5).",
+            "required": false,
+            "schema": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            }
+          },
+          {
+            "name": "min_severity",
+            "in": "query",
+            "description": "Only report anomalies at or above this severity\n(`medium` default, `high`, `critical`).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "adverse_only",
+            "in": "query",
+            "description": "Only harmful movements (volume drops, failure/latency spikes).",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum anomalies returned, 1-200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Anomalies across corridors, most severe first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnomalyReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameters"
+          }
+        }
+      }
+    },
     "/api/api-keys": {
       "get": {
         "tags": [
@@ -1328,6 +1486,59 @@
           },
           "500": {
             "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/api-keys/{id}/usage": {
+      "get": {
+        "tags": [
+          "API Keys"
+        ],
+        "summary": "GET /api/api-keys/{id}/usage - Usage statistics for one of the caller's keys",
+        "operationId": "get_api_key_usage",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "API key ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "description": "`24h`, `7d` (default) or `30d`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Usage statistics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyUsageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid window"
+          },
+          "401": {
+            "description": "Missing or invalid SEP-10 session"
+          },
+          "404": {
+            "description": "No such key owned by the caller"
           }
         }
       }
@@ -2040,6 +2251,16 @@
             }
           },
           {
+            "name": "sort_order",
+            "in": "query",
+            "description": "Sort direction (`desc` default, or `asc`)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "desc"
+          },
+          {
             "name": "success_rate_min",
             "in": "query",
             "description": "Minimum success rate filter",
@@ -2086,7 +2307,47 @@
           {
             "name": "asset_code",
             "in": "query",
-            "description": "Filter by asset code",
+            "description": "Filter by asset code (matches either source or destination)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "USDC"
+          },
+          {
+            "name": "source_asset",
+            "in": "query",
+            "description": "Filter by source asset code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "USDC"
+          },
+          {
+            "name": "destination_asset",
+            "in": "query",
+            "description": "Filter by destination asset code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "NGN"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Filter by derived corridor health status (`active`, `degraded`, `inactive`)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "active"
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Free-text search across corridor ID and asset codes",
             "required": false,
             "schema": {
               "type": "string"
@@ -2206,6 +2467,79 @@
         }
       }
     },
+    "/api/corridors/{corridor_key}/anomalies": {
+      "get": {
+        "tags": [
+          "Corridors"
+        ],
+        "summary": "Anomalies in one corridor's recent hours.",
+        "operationId": "get_corridor_anomalies",
+        "parameters": [
+          {
+            "name": "corridor_key",
+            "in": "path",
+            "description": "Corridor key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lookback",
+            "in": "query",
+            "description": "Baseline history to compare against: `24h`, `7d` (default), `30d`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "threshold",
+            "in": "query",
+            "description": "Robust z-score threshold, 2-10 (default 3.5).",
+            "required": false,
+            "schema": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            }
+          },
+          {
+            "name": "detect_hours",
+            "in": "query",
+            "description": "Most recent hours that are scored, 1-72 (default 24).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detected anomalies, most severe first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnomalyReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid corridor key or parameters"
+          }
+        }
+      }
+    },
     "/api/corridors/{corridor_key}/failures": {
       "get": {
         "tags": [
@@ -2264,6 +2598,121 @@
           },
           "500": {
             "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/corridors/{corridor_key}/health-score": {
+      "get": {
+        "tags": [
+          "Corridors"
+        ],
+        "summary": "Explainable health score for a corridor.",
+        "operationId": "get_corridor_health_score",
+        "parameters": [
+          {
+            "name": "corridor_key",
+            "in": "path",
+            "description": "Corridor key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "description": "Scoring window: `24h`, `7d` (default) or `30d`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Score, grade, weighted components and reasons",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorridorHealthResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid corridor key or window"
+          },
+          "404": {
+            "description": "No stored data for this corridor"
+          }
+        }
+      }
+    },
+    "/api/corridors/{corridor_key}/trends": {
+      "get": {
+        "tags": [
+          "Corridors"
+        ],
+        "summary": "Corridor time series with current-vs-previous period comparison.",
+        "operationId": "get_corridor_trends",
+        "parameters": [
+          {
+            "name": "corridor_key",
+            "in": "path",
+            "description": "Corridor key, e.g. USDC:GA5Z...->XLM:native",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "description": "`24h`, `7d` (default), `30d` or `90d`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "bucket",
+            "in": "query",
+            "description": "`hour` or `day`; defaults to hourly up to 7d, daily beyond.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bucketed series and period comparison",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorridorTrendsResponse"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified (ETag match)"
+          },
+          "400": {
+            "description": "Invalid corridor key, window or bucket"
+          },
+          "404": {
+            "description": "No stored data for this corridor in the window or the one before it"
           }
         }
       }
@@ -2359,6 +2808,80 @@
           },
           "500": {
             "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/export/corridors/{corridor_key}/report": {
+      "get": {
+        "tags": [
+          "Export"
+        ],
+        "summary": "Download a corridor report.",
+        "operationId": "export_corridor_report",
+        "parameters": [
+          {
+            "name": "corridor_key",
+            "in": "path",
+            "description": "Corridor key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "`json` (default) or `csv`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "description": "`24h`, `7d` (default), `30d` or `90d`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "bucket",
+            "in": "query",
+            "description": "`hour` or `day`; defaults to hourly up to 7d, daily beyond.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Report file (application/json or text/csv)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorridorReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid key, format, window or bucket"
+          },
+          "404": {
+            "description": "No stored data for this corridor"
           }
         }
       }
@@ -2559,6 +3082,41 @@
           },
           "500": {
             "description": "Internal server error"
+          }
+        }
+      }
+    },
+    "/api/liquidity-pools/{pool_id}/analytics": {
+      "get": {
+        "tags": [
+          "Liquidity Pools"
+        ],
+        "summary": "GET /api/liquidity-pools/{pool_id}/analytics - Get LP impermanent loss and fee APR analytics",
+        "operationId": "get_lp_analytics",
+        "parameters": [
+          {
+            "name": "pool_id",
+            "in": "path",
+            "description": "Liquidity pool ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "LP analytics with fee APR, IL and net APR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LpReturnsAnalytics"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Liquidity pool not found"
           }
         }
       }
@@ -2903,7 +3461,7 @@
           "Prices"
         ],
         "summary": "Get prices for multiple assets",
-        "description": "Returns the current USD prices for multiple Stellar assets.\n\n**DATA SOURCE: `CoinGecko` API**",
+        "description": "Returns the current USD prices for multiple Stellar assets.\n\n**DATA SOURCE: Multi-source aggregated median (CoinGecko, DEX VWAP, Reflector)**",
         "operationId": "get_prices",
         "parameters": [
           {
@@ -3296,6 +3854,69 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/search": {
+      "get": {
+        "tags": [
+          "Search"
+        ],
+        "summary": "Search anchors, assets and corridors.",
+        "operationId": "search",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search text (2-64 characters).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "types",
+            "in": "query",
+            "description": "Comma-separated subset of `anchor`, `asset`, `corridor` (default: all).",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum results per type, 1-50 (default 10).",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ranked matches across entity types",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Query too short/long or unknown type"
+          },
+          "500": {
+            "description": "Internal server error"
           }
         }
       }
@@ -3980,6 +4601,72 @@
         }
       }
     },
+    "/api/toml/validate": {
+      "post": {
+        "tags": [
+          "StellarToml"
+        ],
+        "summary": "POST /api/toml/validate - Validate raw stellar.toml text (#2818)",
+        "operationId": "validate_toml_content",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidateTomlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Validation report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TomlValidationReport"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/toml/validate/{domain}": {
+      "get": {
+        "tags": [
+          "StellarToml"
+        ],
+        "summary": "GET /api/toml/validate/{domain} - Fetch and validate stellar.toml for a domain (#2818)",
+        "operationId": "validate_toml_domain",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "description": "Home domain of anchor/organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Validation report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TomlValidationReport"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Validation or network error"
+          }
+        }
+      }
+    },
     "/api/transactions": {
       "post": {
         "tags": [
@@ -4200,6 +4887,60 @@
         }
       }
     },
+    "/api/trustlines/{asset_code}/{asset_issuer}/cohorts": {
+      "get": {
+        "tags": [
+          "Trustlines"
+        ],
+        "summary": "GET /api/trustlines/{asset_code}/{asset_issuer}/cohorts - Get trustline cohort retention matrix",
+        "operationId": "get_trustline_cohorts",
+        "parameters": [
+          {
+            "name": "asset_code",
+            "in": "path",
+            "description": "Asset code (e.g., 'USDC')",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "asset_issuer",
+            "in": "path",
+            "description": "Asset issuer account ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "weeks",
+            "in": "query",
+            "description": "Number of cohort weeks to return (1-52, default 12)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Trustline cohort retention matrix",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustlineCohortMatrix"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    },
     "/api/trustlines/{asset_code}/{asset_issuer}/history": {
       "get": {
         "tags": [
@@ -4255,6 +4996,78 @@
             "description": "Internal server error"
           }
         }
+      }
+    },
+    "/api/users/me/preferences": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Read the caller's preferences (defaults when none are stored).",
+        "operationId": "get_preferences",
+        "responses": {
+          "200": {
+            "description": "Stored preferences, or defaults",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPreferencesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Replace the caller's preferences.",
+        "operationId": "put_preferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPreferences"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Preferences saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPreferencesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed"
+          },
+          "401": {
+            "description": "Missing or invalid token"
+          },
+          "422": {
+            "description": "Malformed JSON or unknown field"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
       }
     },
     "/api/v1/db/index-report": {
@@ -4339,6 +5152,9 @@
           "400": {
             "description": "Unsupported export format"
           },
+          "429": {
+            "description": "Rate limited - insufficient budget"
+          },
           "500": {
             "description": "Internal server error"
           }
@@ -4395,6 +5211,9 @@
           },
           "400": {
             "description": "Unsupported export format"
+          },
+          "429": {
+            "description": "Rate limited - insufficient budget"
           },
           "500": {
             "description": "Internal server error"
@@ -4840,6 +5659,38 @@
         }
       }
     },
+    "/api/verifications/cluster/{user_id}": {
+      "get": {
+        "tags": [
+          "Verification Rewards"
+        ],
+        "summary": "GET /api/verifications/cluster/{user_id} - Get cluster information for sybil tracking",
+        "operationId": "get_cluster_info",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "User ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cluster info",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/verifications/history": {
       "get": {
         "tags": [
@@ -4891,6 +5742,101 @@
         "responses": {
           "200": {
             "description": "Leaderboard of top verifiers"
+          }
+        }
+      }
+    },
+    "/api/verifications/review-queue": {
+      "get": {
+        "tags": [
+          "Verification Rewards"
+        ],
+        "summary": "GET /api/verifications/review-queue - Get items in verification review queue (#2823)",
+        "operationId": "get_review_queue",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Status filter ('pending', 'approved', 'rejected')",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum items to return",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Verification review queue items",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReviewQueueItem"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/verifications/review-queue/{id}/approve": {
+      "post": {
+        "tags": [
+          "Verification Rewards"
+        ],
+        "summary": "POST /api/verifications/review-queue/{id}/approve - Approve review item",
+        "operationId": "approve_review",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Review item ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Review item approved"
+          }
+        }
+      }
+    },
+    "/api/verifications/review-queue/{id}/reject": {
+      "post": {
+        "tags": [
+          "Verification Rewards"
+        ],
+        "summary": "POST /api/verifications/review-queue/{id}/reject - Reject review item",
+        "operationId": "reject_review",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Review item ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Review item rejected"
           }
         }
       }
@@ -5198,6 +6144,46 @@
           }
         }
       },
+      "AnchorHealthScoreExplanation": {
+        "type": "object",
+        "required": [
+          "anchor_id",
+          "methodology_version",
+          "composite_score",
+          "status",
+          "components",
+          "methodology_doc_url",
+          "computed_at"
+        ],
+        "properties": {
+          "anchor_id": {
+            "type": "string"
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScoreComponentDetail"
+            }
+          },
+          "composite_score": {
+            "type": "number",
+            "format": "double"
+          },
+          "computed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "methodology_doc_url": {
+            "type": "string"
+          },
+          "methodology_version": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
       "AnchorMetricsResponse": {
         "type": "object",
         "required": [
@@ -5271,6 +6257,39 @@
           }
         }
       },
+      "AnchorSettlementStagesResponse": {
+        "type": "object",
+        "required": [
+          "anchor_id",
+          "total_sample_count",
+          "stages",
+          "overall_p50_ms",
+          "overall_p95_ms"
+        ],
+        "properties": {
+          "anchor_id": {
+            "type": "string"
+          },
+          "overall_p50_ms": {
+            "type": "number",
+            "format": "double"
+          },
+          "overall_p95_ms": {
+            "type": "number",
+            "format": "double"
+          },
+          "stages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StageLatencyStat"
+            }
+          },
+          "total_sample_count": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "AnchorsResponse": {
         "type": "object",
         "required": [
@@ -5290,6 +6309,121 @@
             "description": "Total number of anchors",
             "example": 25,
             "minimum": 0
+          }
+        }
+      },
+      "Anomaly": {
+        "type": "object",
+        "required": [
+          "corridor_key",
+          "metric",
+          "hour",
+          "observed",
+          "expected",
+          "robust_z",
+          "direction",
+          "severity",
+          "adverse",
+          "explanation"
+        ],
+        "properties": {
+          "adverse": {
+            "type": "boolean",
+            "description": "True when the movement is harmful (volume drop, failure/latency spike)."
+          },
+          "corridor_key": {
+            "type": "string"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/Direction"
+          },
+          "expected": {
+            "type": "number",
+            "format": "double",
+            "description": "Baseline median."
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "hour": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of the anomalous hour."
+          },
+          "metric": {
+            "$ref": "#/components/schemas/AnomalyMetric"
+          },
+          "observed": {
+            "type": "number",
+            "format": "double"
+          },
+          "robust_z": {
+            "type": "number",
+            "format": "double"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          }
+        }
+      },
+      "AnomalyMetric": {
+        "type": "string",
+        "enum": [
+          "volume_usd",
+          "failure_rate",
+          "latency"
+        ]
+      },
+      "AnomalyReport": {
+        "type": "object",
+        "required": [
+          "threshold",
+          "detect_hours",
+          "from",
+          "to",
+          "corridors_scanned",
+          "anomalies",
+          "generated_at"
+        ],
+        "properties": {
+          "anomalies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Anomaly"
+            }
+          },
+          "corridor_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set for the per-corridor endpoint, `null` for the feed."
+          },
+          "corridors_scanned": {
+            "type": "integer",
+            "description": "Corridors that had data in the range.",
+            "minimum": 0
+          },
+          "detect_hours": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of the baseline history."
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "threshold": {
+            "type": "number",
+            "format": "double"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -5326,6 +6460,104 @@
           "total_requests": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "ApiKeyUsageResponse": {
+        "type": "object",
+        "required": [
+          "key_id",
+          "window",
+          "from",
+          "to",
+          "total_requests",
+          "error_requests",
+          "error_rate",
+          "rate_limited_requests",
+          "by_day",
+          "top_routes",
+          "status_codes",
+          "recent"
+        ],
+        "properties": {
+          "avg_latency_ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "by_day": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageByDay"
+            }
+          },
+          "error_rate": {
+            "type": "number",
+            "format": "double",
+            "description": "Percent of requests that errored (0 with no traffic)."
+          },
+          "error_requests": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Responses with status >= 400."
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "key_id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "p95_latency_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "rate_limited_requests": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Responses with status 429 (rate limited)."
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecentRequest"
+            },
+            "description": "Twenty most recent requests."
+          },
+          "status_codes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageByStatus"
+            }
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "top_routes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageByRoute"
+            },
+            "description": "Ten busiest routes."
+          },
+          "total_requests": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "window": {
+            "type": "string"
           }
         }
       },
@@ -5373,6 +6605,13 @@
             "format": "date-time"
           }
         }
+      },
+      "Bucket": {
+        "type": "string",
+        "enum": [
+          "hour",
+          "day"
+        ]
       },
       "CacheStatsResponse": {
         "type": "object",
@@ -5448,6 +6687,71 @@
           "warn",
           "fail"
         ]
+      },
+      "ClusterInfo": {
+        "type": "object",
+        "description": "Cluster statistics and information for sybil resistance (#2823)",
+        "required": [
+          "cluster_id",
+          "user_id",
+          "daily_reward_cap",
+          "current_day_rewards",
+          "accounts_in_cluster"
+        ],
+        "properties": {
+          "accounts_in_cluster": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cluster_id": {
+            "type": "string"
+          },
+          "current_day_rewards": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "daily_reward_cap": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "funding_account": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user_id": {
+            "type": "string"
+          }
+        }
+      },
+      "CohortWeekRetention": {
+        "type": "object",
+        "description": "Retention of one weekly trustline cohort `week_number` weeks after it formed (#2916).",
+        "required": [
+          "week_number",
+          "active_accounts",
+          "retention_rate",
+          "churn_rate"
+        ],
+        "properties": {
+          "active_accounts": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "churn_rate": {
+            "type": "number",
+            "format": "double"
+          },
+          "retention_rate": {
+            "type": "number",
+            "format": "double"
+          },
+          "week_number": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
       },
       "ConfirmInvoiceRequest": {
         "type": "object",
@@ -5644,6 +6948,51 @@
           }
         }
       },
+      "CorridorHealthResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/HealthScore"
+          },
+          {
+            "type": "object",
+            "required": [
+              "corridor_key",
+              "window",
+              "from",
+              "to",
+              "anomalies",
+              "generated_at"
+            ],
+            "properties": {
+              "anomalies": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Anomaly"
+                },
+                "description": "Anomalies from the last 24 hours that fed the penalty."
+              },
+              "corridor_key": {
+                "type": "string"
+              },
+              "from": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "generated_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "to": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "window": {
+                "$ref": "#/components/schemas/Window"
+              }
+            }
+          }
+        ]
+      },
       "CorridorPaymentDto": {
         "type": "object",
         "required": [
@@ -5670,6 +7019,37 @@
           "amount_usd": 250.0,
           "settlement_latency_ms": 3500,
           "successful": true
+        }
+      },
+      "CorridorReport": {
+        "type": "object",
+        "required": [
+          "corridor_key",
+          "generated_at",
+          "trends"
+        ],
+        "properties": {
+          "corridor_key": {
+            "type": "string"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "health": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CorridorHealthResponse",
+                "description": "`null` for the 90d window (health is scored over at most 30 days)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trends": {
+            "$ref": "#/components/schemas/CorridorTrendsResponse"
+          }
         }
       },
       "CorridorResponse": {
@@ -5786,6 +7166,61 @@
           }
         }
       },
+      "CorridorTrendsResponse": {
+        "type": "object",
+        "required": [
+          "corridor_key",
+          "window",
+          "bucket",
+          "from",
+          "to",
+          "series",
+          "current",
+          "previous",
+          "change",
+          "generated_at"
+        ],
+        "properties": {
+          "bucket": {
+            "$ref": "#/components/schemas/Bucket"
+          },
+          "change": {
+            "$ref": "#/components/schemas/PeriodChange"
+          },
+          "corridor_key": {
+            "type": "string"
+          },
+          "current": {
+            "$ref": "#/components/schemas/PeriodSummary"
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Inclusive start of the current period."
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "previous": {
+            "$ref": "#/components/schemas/PeriodSummary"
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeriesPoint"
+            }
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Exclusive end (end of the current hour)."
+          },
+          "window": {
+            "$ref": "#/components/schemas/Window"
+          }
+        }
+      },
       "CostCalculationRequest": {
         "type": "object",
         "required": [
@@ -5865,6 +7300,16 @@
             "items": {
               "$ref": "#/components/schemas/RouteEstimate"
             }
+          },
+          "rpw_comparison": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/RpwComparison"
+            },
+            "description": "Side-by-side comparison against World Bank RPW benchmarks for $200 / $500."
           },
           "source_amount": {
             "type": "number",
@@ -6088,11 +7533,53 @@
               "type": "string"
             }
           },
+          "event_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "filters": {},
+          "secret_rotation_enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "secret_rotation_period_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
           "url": {
             "type": "string"
           }
         }
+      },
+      "DashboardWidget": {
+        "type": "object",
+        "required": [
+          "id",
+          "visible",
+          "order"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Widget identifier: 1-64 chars of `[A-Za-z0-9_-]`."
+          },
+          "order": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Display order, 0-1000."
+          },
+          "visible": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "DepositInteractiveBody": {
         "allOf": [
@@ -6159,6 +7646,13 @@
           }
         ],
         "description": "POST /api/sep24/deposit/interactive"
+      },
+      "Direction": {
+        "type": "string",
+        "enum": [
+          "spike",
+          "drop"
+        ]
       },
       "DisableTwoFaRequest": {
         "type": "object",
@@ -6537,9 +8031,130 @@
           }
         }
       },
+      "HealthComponent": {
+        "type": "object",
+        "required": [
+          "name",
+          "weight",
+          "contribution",
+          "unit",
+          "explanation"
+        ],
+        "properties": {
+          "contribution": {
+            "type": "number",
+            "format": "double",
+            "description": "Contribution to the final score after renormalization."
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "`success_rate`, `latency`, `liquidity`, `volume_stability`, `activity`."
+          },
+          "score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Sub-score 0-100, or `null` when there was no data."
+          },
+          "unit": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Raw input value (percent, ms, USD or ratio; see `unit`)."
+          },
+          "weight": {
+            "type": "number",
+            "format": "double",
+            "description": "Nominal weight (0-1) before renormalization."
+          }
+        }
+      },
+      "HealthPenalty": {
+        "type": "object",
+        "required": [
+          "reason",
+          "points"
+        ],
+        "properties": {
+          "points": {
+            "type": "number",
+            "format": "double"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "HealthScore": {
+        "type": "object",
+        "required": [
+          "score",
+          "grade",
+          "status",
+          "components",
+          "penalties",
+          "reasons",
+          "data_points"
+        ],
+        "properties": {
+          "components": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HealthComponent"
+            }
+          },
+          "data_points": {
+            "type": "integer",
+            "description": "Hours of stored data the score was computed from.",
+            "minimum": 0
+          },
+          "grade": {
+            "type": "string",
+            "description": "A (>=90), B (>=80), C (>=70), D (>=60), F."
+          },
+          "penalties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HealthPenalty"
+            }
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Most important reasons first: low-scoring components and penalties."
+          },
+          "score": {
+            "type": "number",
+            "format": "double"
+          },
+          "status": {
+            "$ref": "#/components/schemas/HealthStatus"
+          }
+        }
+      },
+      "HealthStatus": {
+        "type": "string",
+        "enum": [
+          "healthy",
+          "degraded",
+          "critical"
+        ]
+      },
       "IndexedEvent": {
         "type": "object",
-        "description": "Indexed contract event with full metadata from the Stellar protocol.\n\nRepresents a single contract event that has been indexed and stored in the\ndatabase for querying and analytics.\n\n# Fields\n\n* `id` - Unique identifier for this indexed event record\n* `contract_id` - The Stellar contract that emitted this event\n* `event_type` - The event type name (e.g., \"SNAP_SUB\")\n* `epoch` - Optional epoch number for this event\n* `hash` - Optional transaction hash containing this event\n* `timestamp` - Optional UNIX timestamp of the event\n* `ledger` - The ledger sequence number containing this event\n* `transaction_hash` - The transaction hash containing this event\n* `created_at` - When this event was indexed in the database\n* `verification_status` - Optional verification status for this event\n\n# Example\n\n```rust,ignore\nuse payraider_backend::services::event_indexer::IndexedEvent;\n\nlet event = IndexedEvent {\n    id: \"evt_123\".to_string(),\n    contract_id: \"CD234...\".to_string(),\n    event_type: \"SNAP_SUB\".to_string(),\n    epoch: Some(123456),\n    hash: Some(\"TX_HASH_...\".to_string()),\n    timestamp: Some(1698765432),\n    ledger: 123456,\n    transaction_hash: \"TX_123...\".to_string(),\n    created_at: chrono::Utc::now(),\n    verification_status: Some(\"verified\".to_string()),\n};\n```",
+        "description": "Indexed contract event with full metadata from the Stellar protocol.\n\nRepresents a single contract event that has been indexed and stored in the\ndatabase for querying and analytics.\n\n# Fields\n\n* `id` - Unique identifier for this indexed event record\n* `contract_id` - The Stellar contract that emitted this event\n* `event_type` - The event type name (e.g., \"SNAP_SUB\")\n* `epoch` - Optional epoch number for this event\n* `hash` - Optional transaction hash containing this event\n* `timestamp` - Optional UNIX timestamp of the event\n* `ledger` - The ledger sequence number containing this event\n* `transaction_hash` - The transaction hash containing this event\n* `created_at` - When this event was indexed in the database\n* `verification_status` - Optional verification status for this event\n\n# Example\n\n```rust,ignore\nuse payraider_backend::services::event_indexer::IndexedEvent;\n\nlet event = IndexedEvent {\n    id: \"evt_123\".to_string(),\n    contract_id: \"CD234...\".to_string(),\n    event_type: \"SNAP_SUB\".to_string(),\n    epoch: Some(123456),\n    hash: Some(\"TX_HASH_...\".to_string()),\n    timestamp: Some(1698765432),\n    ledger: 123456,\n    transaction_hash: \"TX_123...\".to_string(),\n    created_at: chrono::Utc::now(),\n    verification_status: Some(\"verified\".to_string()),\n    op_index: 0,\n    event_index: 0,\n};\n```",
         "required": [
           "id",
           "contract_id",
@@ -6564,6 +8179,12 @@
             "format": "int64",
             "minimum": 0
           },
+          "event_index": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Index of the event within the operation. Part of the idempotency key.",
+            "minimum": 0
+          },
           "event_type": {
             "type": "string"
           },
@@ -6579,6 +8200,12 @@
           "ledger": {
             "type": "integer",
             "format": "int64",
+            "minimum": 0
+          },
+          "op_index": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Index of the operation within the transaction that emitted the event.\nPart of the idempotency key (#2769).",
             "minimum": 0
           },
           "timestamp": {
@@ -6988,6 +8615,110 @@
         "properties": {
           "refresh_token": {
             "type": "string"
+          }
+        }
+      },
+      "LpReturnsAnalytics": {
+        "type": "object",
+        "required": [
+          "pool_id",
+          "fee_apr",
+          "impermanent_loss_pct",
+          "net_apr",
+          "fee_income_24h_usd",
+          "fee_income_7d_usd",
+          "fee_income_30d_usd",
+          "price_source",
+          "initial_price_ratio",
+          "current_price_ratio",
+          "hodl_value_usd",
+          "pool_value_usd",
+          "historical_returns"
+        ],
+        "properties": {
+          "current_price_ratio": {
+            "type": "number",
+            "format": "double"
+          },
+          "fee_apr": {
+            "type": "number",
+            "format": "double"
+          },
+          "fee_income_24h_usd": {
+            "type": "number",
+            "format": "double"
+          },
+          "fee_income_30d_usd": {
+            "type": "number",
+            "format": "double"
+          },
+          "fee_income_7d_usd": {
+            "type": "number",
+            "format": "double"
+          },
+          "historical_returns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LpSnapshotReturn"
+            }
+          },
+          "hodl_value_usd": {
+            "type": "number",
+            "format": "double"
+          },
+          "impermanent_loss_pct": {
+            "type": "number",
+            "format": "double"
+          },
+          "initial_price_ratio": {
+            "type": "number",
+            "format": "double"
+          },
+          "net_apr": {
+            "type": "number",
+            "format": "double"
+          },
+          "pool_id": {
+            "type": "string"
+          },
+          "pool_value_usd": {
+            "type": "number",
+            "format": "double"
+          },
+          "price_source": {
+            "type": "string"
+          }
+        }
+      },
+      "LpSnapshotReturn": {
+        "type": "object",
+        "required": [
+          "snapshot_at",
+          "fee_apr",
+          "impermanent_loss_pct",
+          "net_apr",
+          "cumulative_fees_usd"
+        ],
+        "properties": {
+          "cumulative_fees_usd": {
+            "type": "number",
+            "format": "double"
+          },
+          "fee_apr": {
+            "type": "number",
+            "format": "double"
+          },
+          "impermanent_loss_pct": {
+            "type": "number",
+            "format": "double"
+          },
+          "net_apr": {
+            "type": "number",
+            "format": "double"
+          },
+          "snapshot_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -7716,6 +9447,102 @@
           }
         ]
       },
+      "PeriodChange": {
+        "type": "object",
+        "description": "Change of the current period against the previous one of equal length.",
+        "properties": {
+          "avg_latency_ms_pct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "avg_liquidity_depth_usd_pct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "success_rate_pts": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Difference in percentage points."
+          },
+          "total_transactions_pct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "volume_usd_pct": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Percent change; `null` when the previous period had none."
+          }
+        }
+      },
+      "PeriodSummary": {
+        "type": "object",
+        "description": "Aggregated figures for a whole period.",
+        "required": [
+          "total_transactions",
+          "successful_transactions",
+          "failed_transactions",
+          "volume_usd",
+          "avg_liquidity_depth_usd",
+          "active_hours"
+        ],
+        "properties": {
+          "active_hours": {
+            "type": "integer",
+            "description": "Hours that had a stored aggregate.",
+            "minimum": 0
+          },
+          "avg_latency_ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "avg_liquidity_depth_usd": {
+            "type": "number",
+            "format": "double"
+          },
+          "failed_transactions": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "success_rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "successful_transactions": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_transactions": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "volume_usd": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
       "PlanResponse": {
         "type": "object",
         "description": "The paid plan on offer.",
@@ -7994,6 +9821,17 @@
             "format": "double",
             "description": "Corridor health score (0-100) when the corridor is known."
           },
+          "slippage_estimate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SlippageEstimate",
+                "description": "Slippage estimate for the requested amount (if amount provided and data available)"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "summary": {
             "type": "string",
             "description": "One-line summary suitable for showing to an operator."
@@ -8006,6 +9844,9 @@
           "asset",
           "price_usd",
           "stale",
+          "price_confidence",
+          "confidence_level",
+          "sources",
           "timestamp"
         ],
         "properties": {
@@ -8014,11 +9855,30 @@
             "description": "Stellar asset identifier",
             "example": "XLM:native"
           },
+          "confidence_level": {
+            "type": "string",
+            "description": "Confidence category: high, medium, low, stale",
+            "example": "high"
+          },
+          "price_confidence": {
+            "type": "number",
+            "format": "double",
+            "description": "Confidence score from multi-source aggregation (0.0 to 1.0)",
+            "example": 1.0
+          },
           "price_usd": {
             "type": "number",
             "format": "double",
             "description": "Price in USD",
             "example": 0.12
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Price sources that contributed to the median",
+            "example": "[\"CoinGecko\", \"DexVwap\", \"ReflectorOracle\"]"
           },
           "stale": {
             "type": "boolean",
@@ -8037,9 +9897,16 @@
         "required": [
           "prices",
           "stale",
+          "confidence_level",
+          "sources",
           "timestamp"
         ],
         "properties": {
+          "confidence_level": {
+            "type": "string",
+            "description": "Confidence category for aggregate",
+            "example": "high"
+          },
           "prices": {
             "type": "object",
             "description": "Map of asset to price in USD",
@@ -8050,6 +9917,13 @@
             "propertyNames": {
               "type": "string"
             }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Price sources that contributed"
           },
           "stale": {
             "type": "boolean",
@@ -8108,6 +9982,35 @@
         ],
         "description": "POST /api/sep31/quote - get payment quote (SEP-38 style or anchor-specific)"
       },
+      "RecentRequest": {
+        "type": "object",
+        "required": [
+          "method",
+          "route",
+          "status_code",
+          "latency_ms",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "latency_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "method": {
+            "type": "string"
+          },
+          "route": {
+            "type": "string"
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "RefreshTokenRequest": {
         "type": "object",
         "description": "Refresh token request",
@@ -8163,6 +10066,65 @@
           "impersonation",
           "other"
         ]
+      },
+      "ReviewQueueItem": {
+        "type": "object",
+        "description": "Item in the manual review queue for flagged sybil or capped reward claims (#2823)",
+        "required": [
+          "id",
+          "verification_id",
+          "user_id",
+          "snapshot_id",
+          "epoch",
+          "reason",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "cluster_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "epoch": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "reviewed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewed_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "snapshot_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "verification_id": {
+            "type": "string"
+          }
+        }
       },
       "RouteCostBreakdown": {
         "type": "object",
@@ -8259,6 +10221,241 @@
           }
         }
       },
+      "RpwComparison": {
+        "type": "object",
+        "description": "Side-by-side comparison of a Stellar route against the RPW benchmark for a\ngiven send amount.  `stellar_cost_pct` is the total cost as a percentage of\nthe send amount; `rpw_cost_pct` is the World Bank benchmark.",
+        "required": [
+          "send_amount_usd",
+          "stellar_cost_pct",
+          "rpw_cost_pct",
+          "stellar_cost_usd",
+          "rpw_cost_usd",
+          "savings_usd",
+          "savings_pct_points"
+        ],
+        "properties": {
+          "rpw_cost_pct": {
+            "type": "number",
+            "format": "double"
+          },
+          "rpw_cost_usd": {
+            "type": "number",
+            "format": "double"
+          },
+          "savings_pct_points": {
+            "type": "number",
+            "format": "double"
+          },
+          "savings_usd": {
+            "type": "number",
+            "format": "double",
+            "description": "Positive when Stellar is cheaper than the RPW benchmark."
+          },
+          "send_amount_usd": {
+            "type": "number",
+            "format": "double"
+          },
+          "stellar_cost_pct": {
+            "type": "number",
+            "format": "double"
+          },
+          "stellar_cost_usd": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "ScoreComponentDetail": {
+        "type": "object",
+        "required": [
+          "name",
+          "raw_metric",
+          "normalized_score",
+          "weight",
+          "weighted_score",
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "normalized_score": {
+            "type": "number",
+            "format": "double"
+          },
+          "raw_metric": {
+            "type": "number",
+            "format": "double"
+          },
+          "weight": {
+            "type": "number",
+            "format": "double"
+          },
+          "weighted_score": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "SearchCounts": {
+        "type": "object",
+        "required": [
+          "anchor",
+          "asset",
+          "corridor"
+        ],
+        "properties": {
+          "anchor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "asset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "corridor": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "SearchResponse": {
+        "type": "object",
+        "required": [
+          "query",
+          "results",
+          "counts"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/SearchCounts"
+          },
+          "query": {
+            "type": "string"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchResult"
+            }
+          }
+        }
+      },
+      "SearchResult": {
+        "type": "object",
+        "required": [
+          "type",
+          "id",
+          "title",
+          "subtitle",
+          "href",
+          "matched_field",
+          "score"
+        ],
+        "properties": {
+          "href": {
+            "type": "string",
+            "description": "Relative path of the frontend page for this result."
+          },
+          "id": {
+            "type": "string",
+            "description": "Anchor UUID, `CODE:ISSUER` for assets, or the corridor key."
+          },
+          "matched_field": {
+            "type": "string",
+            "description": "Which field matched (`name`, `home_domain`, `code`, ...)."
+          },
+          "score": {
+            "type": "number",
+            "format": "double",
+            "description": "Relevance in 0..=100; higher is better."
+          },
+          "subtitle": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/SearchResultType"
+          }
+        }
+      },
+      "SearchResultType": {
+        "type": "string",
+        "enum": [
+          "anchor",
+          "asset",
+          "corridor"
+        ]
+      },
+      "SeriesPoint": {
+        "type": "object",
+        "description": "One point of a bucketed series.",
+        "required": [
+          "bucket_start",
+          "total_transactions",
+          "successful_transactions",
+          "failed_transactions",
+          "volume_usd",
+          "liquidity_depth_usd"
+        ],
+        "properties": {
+          "avg_latency_ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Transaction-weighted mean settlement latency."
+          },
+          "bucket_start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Bucket start (RFC 3339, UTC)."
+          },
+          "failed_transactions": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "liquidity_depth_usd": {
+            "type": "number",
+            "format": "double",
+            "description": "Mean liquidity depth across the hours in the bucket."
+          },
+          "success_rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Percent, or `null` when the bucket had no transactions."
+          },
+          "successful_transactions": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_transactions": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "volume_usd": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "Severity": {
+        "type": "string",
+        "enum": [
+          "medium",
+          "high",
+          "critical"
+        ]
+      },
       "Signature": {
         "type": "object",
         "required": [
@@ -8284,6 +10481,52 @@
           },
           "transaction_id": {
             "type": "string"
+          }
+        }
+      },
+      "SlippageEstimate": {
+        "type": "object",
+        "description": "Slippage estimation for a payment path",
+        "required": [
+          "source_amount",
+          "horizon_destination_amount",
+          "simulated_destination_amount",
+          "price_impact_delta",
+          "relative_difference_pct",
+          "path_segments"
+        ],
+        "properties": {
+          "horizon_destination_amount": {
+            "type": "number",
+            "format": "double",
+            "description": "Horizon's destination amount"
+          },
+          "path_segments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Path segments used"
+          },
+          "price_impact_delta": {
+            "type": "number",
+            "format": "double",
+            "description": "Price impact delta (simulated - horizon)"
+          },
+          "relative_difference_pct": {
+            "type": "number",
+            "format": "double",
+            "description": "Relative difference as percentage"
+          },
+          "simulated_destination_amount": {
+            "type": "number",
+            "format": "double",
+            "description": "Simulated destination amount"
+          },
+          "source_amount": {
+            "type": "number",
+            "format": "double",
+            "description": "Source amount"
           }
         }
       },
@@ -8354,6 +10597,37 @@
           "volume",
           "health_score"
         ]
+      },
+      "StageLatencyStat": {
+        "type": "object",
+        "required": [
+          "stage",
+          "p50_ms",
+          "p95_ms",
+          "avg_ms",
+          "sample_count"
+        ],
+        "properties": {
+          "avg_ms": {
+            "type": "number",
+            "format": "double"
+          },
+          "p50_ms": {
+            "type": "number",
+            "format": "double"
+          },
+          "p95_ms": {
+            "type": "number",
+            "format": "double"
+          },
+          "sample_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "stage": {
+            "type": "string"
+          }
+        }
       },
       "StatusStat": {
         "type": "object",
@@ -8488,6 +10762,74 @@
           }
         }
       },
+      "TomlDiagnostic": {
+        "type": "object",
+        "description": "Individual validation diagnostic finding (#2818)",
+        "required": [
+          "field",
+          "severity",
+          "message",
+          "fix_hint"
+        ],
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "fix_hint": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "severity": {
+            "type": "string"
+          }
+        }
+      },
+      "TomlValidationReport": {
+        "type": "object",
+        "description": "Comprehensive SEP-1 validation report (#2818)",
+        "required": [
+          "is_valid",
+          "error_count",
+          "warning_count",
+          "info_count",
+          "diagnostics",
+          "checked_at",
+          "content_size_bytes"
+        ],
+        "properties": {
+          "checked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "content_size_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "diagnostics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TomlDiagnostic"
+            }
+          },
+          "error_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "info_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "is_valid": {
+            "type": "boolean"
+          },
+          "warning_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "TransactionResult": {
         "type": "object",
         "required": [
@@ -8500,6 +10842,63 @@
           },
           "status": {
             "type": "string"
+          }
+        }
+      },
+      "TrustlineCohortMatrix": {
+        "type": "object",
+        "description": "Weekly cohort retention matrix for one asset's trustlines.",
+        "required": [
+          "asset_code",
+          "asset_issuer",
+          "total_tracked_accounts",
+          "spam_accounts_excluded",
+          "cohorts"
+        ],
+        "properties": {
+          "asset_code": {
+            "type": "string"
+          },
+          "asset_issuer": {
+            "type": "string"
+          },
+          "cohorts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrustlineCohortRetention"
+            }
+          },
+          "spam_accounts_excluded": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_tracked_accounts": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "TrustlineCohortRetention": {
+        "type": "object",
+        "description": "Accounts that opened a trustline in `cohort_week`, and how many stayed.",
+        "required": [
+          "cohort_week",
+          "cohort_size",
+          "retention"
+        ],
+        "properties": {
+          "cohort_size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "cohort_week": {
+            "type": "string"
+          },
+          "retention": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CohortWeekRetention"
+            }
           }
         }
       },
@@ -8728,6 +11127,133 @@
           "volume_usd": 125000.5
         }
       },
+      "UsageByDay": {
+        "type": "object",
+        "required": [
+          "date",
+          "requests",
+          "errors"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "description": "`YYYY-MM-DD` (UTC)."
+          },
+          "errors": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "requests": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "UsageByRoute": {
+        "type": "object",
+        "required": [
+          "method",
+          "route",
+          "requests",
+          "errors",
+          "avg_latency_ms"
+        ],
+        "properties": {
+          "avg_latency_ms": {
+            "type": "number",
+            "format": "double"
+          },
+          "errors": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "method": {
+            "type": "string"
+          },
+          "requests": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "route": {
+            "type": "string"
+          }
+        }
+      },
+      "UsageByStatus": {
+        "type": "object",
+        "required": [
+          "status_code",
+          "requests"
+        ],
+        "properties": {
+          "requests": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status_code": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "UserPreferences": {
+        "type": "object",
+        "properties": {
+          "dashboard_layout": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DashboardWidget"
+            },
+            "description": "Dashboard widgets with visibility and order (max 50, unique ids)."
+          },
+          "default_window": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Default chart window: `24h`, `7d`, `30d` or `90d`."
+          },
+          "favorite_corridors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Pinned corridor keys (max 50)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UserPreferencesResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UserPreferences"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "updated_at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "`null` when the user has never saved preferences."
+              }
+            }
+          }
+        ]
+      },
+      "ValidateTomlRequest": {
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "string"
+          }
+        }
+      },
       "VerificationChecks": {
         "type": "object",
         "required": [
@@ -8815,6 +11341,23 @@
           "transaction"
         ],
         "properties": {
+          "client_domain_signature": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Wallet provider signature proving ownership of the `client_domain`\nvalue embedded in the challenge (#2797)."
+          },
+          "extra_signatures": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Additional co-signer signatures for multisig accounts (#2797).\nEach entry is a base64-encoded Ed25519 signature over `transaction`."
+          },
           "signature": {
             "type": [
               "string",
@@ -8991,6 +11534,16 @@
           }
         }
       },
+      "Window": {
+        "type": "string",
+        "description": "Window of history a request covers.",
+        "enum": [
+          "24h",
+          "7d",
+          "30d",
+          "90d"
+        ]
+      },
       "WithdrawInteractiveBody": {
         "allOf": [
           {},
@@ -9142,6 +11695,10 @@
     {
       "name": "Cost Calculator",
       "description": "Cross-border payment cost estimation and route comparison"
+    },
+    {
+      "name": "Search",
+      "description": "Unified search across anchors, assets and corridors"
     },
     {
       "name": "RPC",
