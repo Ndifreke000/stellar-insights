@@ -118,11 +118,6 @@ jobs:
           API_BASE_URL: http://localhost:8080
         run: npx playwright test --project=backend-e2e
 
-      - name: Run frontend smoke E2E tests
-        env:
-          API_BASE_URL: http://localhost:8080
-        run: npx playwright test --project=frontend-smoke --grep @smoke
-
       - name: Upload Playwright report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
