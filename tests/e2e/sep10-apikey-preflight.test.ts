@@ -11,14 +11,11 @@
  *      response carries API-key-scoped rate-limit headers, not the
  *      anonymous/IP-scoped ones an unauthenticated call would get)
  *
- * This backend's SEP-10 implementation (backend/src/auth/sep10_simple.rs) is
- * a simplified variant: the "transaction" is a base64-encoded JSON blob, not
- * real Stellar XDR, and the required signature is a raw Ed25519 signature
- * (optionally the SEP-53 `"Stellar Signed Message:\n" + message` digest —
- * see `verify_account_signature`) over the UTF-8 bytes of that base64
- * string, checked against the account's StrKey-decoded Ed25519 public key.
- * `Keypair.sign()` from @stellar/stellar-sdk produces exactly that raw
- * signature, so no XDR transaction-building is needed here.
+ * The challenge is a real SEP-10 transaction (base64 XDR envelope) signed
+ * by the server key (#2982). The client parses it with the returned
+ * network passphrase, adds its own signature and posts the signed envelope
+ * back; the backend checks the signer against the account (master key when
+ * the account doesn't exist on the network).
  *
  * The keypair only needs to be a syntactically valid testnet-network
  * account (`G...`, 56 chars) — this flow never checks it against Horizon or
@@ -31,7 +28,7 @@
  * configured — see .github/workflows/e2e-nightly.yml for how CI boots one.
  */
 import { test, expect, APIRequestContext } from "@playwright/test";
-import { Keypair } from "@stellar/stellar-sdk";
+import { Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
 
 /** Anonymous (per-IP) tier from `RateLimitConfig::default()` in backend/src/rate_limit.rs. */
 const ANONYMOUS_LIMIT_PER_MINUTE = "60";
@@ -62,15 +59,11 @@ async function signInWithSep10(request: APIRequestContext): Promise<string> {
   const challenge = (await challengeRes.json()) as ChallengeResponse;
   expect(challenge.transaction).toBeTruthy();
 
-  // Raw Ed25519 signature over the UTF-8 bytes of the challenge string, as
-  // `verify_account_signature` expects — see the module doc comment above.
-  // stellar-sdk >= 17 returns a Uint8Array, so wrap it before base64-encoding.
-  const signature = Buffer.from(
-    keypair.sign(Buffer.from(challenge.transaction, "utf-8"))
-  ).toString("base64");
+  const tx = TransactionBuilder.fromXDR(challenge.transaction, challenge.network_passphrase);
+  tx.sign(keypair);
 
   const verifyRes = await request.post("/api/sep10/verify", {
-    data: { transaction: challenge.transaction, signature },
+    data: { transaction: tx.toXDR() },
   });
   expect(verifyRes.ok(), `verification failed: ${await verifyRes.text()}`).toBeTruthy();
   const verification = (await verifyRes.json()) as VerificationResponse;
