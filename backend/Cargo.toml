@@ -134,7 +134,6 @@ aws-config = { version = "=1.13.3", optional = true, features = ["behavior-versi
 aws-sdk-s3 = { version = "=1.163.0", optional = true, default-features = false, features = ["rt-tokio"] }
 # Asset impersonation detection dependencies
 unicode-normalization = "0.1"
-unicode-segmentation = "1.11"
 
 
 
