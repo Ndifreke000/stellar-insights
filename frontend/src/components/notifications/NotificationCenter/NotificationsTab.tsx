@@ -270,6 +270,8 @@ const NotificationsTab = ({
                                     {PRIORITY_BADGES[notification.priority].label}
                                   </span>
                                   <button
+                                    type="button"
+                                    aria-label="Delete notification"
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       clearNotification(notification.id);

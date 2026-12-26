@@ -43,7 +43,7 @@ export const CorridorHealth: React.FC<CorridorHealthProps> = ({ corridors }) => 
 
                         <div className="flex items-end justify-between">
                             <div>
-                                <p className="text-[10px] uppercase tracking-widest text-muted-foreground/50 mb-1">Volume 24h</p>
+                                <p className="text-[10px] uppercase tracking-widest text-muted-foreground mb-1">Volume 24h</p>
                                 <div className="text-sm font-mono font-bold">
                                     {new Intl.NumberFormat('en-US', {
                                         style: 'currency',

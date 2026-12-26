@@ -26,11 +26,10 @@ use crate::cache::CacheManager;
 use crate::database::Database;
 use crate::error::{ApiError, ApiResult};
 use crate::rate_limit::{OuterRateLimitCharged, RateLimitError, RateLimiter};
+use crate::rpc::stellar::Asset;
 use crate::rpc::StellarRpcClient;
-use crate::services::amm_simulation::AmmPool;
-use crate::services::path_simulation::{
-    PathSimulationService, ORDER_BOOK_CACHE_PREFIX, ORDER_BOOK_TTL_SECONDS,
-};
+use crate::services::amm_simulation::PathSegment;
+use crate::services::path_simulation::PathSimulationService;
 use crate::services::price_feed::PriceFeedClient;
 
 /// Cache key for the corridor table the check scores against.
@@ -559,41 +558,107 @@ async fn run(
     // First evaluate with pure function
     let mut response = evaluate(&corridors, request, chrono::Utc::now().to_rfc3339());
 
-    // Then add slippage estimation if we have an amount and corridor
-    if let (Some(amount_usd), Some(ref corridor)) = (request.amount_usd, &response.corridor) {
-        // Get slippage estimation
-        if let Ok(slippage) = compute_slippage_estimate(
+    // Then add a slippage estimate when an amount is given and both assets
+    // can be resolved to on-ledger assets. Best-effort: any failure (unknown
+    // issuer, no Horizon path, RPC error) just leaves it out.
+    if let (Some(amount_usd), Some(_)) = (request.amount_usd, &response.corridor) {
+        match compute_slippage_estimate(
+            cache,
             rpc_client,
-            &corridor.source_asset,
-            &corridor.destination_asset,
+            price_feed,
+            &request.source_asset,
+            &request.destination_asset,
             amount_usd,
         )
         .await
         {
-            response.slippage_estimate = Some(slippage);
+            Ok(estimate) => response.slippage_estimate = estimate,
+            Err(e) => tracing::debug!("preflight slippage estimate unavailable: {e}"),
         }
     }
 
     Ok(response)
 }
 
-/// Compute slippage estimate for a corridor
+/// Parse `XLM` / `native` / `CODE:ISSUER` into a Horizon asset. A bare code
+/// other than XLM is ambiguous on Stellar, so it yields `None`.
+fn parse_ledger_asset(raw: &str) -> Option<Asset> {
+    let raw = raw.trim();
+    if raw.eq_ignore_ascii_case("xlm") || raw.eq_ignore_ascii_case("native") {
+        return Some(Asset {
+            asset_type: "native".to_string(),
+            asset_code: None,
+            asset_issuer: None,
+        });
+    }
+    let (code, issuer) = raw.split_once(':')?;
+    if code.is_empty() || code.len() > 12 || issuer.is_empty() {
+        return None;
+    }
+    let asset_type = if code.len() <= 4 {
+        "credit_alphanum4"
+    } else {
+        "credit_alphanum12"
+    };
+    Some(Asset {
+        asset_type: asset_type.to_string(),
+        asset_code: Some(code.to_string()),
+        asset_issuer: Some(issuer.to_string()),
+    })
+}
+
+/// Simulate the best Horizon strict-send path for `amount_usd` worth of the
+/// source asset through the live order books, and compare with what Horizon
+/// quotes. `Ok(None)` when the assets can't be resolved or no path exists.
 async fn compute_slippage_estimate(
+    cache: &Arc<CacheManager>,
     rpc_client: &Arc<StellarRpcClient>,
+    price_feed: &Arc<PriceFeedClient>,
     source_asset: &str,
     destination_asset: &str,
     amount_usd: f64,
-) -> ApiResult<SlippageEstimate> {
-    // This would fetch order books and simulate the path
-    // For now, return a placeholder
-    Ok(SlippageEstimate {
-        source_amount: amount_usd,
-        horizon_destination_amount: amount_usd * 0.99, // Placeholder
-        simulated_destination_amount: amount_usd * 0.985, // Placeholder with some slippage
-        price_impact_delta: -0.005 * amount_usd,
-        relative_difference_pct: -0.5, // Placeholder
-        path_segments: vec!["order_book:USDC:GA->XLM:GB".to_string()],
-    })
+) -> anyhow::Result<Option<SlippageEstimate>> {
+    let (Some(source), Some(destination)) = (
+        parse_ledger_asset(source_asset),
+        parse_ledger_asset(destination_asset),
+    ) else {
+        return Ok(None);
+    };
+
+    // Convert the USD amount into source-asset units.
+    let usd_rate = crate::api::cost_calculator::resolve_usd_rate(price_feed, source_asset)
+        .await
+        .map_err(|e| anyhow::anyhow!("no USD rate for {source_asset}: {e}"))?;
+    if usd_rate <= 0.0 || !usd_rate.is_finite() {
+        return Ok(None);
+    }
+    let source_amount = amount_usd / usd_rate;
+
+    let simulator = PathSimulationService::new(Arc::clone(rpc_client), Arc::clone(cache));
+    let Some(result) = simulator
+        .get_slippage_estimation(&source, &destination, source_amount)
+        .await?
+    else {
+        return Ok(None);
+    };
+
+    Ok(Some(SlippageEstimate {
+        source_amount: result.source_amount,
+        horizon_destination_amount: result.horizon_destination_amount,
+        simulated_destination_amount: result.simulated_destination_amount,
+        price_impact_delta: result.price_impact_delta,
+        relative_difference_pct: result.relative_difference_pct(),
+        path_segments: result
+            .segments
+            .iter()
+            .map(|segment| match segment {
+                PathSegment::OrderBook(book) => {
+                    format!("order_book:{}->{}", book.base, book.counter)
+                }
+                PathSegment::Amm(pool) => format!("amm:{}->{}", pool.token0, pool.token1),
+            })
+            .collect(),
+    }))
 }
 
 /// Check a corridor before paying (JSON body).
@@ -651,6 +716,7 @@ pub async fn preflight_get(
     ),
     tag = "Preflight"
 )]
+#[allow(clippy::result_large_err)] // axum Response is the handler error type
 pub async fn preflight_batch(
     State((_db, cache, rpc_client, price_feed)): State<PreflightState>,
     headers: HeaderMap,

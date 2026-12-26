@@ -110,7 +110,7 @@ struct CircuitState {
 }
 
 #[derive(Default)]
-struct CircuitBreakers {
+pub struct CircuitBreakers {
     inner: Mutex<HashMap<String, CircuitState>>,
 }
 

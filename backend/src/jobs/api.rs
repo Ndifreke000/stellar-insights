@@ -9,16 +9,15 @@
 use anyhow::Result;
 use axum::{
     extract::{Path, Query, State},
-    response::IntoResponse,
     Json,
 };
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::database::Database;
 use crate::jobs::config::{JobConfigResponse, ScheduleRunRequest, ScheduleRunResponse};
-use crate::jobs::persistence::{CatchUpPolicy, JobPersistence};
+use crate::jobs::persistence::JobPersistence;
 
 /// Job runs query parameters
 #[derive(Debug, Clone, Deserialize)]

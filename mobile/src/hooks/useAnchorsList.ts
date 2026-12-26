@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { apiClient } from '@services/api';
 import { CACHE_KEYS } from '@config/constants';
+import { useAppStore } from '@store/appStore';
+import type { StellarNetwork } from '@app-types/index';
 import {
   assertMockFallbackAllowed,
   NoDataAvailableError,
@@ -68,7 +70,10 @@ export interface UseAnchorsListReturn {
   refetch: () => Promise<void>;
 }
 
-export const ANCHORS_LIST_CACHE_KEY = CACHE_KEYS.ANCHORS;
+/** Cached list per network, so a testnet list is never shown on mainnet. */
+export function anchorsCacheKey(network: StellarNetwork): string {
+  return `${CACHE_KEYS.ANCHORS}:${network}`;
+}
 
 const MOCK_ANCHORS: AnchorListItem[] = [
   {
@@ -116,18 +121,18 @@ export function generateMockAnchorsList(): AnchorsListData {
   };
 }
 
-async function readCachedAnchors(): Promise<AnchorsListData | null> {
+async function readCachedAnchors(network: StellarNetwork): Promise<AnchorsListData | null> {
   try {
-    const cached = await AsyncStorage.getItem(ANCHORS_LIST_CACHE_KEY);
+    const cached = await AsyncStorage.getItem(anchorsCacheKey(network));
     return cached ? (JSON.parse(cached) as AnchorsListData) : null;
   } catch {
     return null;
   }
 }
 
-async function writeCachedAnchors(data: AnchorsListData): Promise<void> {
+async function writeCachedAnchors(network: StellarNetwork, data: AnchorsListData): Promise<void> {
   try {
-    await AsyncStorage.setItem(ANCHORS_LIST_CACHE_KEY, JSON.stringify(data));
+    await AsyncStorage.setItem(anchorsCacheKey(network), JSON.stringify(data));
   } catch {
     // Cache writes are best-effort for offline support.
   }
@@ -163,6 +168,7 @@ function applyFallbackResult(
 }
 
 export function useAnchorsList(): UseAnchorsListReturn {
+  const network = useAppStore(state => state.network);
   const [anchors, setAnchors] = useState<AnchorListItem[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -191,7 +197,7 @@ export function useAnchorsList(): UseAnchorsListReturn {
 
     try {
       if (offline) {
-        const cached = await readCachedAnchors();
+        const cached = await readCachedAnchors(network);
         if (cached) {
           setAnchors(cached.anchors);
           setTotal(cached.total);
@@ -216,10 +222,10 @@ export function useAnchorsList(): UseAnchorsListReturn {
         setAnchors(result.anchors);
         setTotal(result.total);
         setDataSource('live');
-        await writeCachedAnchors(result);
+        await writeCachedAnchors(network, result);
         return;
       } catch {
-        const cached = await readCachedAnchors();
+        const cached = await readCachedAnchors(network);
         if (cached) {
           applyFallbackResult(
             setAnchors,
@@ -251,7 +257,7 @@ export function useAnchorsList(): UseAnchorsListReturn {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [network]);
 
   useEffect(() => {
     void loadAnchorsList();

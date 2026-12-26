@@ -12,21 +12,18 @@ on:
       - 'v*'
 
 permissions:
-  id-token: write
   contents: read
-  attestations: write
 
 env:
   AWS_REGION: us-east-1
   ECR_REPOSITORY: payraider-backend
   K8S_OVERLAY: k8s/overlays/mainnet
   K8S_NAMESPACE: payraider-mainnet
-  # Pinned stellar-cli image for reproducible contract WASM builds.
-  # Bump the digest deliberately; the digest is what guarantees reproducibility.
-  # soroban-sdk >= 23 targets wasm32v1-none (stellar-cli >= 23 builds it by
-  # default); keep WASM_PATH in sync with scripts/deploy-contracts-*.sh.
-  # NOTE: the digest below is still a placeholder and must be pinned before use.
-  STELLAR_CLI_IMAGE: stellar/stellar-cli:23.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  # Pinned stellar-cli image for reproducible contract WASM builds. The digest
+  # is what guarantees reproducibility, so bump it deliberately (tag kept for
+  # readability). stellar-cli 30.1.0 matches soroban-sdk 30 and builds
+  # wasm32v1-none; keep WASM_PATH in sync with scripts/deploy-contracts-*.sh.
+  STELLAR_CLI_IMAGE: stellar/stellar-cli:30.1.0-rust1.100.1-slim-trixie@sha256:8e947e8a27276237861b3ab37194d8690549c5d2c7aac0e737c0753ec00550f4
   CONTRACT_NAME: payraider
   WASM_PATH: contracts/target/wasm32v1-none/release/payraider.wasm
 
@@ -44,6 +41,10 @@ jobs:
           fi
 
   build-contracts:
+    permissions:
+      contents: read
+      id-token: write      # attest-build-provenance (Sigstore)
+      attestations: write  # attest-build-provenance
     name: Reproducible Contract Build
     runs-on: ubuntu-latest
     steps:
@@ -51,13 +52,15 @@ jobs:
 
       - name: Build WASM in pinned stellar-cli image
         run: |
+          # The image runs as a non-root user; let it write target/ in the mount.
+          chmod -R a+rwX "${{ github.workspace }}/contracts"
           docker run --rm \
             -v "${{ github.workspace }}/contracts:/workspace" \
             -w /workspace \
             -e CARGO_INCREMENTAL=0 \
             -e SOURCE_DATE_EPOCH=0 \
             "${{ env.STELLAR_CLI_IMAGE }}" \
-            stellar contract build --manifest-path Cargo.toml --package "${{ env.CONTRACT_NAME }}"
+            contract build --manifest-path Cargo.toml --package "${{ env.CONTRACT_NAME }}"
 
       - name: Compute WASM hash
         id: wasm
@@ -100,6 +103,9 @@ jobs:
         run: bash scripts/pre-mainnet-checklist.sh
 
   deploy:
+    permissions:
+      contents: read
+      id-token: write  # AWS OIDC
     name: Build, Push & Deploy Mainnet
     needs: pre-mainnet-checklist
     runs-on: ubuntu-latest

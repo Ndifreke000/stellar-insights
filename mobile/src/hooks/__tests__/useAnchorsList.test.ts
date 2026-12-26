@@ -3,7 +3,7 @@ import NetInfo from '@react-native-community/netinfo';
 import { renderHook, waitFor, act } from '@testing-library/react-native';
 
 import {
-  ANCHORS_LIST_CACHE_KEY,
+  anchorsCacheKey,
   generateMockAnchorsList,
   normalizeAnchorsResponse,
   useAnchorsList,
@@ -62,7 +62,7 @@ describe('useAnchorsList', () => {
 
   it('falls back to cached data when API fails', async () => {
     const mockData = generateMockAnchorsList();
-    await AsyncStorage.setItem(ANCHORS_LIST_CACHE_KEY, JSON.stringify(mockData));
+    await AsyncStorage.setItem(anchorsCacheKey('testnet'), JSON.stringify(mockData));
     (apiClient.get as jest.Mock).mockRejectedValue(new Error('Network error'));
 
     const { result } = await renderHook(() => useAnchorsList());
@@ -125,7 +125,7 @@ describe('useAnchorsList', () => {
 
   it('uses offline cache when device is offline', async () => {
     const mockData = generateMockAnchorsList();
-    await AsyncStorage.setItem(ANCHORS_LIST_CACHE_KEY, JSON.stringify(mockData));
+    await AsyncStorage.setItem(anchorsCacheKey('testnet'), JSON.stringify(mockData));
     (NetInfo.fetch as jest.Mock).mockResolvedValue({
       isConnected: false,
       isInternetReachable: false,

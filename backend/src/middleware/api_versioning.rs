@@ -195,7 +195,7 @@ impl ApiVersionPolicy {
     #[must_use]
     pub fn new(config: VersioningConfig) -> Self {
         let mut sorted_routes = config.routes.clone();
-        sorted_routes.sort_by(|a, b| b.path_prefix.len().cmp(&a.path_prefix.len()));
+        sorted_routes.sort_by_key(|r| std::cmp::Reverse(r.path_prefix.len()));
         Self {
             config,
             sorted_routes,
@@ -209,7 +209,7 @@ impl ApiVersionPolicy {
             .retain(|existing| existing.path_prefix != entry.path_prefix);
         self.sorted_routes.push(entry.clone());
         self.sorted_routes
-            .sort_by(|a, b| b.path_prefix.len().cmp(&a.path_prefix.len()));
+            .sort_by_key(|r| std::cmp::Reverse(r.path_prefix.len()));
         self.config
             .routes
             .retain(|existing| existing.path_prefix != entry.path_prefix);

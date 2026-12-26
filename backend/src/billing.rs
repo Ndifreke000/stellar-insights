@@ -587,7 +587,7 @@ struct Records<T> {
     embedded: Embedded<T>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 struct Embedded<T> {
     records: Vec<T>,
 }

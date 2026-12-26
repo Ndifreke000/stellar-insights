@@ -1,19 +1,19 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import {
-  BarChart,
-  Bar,
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  CartesianGrid,
-  TooltipValueType,
-} from "recharts";
+import dynamic from "next/dynamic";
+import { SkeletonChart } from "@/components/ui/Skeleton";
 import type { Metric, AppError } from "@/lib/monitoring";
+
+// recharts loads as its own chunk (route-level code splitting).
+const ApiLatencyChart = dynamic(
+  () => import("@/components/charts/PerformanceCharts").then((m) => m.ApiLatencyChart),
+  { ssr: false, loading: () => <SkeletonChart height={220} /> },
+);
+const ErrorTimelineChart = dynamic(
+  () => import("@/components/charts/PerformanceCharts").then((m) => m.ErrorTimelineChart),
+  { ssr: false, loading: () => <SkeletonChart height={180} /> },
+);
 
 interface WebVitalSummary {
   name: string;
@@ -21,11 +21,6 @@ interface WebVitalSummary {
   rating: "good" | "needs-improvement" | "poor";
   threshold: { good: number; poor: number };
   unit: string;
-}
-
-interface ApiLatencyEntry {
-  endpoint: string;
-  latency: number;
 }
 
 // Web Vitals thresholds (ms or score)
@@ -157,15 +152,7 @@ export default function PerformancePage() {
           <p className="text-muted-foreground text-sm">No API calls tracked yet.</p>
         ) : (
           <div className="glass-card rounded-2xl p-6">
-            <ResponsiveContainer width="100%" height={220}>
-              <BarChart data={apiLatencies} layout="vertical" margin={{ left: 16, right: 16 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
-                <XAxis type="number" unit="ms" tick={{ fontSize: 11 }} />
-                <YAxis type="category" dataKey="endpoint" tick={{ fontSize: 11 }} width={140} />
-                <Tooltip formatter={(v?: TooltipValueType): [string, string] => [`${typeof v === 'number' ? v : Number(v ?? 0)}ms`, "Avg latency"]} />
-                <Bar dataKey="latency" fill="rgb(99,102,241)" radius={[0, 4, 4, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            <ApiLatencyChart data={apiLatencies} />
           </div>
         )}
       </section>
@@ -180,15 +167,7 @@ export default function PerformancePage() {
           <p className="text-muted-foreground text-sm">No errors recorded.</p>
         ) : (
           <div className="glass-card rounded-2xl p-6">
-            <ResponsiveContainer width="100%" height={180}>
-              <LineChart data={errorTimeline}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
-                <XAxis dataKey="time" tick={{ fontSize: 11 }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Line type="monotone" dataKey="count" stroke="rgb(239,68,68)" dot={false} strokeWidth={2} />
-              </LineChart>
-            </ResponsiveContainer>
+            <ErrorTimelineChart data={errorTimeline} />
           </div>
         )}
       </section>

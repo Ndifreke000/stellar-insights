@@ -12,7 +12,7 @@ async fn test_valid_signature_verification() {
     let path = "/api/v1/test";
     let query_params = BTreeMap::new();
     let body = b"test body";
-    let timestamp = 1692374400i64;
+    let timestamp = chrono::Utc::now().timestamp();
     let nonce = "test-nonce-123";
 
     let body_hash = RequestSigningService::body_hash(body);
@@ -41,7 +41,7 @@ async fn test_valid_signature_verification() {
         )
         .await;
 
-    assert!(result.is_ok());
+    assert!(result.is_ok_and(|v| v));
 }
 
 #[tokio::test]
@@ -53,7 +53,7 @@ async fn test_invalid_signature_rejected() {
     let path = "/api/v1/test";
     let query_params = BTreeMap::new();
     let body = b"test body";
-    let timestamp = 1692374400i64;
+    let timestamp = chrono::Utc::now().timestamp();
     let nonce = "test-nonce-123";
 
     let body_hash = RequestSigningService::body_hash(body);
@@ -97,7 +97,7 @@ async fn test_tampered_body_rejected() {
     let path = "/api/v1/test";
     let query_params = BTreeMap::new();
     let original_body = b"test body";
-    let timestamp = 1692374400i64;
+    let timestamp = chrono::Utc::now().timestamp();
     let nonce = "test-nonce-123";
 
     // Sign with original body
@@ -170,7 +170,8 @@ async fn test_expired_timestamp_rejected() {
         )
         .await;
 
-    assert!(result.is_ok_and(|v| !v));
+    // Outside the clock-skew window: rejected before the signature check.
+    assert!(result.is_err());
 }
 
 #[tokio::test]
@@ -185,7 +186,7 @@ async fn test_query_params_included_in_signature() {
     query_params.insert("key2".to_string(), "value2".to_string());
 
     let body = b"";
-    let timestamp = 1692374400i64;
+    let timestamp = chrono::Utc::now().timestamp();
     let nonce = "test-nonce-123";
 
     let body_hash = RequestSigningService::body_hash(body);
@@ -231,7 +232,7 @@ async fn test_method_mismatch_rejected() {
     let path = "/api/v1/test";
     let query_params = BTreeMap::new();
     let body = b"test body";
-    let timestamp = 1692374400i64;
+    let timestamp = chrono::Utc::now().timestamp();
     let nonce = "test-nonce-123";
 
     let body_hash = RequestSigningService::body_hash(body);

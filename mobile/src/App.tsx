@@ -17,7 +17,7 @@ import { OfflineCachingIndicator } from './components/OfflineCaching';
 import { OfflineBanner } from './components/OfflineBanner';
 import { SyncStatusBanner } from './components/SyncStatusBanner';
 
-import { NetworkProvider, getCurrentNetwork } from '@config/network';
+import { getCurrentNetwork } from '@config/network';
 
 const linking: LinkingOptions<RootStackParamList> = {
   prefixes: ['payraider://'],
@@ -38,8 +38,7 @@ const linking: LinkingOptions<RootStackParamList> = {
               CorridorDetail: 'corridors/:corridorId',
             },
           },
-          NetworkSwitchDialog: 'network-switch',
-          SearchFunctionality: 'search',
+          Search: 'search',
           Settings: 'settings',
         },
       },
@@ -133,22 +132,33 @@ function App(): React.JSX.Element {
     }
   }, [isOnline]);
 
+  // Cached queries belong to the network they were fetched from: drop them and
+  // refetch when the user switches between testnet and mainnet.
+  React.useEffect(
+    () =>
+      useAppStore.subscribe(
+        state => state.network,
+        () => {
+          queryClient.resetQueries().catch(() => undefined);
+        },
+      ),
+    [],
+  );
+
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <NetworkProvider>
-        <SafeAreaProvider>
-          <QueryClientProvider client={queryClient}>
-            <NavigationContainer linking={linking}>
-              <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-              <OfflineBanner />
-              <SyncStatusBanner />
-              <NetworkStatusIndicator />
-              <OfflineCachingIndicator showCacheSize={true} />
-              <RootNavigator />
-            </NavigationContainer>
-          </QueryClientProvider>
-        </SafeAreaProvider>
-      </NetworkProvider>
+      <SafeAreaProvider>
+        <QueryClientProvider client={queryClient}>
+          <NavigationContainer linking={linking}>
+            <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+            <OfflineBanner />
+            <SyncStatusBanner />
+            <NetworkStatusIndicator />
+            <OfflineCachingIndicator showCacheSize={true} />
+            <RootNavigator />
+          </NavigationContainer>
+        </QueryClientProvider>
+      </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }

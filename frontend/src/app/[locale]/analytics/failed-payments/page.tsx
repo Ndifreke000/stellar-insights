@@ -11,6 +11,7 @@ import {
   type FailedPaymentsAnalysis,
   type FailureCategoryBreakdown,
 } from "@/lib/analytics-api";
+import { ErrorState } from "@/components/ui/states";
 
 // ── Category colour map ──────────────────────────────────────────────────────
 const CATEGORY_COLORS: Record<string, string> = {
@@ -103,7 +104,9 @@ export default function FailedPaymentsPage() {
     );
   }
 
-  if (!data) return null;
+  if (!data) {
+    return <ErrorState title="Data unavailable" message="The analytics service did not return data." onRetry={() => void load()} />;
+  }
 
   return (
     <ErrorBoundary>

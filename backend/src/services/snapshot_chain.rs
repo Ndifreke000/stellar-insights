@@ -197,9 +197,20 @@ mod tests {
             verify_chain(&chain),
             Err(ChainError::BadBackLink { epoch: 5 })
         );
+        // Swapping epochs 2 and 5 breaks the back-link before the order check.
         let mut chain = sample();
         chain.swap(1, 2);
-        assert_eq!(verify_chain(&chain), Err(ChainError::OutOfOrder { epoch: 2 }));
+        assert_eq!(
+            verify_chain(&chain),
+            Err(ChainError::BadBackLink { epoch: 5 })
+        );
+        // A repeated (non-increasing) epoch is reported as out of order.
+        let chain = sample();
+        let repeated = vec![chain[1].clone(), chain[1].clone()];
+        assert_eq!(
+            verify_chain(&repeated),
+            Err(ChainError::OutOfOrder { epoch: 2 })
+        );
     }
 
     #[test]

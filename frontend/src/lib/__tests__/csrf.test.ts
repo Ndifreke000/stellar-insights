@@ -1,78 +1,64 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
-  getCsrfToken,
-  setCsrfToken,
-  clearCsrfToken,
-  withCsrf,
-  csrfFetch,
+  CSRF_COOKIE_NAME,
+  CSRF_HEADER_NAME,
+  generateCsrfToken,
+  getCsrfTokenFromCookie,
+  requireCsrfToken,
+  validateCsrfToken,
+  withCsrfHeaders,
+  withRequiredCsrfHeaders,
 } from '../csrf';
 
+function setCookie(value: string) {
+  document.cookie = `${CSRF_COOKIE_NAME}=${encodeURIComponent(value)}; path=/`;
+}
+
+function clearCookie() {
+  document.cookie = `${CSRF_COOKIE_NAME}=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT`;
+}
+
 describe('csrf helper', () => {
-  beforeEach(() => {
-    clearCsrfToken();
-    vi.restoreAllMocks();
+  beforeEach(clearCookie);
+  afterEach(clearCookie);
+
+  it('generates a 64-char hex token', async () => {
+    const token = await generateCsrfToken();
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect(await generateCsrfToken()).not.toBe(token);
   });
 
-  afterEach(() => {
-    clearCsrfToken();
+  it('reads the token from the double-submit cookie', () => {
+    expect(getCsrfTokenFromCookie()).toBeUndefined();
+    setCookie('abc 123');
+    expect(getCsrfTokenFromCookie()).toBe('abc 123');
   });
 
-  it('stores and retrieves a CSRF token', () => {
-    setCsrfToken('token-123');
-    expect(getCsrfToken()).toBe('token-123');
+  it('validates matching cookie and header tokens only', () => {
+    expect(validateCsrfToken('tok', 'tok')).toBe(true);
+    expect(validateCsrfToken('tok', 'other')).toBe(false);
+    expect(validateCsrfToken('tok', 'to')).toBe(false);
+    expect(validateCsrfToken(undefined, 'tok')).toBe(false);
+    expect(validateCsrfToken('tok', undefined)).toBe(false);
   });
 
-  it('clears the CSRF token', () => {
-    setCsrfToken('token-123');
-    clearCsrfToken();
-    expect(getCsrfToken()).toBeNull();
+  it('attaches the token header when the cookie is present', () => {
+    expect(withCsrfHeaders({ a: '1' })).toEqual({ a: '1' });
+    setCookie('tok');
+    expect(withCsrfHeaders({ a: '1' })).toEqual({ a: '1', [CSRF_HEADER_NAME]: 'tok' });
   });
 
-  it('rejects a mutation without a token', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    await expect(
-      csrfFetch('/api/v1/mutate', { method: 'POST', body: '{}' }),
-    ).rejects.toThrow(/CSRF token/i);
-    expect(fetchSpy).not.toHaveBeenCalled();
+  it('rejects a mutation without a token', () => {
+    expect(() => requireCsrfToken()).toThrow(/Missing CSRF token/);
+    expect(() => withRequiredCsrfHeaders()).toThrow(/Missing CSRF token/);
   });
 
-  it('attaches the CSRF token header to mutating requests', async () => {
-    setCsrfToken('token-abc');
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response('{}', { status: 200 }));
-
-    await csrfFetch('/api/v1/mutate', { method: 'POST', body: '{}' });
-
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    const [, init] = fetchSpy.mock.calls[0];
-    const headers = new Headers(init?.headers);
-    expect(headers.get('X-CSRF-Token')).toBe('token-abc');
-  });
-
-  it('does not require a token for safe GET requests', async () => {
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response('{}', { status: 200 }));
-
-    await csrfFetch('/api/v1/read', { method: 'GET' });
-
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it('withCsrf wraps a mutating call and injects the token', async () => {
-    setCsrfToken('token-xyz');
-    const fn = vi.fn().mockResolvedValue('ok');
-
-    const result = await withCsrf(fn);
-
-    expect(result).toBe('ok');
-    expect(fn).toHaveBeenCalledWith('token-xyz');
-  });
-
-  it('withCsrf rejects when no token is available', async () => {
-    const fn = vi.fn();
-    await expect(withCsrf(fn)).rejects.toThrow(/CSRF token/i);
-    expect(fn).not.toHaveBeenCalled();
+  it('requires and injects the token for mutations', () => {
+    setCookie('tok');
+    expect(requireCsrfToken()).toBe('tok');
+    expect(withRequiredCsrfHeaders({ 'Content-Type': 'application/json' })).toEqual({
+      'Content-Type': 'application/json',
+      [CSRF_HEADER_NAME]: 'tok',
+    });
   });
 });

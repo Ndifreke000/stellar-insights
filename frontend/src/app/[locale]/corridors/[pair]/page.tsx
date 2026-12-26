@@ -20,13 +20,6 @@ import { CorridorMetrics } from "@/lib/api/corridors";
 import { ObservedDataNotice } from "@/components/corridors/ObservedDataError";
 import { useCorridorDetail, useRealtimeCacheSync } from "@/lib/react-query/queries";
 import { logger } from "@/lib/logger";
-import {
-  SuccessRateChart,
-  LatencyDistributionChart,
-  LiquidityTrendChart,
-  VolumeTrendChart,
-  SlippageTrendChart,
-} from "@/components/corridor-charts";
 import { WebSocketStatus } from "@/components/WebSocketStatus";
 import { useRealtimeCorridors } from "@/hooks/useRealtimeCorridors";
 import { Link } from "@/i18n/navigation";
@@ -39,6 +32,30 @@ import { useCorridorRangeView } from "@/hooks/useCorridorRangeView";
 import { RANGE_LABEL } from "@/lib/time-series";
 import { CorridorInsightsPanel } from "@/components/corridors/CorridorInsightsPanel";
 import { insightWindowFor } from "@/lib/api/corridor-insights";
+import dynamic from "next/dynamic";
+import { SkeletonChart } from "@/components/ui/Skeleton";
+
+// recharts-based charts load as their own chunk (route-level code splitting).
+const SuccessRateChart = dynamic(
+  () => import("@/components/corridor-charts").then((m) => m.SuccessRateChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
+const LatencyDistributionChart = dynamic(
+  () => import("@/components/corridor-charts").then((m) => m.LatencyDistributionChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
+const LiquidityTrendChart = dynamic(
+  () => import("@/components/corridor-charts").then((m) => m.LiquidityTrendChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
+const VolumeTrendChart = dynamic(
+  () => import("@/components/corridor-charts").then((m) => m.VolumeTrendChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
+const SlippageTrendChart = dynamic(
+  () => import("@/components/corridor-charts").then((m) => m.SlippageTrendChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
 
 function CorridorDetailContent() {
   const params = useParams();

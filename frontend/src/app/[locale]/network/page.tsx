@@ -4,19 +4,13 @@ import React, { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Activity, Share2, Info } from 'lucide-react';
 import type { GraphData } from '@/components/charts/NetworkGraph';
+import { ErrorState, LoadingState } from '@/components/ui/states';
 
 // Lazy-load the force-graph canvas component — it pulls in react-force-graph-2d
 // and d3-force-3d which are large and require a browser environment.
 const NetworkGraph = dynamic(() => import('@/components/charts/NetworkGraph'), {
   ssr: false,
-  loading: () => (
-    <div className="w-full h-full glass rounded-3xl flex flex-col items-center justify-center gap-4">
-      <div className="w-12 h-12 border-4 border-accent/20 border-t-accent rounded-full animate-spin" />
-      <p className="text-sm font-bold uppercase tracking-widest text-muted-foreground animate-pulse">
-        Loading Graph Engine...
-      </p>
-    </div>
-  ),
+  loading: () => <LoadingState label="Loading graph engine…" className="h-full" />,
 });
 
 export default function NetworkPage() {
@@ -47,7 +41,7 @@ export default function NetworkPage() {
                 <div>
                     <div className="flex items-center gap-3 mb-2">
                         <div className="p-2 bg-accent/20 rounded-lg">
-                            <Share2 className="w-5 h-5 text-accent" />
+                            <Share2 className="w-5 h-5 text-accent" aria-hidden="true" />
                         </div>
                         <h1 className="text-4xl font-bold tracking-tighter">Network Topology</h1>
                     </div>
@@ -79,16 +73,9 @@ export default function NetworkPage() {
             {/* Main Content */}
             <div className="relative h-[calc(100vh-320px)] min-h-[500px]">
                 {loading ? (
-                    <div className="w-full h-full glass rounded-3xl flex flex-col items-center justify-center gap-4">
-                        <div className="w-12 h-12 border-4 border-accent/20 border-t-accent rounded-full animate-spin" />
-                        <p className="text-sm font-bold uppercase tracking-widest text-muted-foreground animate-pulse">Calculating Graph Layout...</p>
-                    </div>
+                    <LoadingState label="Calculating graph layout…" className="h-full" />
                 ) : error ? (
-                    <div className="w-full h-full glass rounded-3xl flex flex-col items-center justify-center gap-4 text-red-400">
-                        <Activity className="w-12 h-12" />
-                        <p className="font-bold uppercase tracking-widest">Telemetry Data Unavailable</p>
-                        <p className="text-sm text-muted-foreground">{error}</p>
-                    </div>
+                    <ErrorState title="Telemetry data unavailable" message={error} className="h-full" />
                 ) : data ? (
                     <NetworkGraph data={data} />
                 ) : null}

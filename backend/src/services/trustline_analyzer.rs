@@ -97,9 +97,9 @@ impl TrustlineAnalyzer {
 
             let (total_trustlines, effective_authorized, effective_unauthorized, total_supply) =
                 compute_trustline_totals(
-                    asset.accounts.authorized,
-                    asset.accounts.authorized_to_maintain_liabilities,
-                    asset.accounts.unauthorized,
+                    i64::from(asset.accounts.authorized),
+                    i64::from(asset.accounts.authorized_to_maintain_liabilities),
+                    i64::from(asset.accounts.unauthorized),
                     &asset.balances.authorized,
                     &asset.balances.authorized_to_maintain_liabilities,
                     &asset.balances.unauthorized,
@@ -438,8 +438,7 @@ impl TrustlineAnalyzer {
                     // Find latest event for this account <= week_end
                     let latest_ev = events
                         .iter()
-                        .filter(|e| &e.account_id == acct && e.recorded_at <= week_end)
-                        .last();
+                        .rfind(|e| &e.account_id == acct && e.recorded_at <= week_end);
 
                     if let Some(ev) = latest_ev {
                         if ev.event_type != "remove" && ev.balance > 0.0 {

@@ -19,7 +19,7 @@ export default function Home() {
   const steps = ["name", "check", "decide", "pay"] as const;
 
   return (
-    <main className="space-y-24 pb-20">
+    <div className="space-y-24 pb-20">
       {/* Hero Section - Data First */}
       <section aria-labelledby="hero-heading" className="relative pt-12">
         <div className="max-w-5xl">
@@ -157,10 +157,10 @@ export default function Home() {
             {t("footer.governance")}
           </Link>
         </div>
-        <p className="text-xs text-muted-foreground/50 font-mono">
+        <p className="text-xs text-muted-foreground font-mono">
           {t("footer.copyright")}
         </p>
       </footer>
-    </main>
+    </div>
   );
 }

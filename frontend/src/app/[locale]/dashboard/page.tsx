@@ -5,9 +5,7 @@ import { useTranslations, useLocale } from "next-intl";
 import * as Sentry from "@sentry/nextjs";
 import { MetricCard } from "@/components/dashboard/MetricCard";
 import { CorridorHealth } from "@/components/dashboard/CorridorHealth";
-import { LiquidityChart } from "@/components/dashboard/LiquidityChart";
 import { TopAssetsTable } from "@/components/dashboard/TopAssetsTable";
-import { SettlementSpeedChart } from "@/components/dashboard/SettlementSpeedChart";
 import { WebSocketStatus } from "@/components/WebSocketStatus";
 import { DataRefreshIndicator } from "@/components/DataRefreshIndicator";
 import { useRealtimeCorridors, type CorridorUpdate, type HealthAlert } from "@/hooks/useRealtimeCorridors";
@@ -32,6 +30,18 @@ import { LivePaymentsWidget } from "@/components/dashboard/widgets/LivePaymentsW
 import { AnomaliesWidget } from "@/components/dashboard/widgets/AnomaliesWidget";
 import { applyCorridorUpdate } from "@/lib/dashboard-realtime";
 import { useDashboardLayoutSync, type SyncStatus } from "@/hooks/useDashboardLayoutSync";
+import dynamic from "next/dynamic";
+import { ErrorState } from "@/components/ui/states";
+
+// recharts-based charts load as their own chunks (route-level code splitting).
+const LiquidityChart = dynamic(
+  () => import("@/components/dashboard/LiquidityChart").then((m) => m.LiquidityChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
+const SettlementSpeedChart = dynamic(
+  () => import("@/components/dashboard/SettlementSpeedChart").then((m) => m.SettlementSpeedChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
 
 const LAYOUT_STORAGE_KEY = "dashboard_widget_layout";
 
@@ -273,9 +283,7 @@ export default function DashboardPage() {
   if (error) {
     return (
       <div className="flex h-[80vh] items-center justify-center">
-        <div className="px-6 py-4 glass border-red-500/50 text-red-500 font-mono text-sm uppercase tracking-widest">
-          {t("error")}: {error}
-        </div>
+        <ErrorState title={t("error")} message={error} className="max-w-lg" />
       </div>
     );
   }

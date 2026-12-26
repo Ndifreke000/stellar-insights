@@ -105,7 +105,7 @@ async fn test_network_api_endpoints() {
 
     assert_eq!(response.status(), StatusCode::OK);
 
-    // Test switch network
+    // Runtime network switching was removed (#2993): the route answers 410.
     let request_body = r#"{"network": "testnet"}"#;
     let response = app
         .oneshot(
@@ -119,5 +119,5 @@ async fn test_network_api_endpoints() {
         .await
         .unwrap();
 
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::GONE);
 }

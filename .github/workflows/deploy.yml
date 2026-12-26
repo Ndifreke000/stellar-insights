@@ -17,7 +17,6 @@ on:
           - production
 
 permissions:
-  id-token: write
   contents: read
 
 env:
@@ -46,6 +45,9 @@ jobs:
           fi
 
   deploy:
+    permissions:
+      contents: read
+      id-token: write  # AWS OIDC
     name: Build & Deploy
     needs: config
     if: needs.config.outputs.aws == 'true'

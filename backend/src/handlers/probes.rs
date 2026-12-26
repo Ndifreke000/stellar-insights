@@ -80,7 +80,7 @@ pub async fn readyz(State(app_state): State<AppState>) -> (StatusCode, Json<Read
         .await;
     let ingestion_within_lag = freshness
         .lag_seconds
-        .map_or(true, |s| s <= freshness.max_lag_seconds);
+        .is_none_or(|s| s <= freshness.max_lag_seconds);
 
     let status = evaluate_readiness(DependencyChecks {
         database,

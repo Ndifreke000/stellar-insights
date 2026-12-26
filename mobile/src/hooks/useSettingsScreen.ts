@@ -15,12 +15,11 @@ export interface SettingsScreenState {
 
 export interface UseSettingsScreenResult extends SettingsScreenState {
   toggleTheme: () => void;
-  toggleNetwork: () => void;
   clearMessage: () => void;
 }
 
 export function useSettingsScreen(): UseSettingsScreenResult {
-  const { theme, network, isOnline, isSyncing, setTheme, setNetwork } = useAppStore();
+  const { theme, network, isOnline, isSyncing, setTheme } = useAppStore();
   const [pendingMessage, setPendingMessage] = React.useState<string | undefined>();
   const [error, setError] = React.useState<string | undefined>();
 
@@ -44,21 +43,6 @@ export function useSettingsScreen(): UseSettingsScreenResult {
     }
   }, [isOnline, setTheme, theme]);
 
-  const toggleNetwork = React.useCallback(() => {
-    try {
-      const nextNetwork: StellarNetwork = network === 'testnet' ? 'mainnet' : 'testnet';
-      setNetwork(nextNetwork);
-      setPendingMessage(
-        isOnline
-          ? `Network changed to ${nextNetwork}`
-          : `Network changed to ${nextNetwork} while offline`
-      );
-      setError(undefined);
-    } catch {
-      setError('Unable to update network setting');
-    }
-  }, [isOnline, network, setNetwork]);
-
   return {
     theme,
     network,
@@ -68,7 +52,6 @@ export function useSettingsScreen(): UseSettingsScreenResult {
     error,
     platformLabel,
     toggleTheme,
-    toggleNetwork,
     clearMessage,
   };
 }

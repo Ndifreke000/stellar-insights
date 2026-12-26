@@ -154,10 +154,8 @@ pub fn evaluate_short_window(
     // the first `max_payments` that fall inside the window.
     let mut recent: VecDeque<&PaymentOutcome> = VecDeque::new();
     for outcome in outcomes {
-        if outcome.age_minutes <= config.window_minutes {
-            if recent.len() < config.max_payments {
-                recent.push_back(outcome);
-            }
+        if outcome.age_minutes <= config.window_minutes && recent.len() < config.max_payments {
+            recent.push_back(outcome);
         }
     }
 
@@ -289,10 +287,11 @@ mod tests {
 
     #[test]
     fn small_sample_uses_lower_bound() {
-        // 19/20 recent successes: raw rate 0.95 would look healthy, but the
-        // Wilson lower bound (~0.76) is below the long rate minus threshold.
+        // 14/15 recent successes (below MIN_SAMPLE_SIZE): the raw rate 0.93
+        // would look healthy, but the Wilson lower bound (~0.70) is below the
+        // long rate (~0.98) minus the 0.20 threshold.
         let mut outcomes: Vec<_> = (0..40).map(|i| outcome(60 + i * 30, true)).collect();
-        for i in 0..20 {
+        for i in 0..15 {
             outcomes.insert(0, outcome(i, i != 0));
         }
         let eval = evaluate_short_window(&outcomes, &ShortWindowConfig::default());

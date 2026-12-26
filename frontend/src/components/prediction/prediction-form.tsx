@@ -304,7 +304,7 @@ const PredictionForm = () => {
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
         <div className="grid lg:grid-cols-2 gap-8">
           {/* Input Form */}
           <div>
@@ -546,7 +546,7 @@ const PredictionForm = () => {
             </AnimatePresence>
           </div>
         </div>
-      </main>
+      </div>
     </div>
   );
 };

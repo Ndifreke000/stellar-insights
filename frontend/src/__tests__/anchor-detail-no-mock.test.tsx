@@ -1,9 +1,8 @@
 import type { ReactNode } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, screen, fireEvent, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
 import { generateMockAnchorDetail } from "./fixtures/mockAnchorDetail";
-import * as anchorApi from "@/lib/api/anchor";
 
 const getAnchorDetail = vi.hoisted(() => vi.fn());
 
@@ -35,22 +34,26 @@ import AnchorDetailPage from "@/app/[locale]/anchors/[address]/page";
 
 const ADDRESS = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
 
-function renderPage() {
-  return renderWithProviders(<AnchorDetailPage params={Promise.resolve({ address: ADDRESS })} />);
+async function renderPage() {
+  // The page unwraps `params` with React's use(), so let it resolve inside act.
+  await act(async () => {
+    renderWithProviders(<AnchorDetailPage params={Promise.resolve({ address: ADDRESS })} />);
+  });
 }
 
 describe("anchor detail page (#3000)", () => {
   beforeEach(() => getAnchorDetail.mockReset());
 
-  it("API layer no longer exports a mock generator", () => {
-    expect((anchorApi as Record<string, unknown>).generateMockAnchorDetail).toBeUndefined();
+  it("API layer no longer exports a mock generator", async () => {
+    const anchorApi = await vi.importActual<Record<string, unknown>>("@/lib/api/anchor");
+    expect(anchorApi.generateMockAnchorDetail).toBeUndefined();
   });
 
   it("renders backend values on success", async () => {
     const detail = generateMockAnchorDetail(ADDRESS);
     detail.anchor.name = "Backend Anchor Ltd";
     getAnchorDetail.mockResolvedValue(detail);
-    renderPage();
+    await renderPage();
     expect(await screen.findByRole("heading", { name: "Backend Anchor Ltd" })).toBeTruthy();
     expect(screen.getByText("USDC")).toBeTruthy();
     expect(screen.queryByText("Simulated Anchor Inc.")).toBeNull();
@@ -58,7 +61,7 @@ describe("anchor detail page (#3000)", () => {
 
   it("renders the error state with a retry button on API failure", async () => {
     getAnchorDetail.mockRejectedValueOnce(new Error("500"));
-    renderPage();
+    await renderPage();
     expect(await screen.findByText("Error Loading Anchor")).toBeTruthy();
     expect(screen.queryByText("Simulated Anchor Inc.")).toBeNull();
 

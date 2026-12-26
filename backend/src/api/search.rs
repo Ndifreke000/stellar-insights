@@ -7,8 +7,6 @@
 //! substring matches, and ties are broken by a popularity signal (anchor
 //! reliability, asset holders, corridor volume).
 
-use std::collections::{HashMap, HashSet};
-
 use axum::{
     extract::{Query, State},
     routing::get,
@@ -301,12 +299,13 @@ async fn search_assets(
     let pattern = like_pattern(needle);
     let rows: Vec<(String, String, Option<String>, Option<String>, i64, bool)> = sqlx::query_as(
         r"
-        SELECT code, issuer, COALESCE(name, ''), COALESCE(home_domain, ''),
-               COALESCE(holders, 0), COALESCE(verified, 0)
-        FROM assets
-        WHERE LOWER(code) LIKE ?1 ESCAPE '\'
-           OR LOWER(issuer) LIKE ?1 ESCAPE '\'
-           OR LOWER(COALESCE(home_domain, '')) LIKE ?1 ESCAPE '\'
+        SELECT a.asset_code, a.asset_issuer, COALESCE(an.name, ''),
+               COALESCE(an.home_domain, ''), COALESCE(a.num_holders, 0), 0
+        FROM assets a
+        LEFT JOIN anchors an ON an.id = a.anchor_id
+        WHERE LOWER(a.asset_code) LIKE ?1 ESCAPE '\'
+           OR LOWER(a.asset_issuer) LIKE ?1 ESCAPE '\'
+           OR LOWER(COALESCE(an.home_domain, '')) LIKE ?1 ESCAPE '\'
         LIMIT ?2
         ",
     )
@@ -335,7 +334,7 @@ async fn search_assets(
             Some(SearchResult {
                 result_type: SearchResultType::Asset,
                 id: format!("{code}:{issuer}"),
-                title: code,
+                title: code.clone(),
                 subtitle: if domain.is_empty() {
                     shorten_account(&issuer)
                 } else {
@@ -360,10 +359,13 @@ async fn search_corridors(
     let pattern = like_pattern(needle);
     let rows: Vec<(String, String, String, f64)> = sqlx::query_as(
         r"
-        SELECT id, source_asset, destination_asset, COALESCE(volume_usd, 0)
-        FROM corridors
-        WHERE LOWER(source_asset) LIKE ?1 ESCAPE '\'
-           OR LOWER(destination_asset) LIKE ?1 ESCAPE '\'
+        SELECT corridor_key, MAX(asset_a_code), MAX(asset_b_code),
+               CAST(COALESCE(SUM(volume_usd), 0) AS REAL)
+        FROM corridor_metrics
+        WHERE LOWER(asset_a_code) LIKE ?1 ESCAPE '\'
+           OR LOWER(asset_b_code) LIKE ?1 ESCAPE '\'
+           OR LOWER(corridor_key) LIKE ?1 ESCAPE '\'
+        GROUP BY corridor_key
         LIMIT ?2
         ",
     )
@@ -421,8 +423,19 @@ pub async fn search_all(
     Ok(sort_and_truncate(results, limit))
 }
 
-/// `GET /api/search` handler.
-pub async fn search_handler(
+/// Search anchors, assets and corridors.
+#[utoipa::path(
+    get,
+    path = "/api/search",
+    params(SearchQuery),
+    responses(
+        (status = 200, description = "Ranked matches across entity types", body = SearchResponse),
+        (status = 400, description = "Query too short/long or unknown type"),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = "Search"
+)]
+pub async fn search(
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
 ) -> ApiResult<Json<SearchResponse>> {
@@ -430,9 +443,24 @@ pub async fn search_handler(
     let types = parse_types(query.types.as_deref())?;
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
 
-    let cache_key = keys::search(&needle, &format!("{types:?}"), limit);
+    let type_key: Vec<&str> = types
+        .iter()
+        .map(|t| match t {
+            SearchResultType::Anchor => "anchor",
+            SearchResultType::Asset => "asset",
+            SearchResultType::Corridor => "corridor",
+        })
+        .collect();
+    let cache_key = format!(
+        "{}:search:{}:{}:{}",
+        keys::active_network(),
+        type_key.join(","),
+        limit,
+        urlencoding::encode(&needle)
+    );
+    let pool = state.db.pool().clone();
     let results = cached_query(&state.cache, &cache_key, CACHE_TTL_SECS, || async {
-        search_all(&state.db, &needle, &types, limit).await
+        search_all(&pool, &needle, &types, limit).await
     })
     .await?;
 
@@ -452,9 +480,11 @@ pub async fn search_handler(
     }))
 }
 
-/// Router for the search API.
-pub fn router() -> Router<AppState> {
-    Router::new().route("/api/search", get(search_handler))
+/// Router for the search API (merged into the v1 router).
+pub fn routes(state: AppState) -> Router {
+    Router::new()
+        .route("/search", get(search))
+        .with_state(state)
 }
 
 #[cfg(test)]

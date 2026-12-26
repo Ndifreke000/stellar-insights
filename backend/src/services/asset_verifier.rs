@@ -11,11 +11,28 @@ use crate::models::asset_verification::{
     StellarTomlData, VerificationResult, VerificationStatus, VerifiedAsset,
 };
 use crate::services::asset_impersonation_detector::{
-    AssetImpersonationDetector, CanonicalIssuerAllowlist, EditDistance, HomoglyphDetector,
-    ImpersonationReport, ImpersonationReportType, RiskLevel,
+    AssetImpersonationDetector, ImpersonationReport, RiskLevel,
 };
 
 const STELLAR_EXPERT_API: &str = "https://api.stellar.expert/explorer/public";
+
+/// Build the `stellar.toml` URL for an issuer-controlled home domain, or `None`
+/// when the domain is not a plain hostname or points at a private, loopback or
+/// internal address. This stops an issuer from aiming the verifier at internal
+/// services (SSRF).
+fn public_stellar_toml_url(home_domain: &str) -> Option<String> {
+    let domain = home_domain.trim();
+    let valid = !domain.is_empty()
+        && domain.len() <= 253
+        && domain
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    if !valid {
+        return None;
+    }
+    let url = format!("https://{domain}/.well-known/stellar.toml");
+    crate::validation::transfer_server_is_public(&url).then_some(url)
+}
 const REQUEST_TIMEOUT_SECS: u64 = 10;
 const MAX_RETRIES: u32 = 3;
 const RETRY_DELAY_MS: u64 = 500;
@@ -464,7 +481,13 @@ impl AssetVerifier {
             }
         };
 
-        let toml_url = format!("https://{home_domain}/.well-known/stellar.toml");
+        let Some(toml_url) = public_stellar_toml_url(&home_domain) else {
+            warn!(
+                "Refusing non-public home domain for issuer {}",
+                asset_issuer
+            );
+            return Ok(SepSupport::default());
+        };
 
         for attempt in 1..=MAX_RETRIES {
             match self.http_client.get(&toml_url).send().await {
@@ -654,8 +677,12 @@ impl AssetVerifier {
             }
         };
 
-        // Fetch and parse stellar.toml
-        let toml_url = format!("https://{home_domain}/.well-known/stellar.toml");
+        // Fetch and parse stellar.toml. The home domain is set on-chain by the
+        // issuer, so only fetch it when it is a plain, public hostname (SSRF).
+        let Some(toml_url) = public_stellar_toml_url(&home_domain) else {
+            warn!("Refusing non-public home domain: {}", home_domain);
+            return (false, None);
+        };
 
         for attempt in 1..=MAX_RETRIES {
             match self.http_client.get(&toml_url).send().await {
@@ -794,12 +821,40 @@ pub struct VerificationWithImpersonation {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn stellar_toml_url_rejects_internal_and_malformed_domains() {
+        assert_eq!(
+            super::public_stellar_toml_url("anchor.example.com").as_deref(),
+            Some("https://anchor.example.com/.well-known/stellar.toml")
+        );
+        for bad in [
+            "127.0.0.1",
+            "localhost",
+            "10.0.0.5",
+            "metadata.internal",
+            "evil.com/x?",
+            "a@b.com",
+            "",
+        ] {
+            assert!(super::public_stellar_toml_url(bad).is_none(), "{bad}");
+        }
+    }
     use super::*;
+    use crate::services::asset_impersonation_detector::{
+        CanonicalIssuerAllowlist, EditDistance, HomoglyphDetector, ImpersonationReportType,
+    };
 
     #[test]
     fn test_impersonation_detector_creation() {
         let detector = AssetImpersonationDetector::new();
-        assert_eq!(detector.get_canonical_issuers().len(), 5);
+        // Built-in default: Circle's USDC issuer is canonical.
+        assert!(detector
+            .check_same_code_different_issuer(
+                "USDC",
+                "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN"
+            )
+            .is_none());
     }
 
     #[test]
@@ -814,8 +869,8 @@ mod tests {
     fn test_edit_distance_similarity() {
         let ed = EditDistance::new();
         assert_eq!(ed.similarity("USDC", "USDC"), 100);
-        assert!(ed.similarity("USDC", "USDc") >= 90);
-        assert!(ed.similarity("USDC", "USDE") >= 90);
+        assert_eq!(ed.similarity("USDC", "USDc"), 100);
+        assert_eq!(ed.similarity("USDC", "USDE"), 75);
     }
 
     #[test]

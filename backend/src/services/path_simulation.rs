@@ -3,17 +3,13 @@
 //! This module fetches order books and AMM pools for candidate paths, simulates
 //! execution, and compares results with Horizon's path finding to report slippage.
 
-use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::time::{self, Duration};
 
 use crate::cache::CacheManager;
 use crate::rpc::horizon::models::{HorizonPath, HorizonPathEntry};
 use crate::rpc::stellar::Asset;
 use crate::rpc::StellarRpcClient;
-use crate::services::amm_simulation::{
-    build_path, build_path as amm_build_path, AmmPool, PathSegment,
-};
+use crate::services::amm_simulation::{build_path as amm_build_path, AmmPool, PathSegment};
 
 /// Cache key prefix for order books
 pub const ORDER_BOOK_CACHE_PREFIX: &str = "order_book:";
@@ -269,6 +265,7 @@ pub fn hop_pairs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::amm_simulation::build_path;
 
     fn asset(code: &str) -> Asset {
         if code == "XLM" {

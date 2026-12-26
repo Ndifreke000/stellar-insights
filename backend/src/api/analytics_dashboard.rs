@@ -669,8 +669,6 @@ mod tests {
         assert_eq!(k.volume.previous, None);
     }
 
-    #[test]
-    fn k_anonymity_threshold_is_positive() {
-        assert!(K_ANONYMITY_THRESHOLD >= 2);
-    }
+    // Checked at compile time.
+    const _: () = assert!(K_ANONYMITY_THRESHOLD >= 2);
 }

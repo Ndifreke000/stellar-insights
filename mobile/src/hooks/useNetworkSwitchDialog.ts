@@ -1,6 +1,7 @@
 import React from 'react';
 import { Platform } from 'react-native';
 import { useAppStore } from '@store/appStore';
+import { switchNetwork } from '@config/network';
 import { StellarNetwork } from '@app-types/index';
 
 export interface DialogState {
@@ -14,7 +15,8 @@ export interface DialogState {
 export interface UseNetworkSwitchDialogResult extends DialogState {
   showDialog: () => void;
   hideDialog: () => void;
-  switchNetwork: (network: StellarNetwork) => Promise<void>;
+  /** Resolves `true` once the new network is active, `false` if it was refused or failed. */
+  switchNetwork: (network: StellarNetwork) => Promise<boolean>;
   resetError: () => void;
   canSwitch: boolean;
 }
@@ -24,7 +26,7 @@ export interface UseNetworkSwitchDialogResult extends DialogState {
  * Handles dialog visibility, network switching with validation and error handling
  */
 export function useNetworkSwitchDialog(): UseNetworkSwitchDialogResult {
-  const { network: currentNetwork, setNetwork, isOnline } = useAppStore();
+  const { network: currentNetwork, isOnline } = useAppStore();
   const [state, setState] = React.useState<DialogState>({
     isVisible: false,
     currentNetwork,
@@ -58,14 +60,14 @@ export function useNetworkSwitchDialog(): UseNetworkSwitchDialogResult {
     }));
   }, []);
 
-  const switchNetwork = React.useCallback(
-    async (targetNetwork: StellarNetwork) => {
+  const switchTo = React.useCallback(
+    async (targetNetwork: StellarNetwork): Promise<boolean> => {
       if (!canSwitch) {
         setState(prev => ({
           ...prev,
           error: isOnline ? 'Network switch in progress' : 'You are offline',
         }));
-        return;
+        return false;
       }
 
       if (targetNetwork === currentNetwork) {
@@ -73,7 +75,7 @@ export function useNetworkSwitchDialog(): UseNetworkSwitchDialogResult {
           ...prev,
           error: 'Already on this network',
         }));
-        return;
+        return false;
       }
 
       setState(prev => ({
@@ -84,11 +86,9 @@ export function useNetworkSwitchDialog(): UseNetworkSwitchDialogResult {
       }));
 
       try {
-        // Simulate network validation delay
-        await new Promise(resolve => setTimeout(resolve, 800));
-
-        // Update the store with new network
-        setNetwork(targetNetwork);
+        // Persist the choice and make it active (API base URL, SEP-10
+        // passphrase and cached queries all follow the app store).
+        await switchNetwork(targetNetwork);
 
         // Update local state
         setState(prev => ({
@@ -98,6 +98,7 @@ export function useNetworkSwitchDialog(): UseNetworkSwitchDialogResult {
           isVisible: false,
           error: undefined,
         }));
+        return true;
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Failed to switch network';
         setState(prev => ({
@@ -105,9 +106,10 @@ export function useNetworkSwitchDialog(): UseNetworkSwitchDialogResult {
           isLoading: false,
           error: message,
         }));
+        return false;
       }
     },
-    [canSwitch, currentNetwork, isOnline, setNetwork]
+    [canSwitch, currentNetwork, isOnline]
   );
 
   // Update current network when app store changes
@@ -122,7 +124,7 @@ export function useNetworkSwitchDialog(): UseNetworkSwitchDialogResult {
     ...state,
     showDialog,
     hideDialog,
-    switchNetwork,
+    switchNetwork: switchTo,
     resetError,
     canSwitch,
   };

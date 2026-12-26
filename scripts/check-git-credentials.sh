@@ -62,6 +62,11 @@ check_tracked() {
   hits="$(git grep -nE "${TOKEN_RE}|${URL_CRED_RE}" -- . \
             ":(exclude)scripts/check-git-credentials.sh" \
             ":(exclude)docs/operations/runbooks/credential-rotation.md" 2>/dev/null || true)"
+  # Known non-secrets, matched exactly. Keep this list tiny; each entry needs
+  # a reason.
+  #   backend/src/validation.rs — SSRF test fixture asserting that URLs with
+  #   userinfo are rejected; `user:pw` on example.com (RFC 2606) is a dummy.
+  hits="$(printf '%s\n' "${hits}" | grep -vE '^backend/src/validation\.rs:[0-9]+: +"https://user:pw@anchor\.example\.com",$' || true)"
 
   if [[ -n "${hits}" ]]; then
     echo "✗ Credentials found in tracked files:"

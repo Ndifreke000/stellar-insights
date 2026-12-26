@@ -5,7 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import { renderHook, waitFor } from '@testing-library/react-native';
 
-import { ANCHORS_LIST_CACHE_KEY, generateMockAnchorsList, useAnchorsList } from '@hooks/useAnchorsList';
+import { anchorsCacheKey, generateMockAnchorsList, useAnchorsList } from '@hooks/useAnchorsList';
 import { useCorridorsList } from '@hooks/useCorridorsList';
 import { useDashboardScreen } from '@hooks/useDashboardScreen';
 import { isMockFallbackAllowed } from '../../utils/mockFallback';
@@ -49,7 +49,7 @@ describe('mock fallback in release builds', () => {
   });
 
   it('anchors list still uses the cache, with a visible warning', async () => {
-    await AsyncStorage.setItem(ANCHORS_LIST_CACHE_KEY, JSON.stringify(generateMockAnchorsList()));
+    await AsyncStorage.setItem(anchorsCacheKey('testnet'), JSON.stringify(generateMockAnchorsList()));
     const { result } = await renderHook(() => useAnchorsList());
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.dataSource).toBe('cache');

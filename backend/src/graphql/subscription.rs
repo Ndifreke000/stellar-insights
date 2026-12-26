@@ -1,7 +1,6 @@
 use async_graphql::*;
-use futures::{Stream, StreamExt};
+use futures::Stream;
 use std::sync::Arc;
-use tokio::sync::broadcast;
 
 use super::types::*;
 use crate::websocket::{WsMessage, WsState};

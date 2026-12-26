@@ -41,7 +41,7 @@ export function QuestCard({ quest, completed }: QuestCardProps) {
                 </div>
               )}
               {!completed && (
-                <Lock className="h-4 w-4 text-muted-foreground/50" />
+                <Lock className="h-4 w-4 text-muted-foreground" />
               )}
             </div>
             <p className="mt-1 text-[11px] font-mono text-muted-foreground leading-relaxed">
@@ -51,7 +51,7 @@ export function QuestCard({ quest, completed }: QuestCardProps) {
               <span className="rounded-lg bg-accent/20 px-2 py-0.5 text-[10px] font-mono font-bold text-accent">
                 +{quest.xp} XP
               </span>
-              <span className="text-[9px] font-mono uppercase text-muted-foreground/70">
+              <span className="text-[9px] font-mono uppercase text-muted-foreground">
                 {quest.category}
               </span>
             </div>

@@ -326,7 +326,7 @@ fn pii_spans(input: &str) -> Vec<(usize, usize)> {
             while end < n && is_strkey_char(b[end]) {
                 end += 1;
             }
-            if end - i - 1 >= 50 {
+            if end - i > 50 {
                 spans.push((i, end));
                 i = end;
                 continue;
@@ -379,8 +379,12 @@ fn pii_spans(input: &str) -> Vec<(usize, usize)> {
             if !before_ok || !after_ok {
                 continue;
             }
-            // Find the value start: skip whitespace, one ':' or '=', optional quote.
+            // Find the value start: skip the key's closing quote (JSON),
+            // whitespace, one ':' or '=', optional quote.
             let mut j = after;
+            if j < n && lb[j] == b'"' {
+                j += 1;
+            }
             while j < n && (lb[j] == b' ' || lb[j] == b'\t') {
                 j += 1;
             }
@@ -520,7 +524,7 @@ mod tests {
     fn test_redact_pii_line_email() {
         let line = r#"{"msg":"login","email":"alice@example.com","ip":"10.0.0.1"}"#;
         let out = redact_pii_line(line);
-        assert!(out.contains("****@example.com"), "got: {out}");
+        assert!(out.contains("[REDACTED]@example.com"), "got: {out}");
         assert!(!out.contains("alice@"), "got: {out}");
     }
 

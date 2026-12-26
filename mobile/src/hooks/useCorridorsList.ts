@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { apiClient } from '@services/api';
 import { CACHE_KEYS } from '@config/constants';
+import { useAppStore } from '@store/appStore';
+import type { StellarNetwork } from '@app-types/index';
 import { CorridorDataSource, CorridorMetrics } from '@app-types/corridor';
 import {
   assertMockFallbackAllowed,
@@ -58,7 +60,10 @@ export interface UseCorridorsListReturn {
   refetch: () => Promise<void>;
 }
 
-export const CORRIDORS_LIST_CACHE_KEY = CACHE_KEYS.CORRIDORS;
+/** Cached list per network, so a testnet list is never shown on mainnet. */
+export function corridorsCacheKey(network: StellarNetwork): string {
+  return `${CACHE_KEYS.CORRIDORS}:${network}`;
+}
 
 const MOCK_CORRIDORS: CorridorMetrics[] = [
   {
@@ -127,18 +132,18 @@ export function generateMockCorridorsList(): CorridorsListData {
   };
 }
 
-async function readCachedCorridors(): Promise<CorridorsListData | null> {
+async function readCachedCorridors(network: StellarNetwork): Promise<CorridorsListData | null> {
   try {
-    const cached = await AsyncStorage.getItem(CORRIDORS_LIST_CACHE_KEY);
+    const cached = await AsyncStorage.getItem(corridorsCacheKey(network));
     return cached ? (JSON.parse(cached) as CorridorsListData) : null;
   } catch {
     return null;
   }
 }
 
-async function writeCachedCorridors(data: CorridorsListData): Promise<void> {
+async function writeCachedCorridors(network: StellarNetwork, data: CorridorsListData): Promise<void> {
   try {
-    await AsyncStorage.setItem(CORRIDORS_LIST_CACHE_KEY, JSON.stringify(data));
+    await AsyncStorage.setItem(corridorsCacheKey(network), JSON.stringify(data));
   } catch {
     // Cache writes are best-effort for offline support.
   }
@@ -174,6 +179,7 @@ function applyFallbackResult(
 }
 
 export function useCorridorsList(): UseCorridorsListReturn {
+  const network = useAppStore(state => state.network);
   const [corridors, setCorridors] = useState<CorridorMetrics[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -202,7 +208,7 @@ export function useCorridorsList(): UseCorridorsListReturn {
 
     try {
       if (offline) {
-        const cached = await readCachedCorridors();
+        const cached = await readCachedCorridors(network);
         if (cached) {
           setCorridors(cached.corridors);
           setTotal(cached.total);
@@ -227,10 +233,10 @@ export function useCorridorsList(): UseCorridorsListReturn {
         setCorridors(result.corridors);
         setTotal(result.total);
         setDataSource('live');
-        await writeCachedCorridors(result);
+        await writeCachedCorridors(network, result);
         return;
       } catch {
-        const cached = await readCachedCorridors();
+        const cached = await readCachedCorridors(network);
         if (cached) {
           applyFallbackResult(
             setCorridors,
@@ -262,7 +268,7 @@ export function useCorridorsList(): UseCorridorsListReturn {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [network]);
 
   useEffect(() => {
     void loadCorridorsList();
