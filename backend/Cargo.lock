@@ -3100,7 +3100,6 @@ dependencies = [
  "prost",
  "reqwest",
  "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]
@@ -3858,7 +3857,9 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "encoding_rs",
+ "futures-channel",
  "futures-core",
+ "futures-util",
  "h2",
  "http",
  "http-body",
