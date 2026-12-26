@@ -74,7 +74,7 @@ mod tests {
     fn brute_force_gaps(covered: &[LedgerRange], from: u64, to: u64) -> Vec<LedgerRange> {
         let set: BTreeSet<u64> = covered
             .iter()
-            .flat_map(|&(s, e)| if s <= e { s..=e } else { 1..=0 })
+            .flat_map(|&(s, e)| s..=e) // empty when s > e
             .collect();
         let mut gaps = Vec::new();
         let mut start: Option<u64> = None;

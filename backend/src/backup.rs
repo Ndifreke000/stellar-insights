@@ -862,8 +862,7 @@ impl BackupManager {
     pub fn spawn_restore_drill(self: Arc<Self>) -> JoinHandle<()> {
         tokio::spawn(async move {
             let lock = crate::distributed_lock::DistributedLock::shared().await;
-            let scratch_dir =
-                PathBuf::from(std::env::temp_dir()).join("stellar_insights_restore_drill");
+            let scratch_dir = std::env::temp_dir().join("stellar_insights_restore_drill");
 
             // Clean up any leftover scratch files from previous runs
             let _ = tokio::fs::remove_dir_all(&scratch_dir).await;

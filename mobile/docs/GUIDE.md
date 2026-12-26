@@ -32,7 +32,7 @@ React Native mobile application for PayRaider payment analytics.
 
 ## Prerequisites
 
-- Node.js 18+ (CI uses Node 22)
+- Node.js 22.19+ (`.nvmrc` at the repo root)
 - React Native CLI
 - Xcode (for iOS)
 - Android Studio (for Android)
@@ -140,6 +140,18 @@ The app supports runtime network switching between testnet and mainnet:
 2. Tap "Current Network"
 3. Select desired network
 4. App will clear cache and reconnect
+
+The choice is persisted (`@network_preference`) and restored at start-up.
+`useAppStore().network` is the single source of truth: the API client picks
+the base URL and `X-Stellar-Network` header from it per request, SEP-10 uses
+its passphrase, React Query caches are reset on change, and the corridor and
+anchor lists refetch and keep a separate offline cache per network.
+
+## Search
+
+The Search tab searches the corridors and anchors loaded from the API (same
+data, offline cache and fallbacks as the Corridors and Anchors tabs) and
+opens the matching detail screen. Deep link: `payraider://search`.
 
 ## Offline Mode
 

@@ -8,7 +8,6 @@
 //! request is rejected with 429 Too Many Requests.
 
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
 
 /// Cost unit configuration.
 /// A cost unit is an arbitrary measure - for example, 1 unit could represent

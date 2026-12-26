@@ -31,7 +31,7 @@ export const LiquidityChart: React.FC<LiquidityChartProps> = ({ data }) => {
           <h3 className="text-sm font-bold uppercase tracking-widest text-muted-foreground">
             Liquidity Depth // TVL
           </h3>
-          <p className="text-[10px] text-muted-foreground/50 font-mono uppercase mt-1">
+          <p className="text-[10px] text-muted-foreground font-mono uppercase mt-1">
             Stellar Asset Ecosystem
           </p>
         </div>

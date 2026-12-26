@@ -215,10 +215,12 @@ mod tests {
     use stellar_xdr::curr::{LedgerHeader, WriteXdr};
 
     fn header_xdr(version: u32) -> String {
-        let mut entry = LedgerHeaderHistoryEntry::default();
-        entry.header = LedgerHeader {
-            ledger_version: version,
-            ..LedgerHeader::default()
+        let entry = LedgerHeaderHistoryEntry {
+            header: LedgerHeader {
+                ledger_version: version,
+                ..LedgerHeader::default()
+            },
+            ..LedgerHeaderHistoryEntry::default()
         };
         entry.to_xdr_base64(Limits::none()).unwrap()
     }

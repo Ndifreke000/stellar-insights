@@ -81,7 +81,7 @@ permissions:
   id-token: write
 steps:
   - uses: actions/setup-node@v4
-    with: { node-version: 20, registry-url: https://registry.npmjs.org }
+    with: { node-version-file: .nvmrc, registry-url: https://registry.npmjs.org }
   - run: npm ci && npm run build
     working-directory: sdk/typescript
   - run: npx @cyclonedx/cyclonedx-npm --output-file sbom.cdx.json

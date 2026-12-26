@@ -3,13 +3,19 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Waves, Droplets, Activity, AlertCircle } from "lucide-react";
 import { MetricCard } from "@/components/dashboard/MetricCard";
-import { LiquidityChart } from "@/components/charts/LiquidityChart";
 import { Badge } from "@/components/ui/badge";
 import { SkeletonChart, SkeletonCard } from "@/components/ui/Skeleton";
 import {
   fetchObservedLiquidity,
   type ObservedLiquidity,
 } from "@/lib/liquidity-pool-api";
+import dynamic from "next/dynamic";
+
+// recharts-based charts load as their own chunks (route-level code splitting).
+const LiquidityChart = dynamic(
+  () => import("@/components/charts/LiquidityChart").then((m) => m.LiquidityChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
 
 const formatCurrency = (value: number) =>
   new Intl.NumberFormat("en-US", {
@@ -127,7 +133,7 @@ export default function LiquidityPage() {
         </div>
         {empty || points.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 text-center">
-            <Droplets className="w-12 h-12 text-muted-foreground/30 mb-4" />
+            <Droplets className="w-12 h-12 text-muted-foreground mb-4" />
             <p className="text-sm font-mono text-muted-foreground uppercase tracking-widest">
               {empty
                 ? "No liquidity pools observed"

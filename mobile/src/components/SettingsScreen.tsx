@@ -1,6 +1,7 @@
 import React from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSettingsScreen } from '@hooks/useSettingsScreen';
+import { NetworkSwitchDialog } from '@components/NetworkSwitchDialog';
 
 export const SettingsScreen: React.FC = () => {
   const {
@@ -12,9 +13,9 @@ export const SettingsScreen: React.FC = () => {
     error,
     platformLabel,
     toggleTheme,
-    toggleNetwork,
     clearMessage,
   } = useSettingsScreen();
+  const [networkDialogVisible, setNetworkDialogVisible] = React.useState(false);
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content} accessibilityLabel="Settings screen">
@@ -54,7 +55,7 @@ export const SettingsScreen: React.FC = () => {
 
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Network</Text>
-        <Pressable style={styles.option} onPress={toggleNetwork} accessibilityRole="button" accessibilityLabel={`Toggle Stellar network. Current network is ${network}`}>
+        <Pressable style={styles.option} onPress={() => setNetworkDialogVisible(true)} accessibilityRole="button" accessibilityLabel={`Switch Stellar network. Current network is ${network}`}>
           <View>
             <Text style={styles.optionLabel}>Current Network</Text>
             <Text style={styles.optionDescription}>Switch between testnet and mainnet</Text>
@@ -80,6 +81,10 @@ export const SettingsScreen: React.FC = () => {
           <Text style={styles.optionValue}>{platformLabel}</Text>
         </View>
       </View>
+      <NetworkSwitchDialog
+        visible={networkDialogVisible}
+        onDismiss={() => setNetworkDialogVisible(false)}
+      />
     </ScrollView>
   );
 };

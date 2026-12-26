@@ -412,7 +412,7 @@ issuer = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
 status = "live"
 "#;
     let report = validate_sep1_content(valid_toml);
-    assert!(report.is_valid);
+    assert!(report.is_valid, "{:?}", report.diagnostics);
     assert_eq!(report.error_count, 0);
 
     // 2. Invalid public key in currency issuer

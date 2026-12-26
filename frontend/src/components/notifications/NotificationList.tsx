@@ -141,6 +141,7 @@ export const NotificationItem: React.FC<NotificationItemProps> = ({
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button 
+                  aria-label="Notification actions"
                   variant="ghost" 
                   size="sm" 
                   onClick={(e) => e.stopPropagation()}

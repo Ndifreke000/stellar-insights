@@ -225,8 +225,74 @@ pub fn verify_routes(pool: SqlitePool) -> Router {
 pub fn verify_routes_with_state(state: SnapshotVerifyState) -> Router {
     Router::new()
         .route("/{id}", get(get_snapshot_data))
+        .route("/chain/verify", get(verify_snapshot_chain))
         .route("/{id}/verify", get(verify_snapshot))
         .with_state(state)
+}
+
+/// Most epochs one chain verification reads from the contract. Each epoch is
+/// one RPC call, so this bounds the work a public request can trigger.
+const MAX_CHAIN_VERIFY_EPOCHS: usize = 500;
+
+/// Result of verifying the on-chain snapshot hash chain.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ChainVerificationReport {
+    /// `true` when every link from genesis to the on-chain head recomputes.
+    pub verified: bool,
+    /// Number of epochs checked (only when verified).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub epochs_checked: Option<usize>,
+    /// Why verification failed, if it did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Verify the contract's whole snapshot hash chain (#2782).
+///
+/// GET /api/v1/snapshots/chain/verify
+///
+/// Walks back from the contract's chain head to genesis and recomputes every
+/// `chain_hash`, so any rewritten past epoch is detected.
+#[utoipa::path(
+    get,
+    path = "/api/v1/snapshots/chain/verify",
+    responses(
+        (status = 200, description = "Chain verification result", body = ChainVerificationReport),
+        (status = 503, description = "Contract not configured or RPC unavailable")
+    ),
+    tag = "Snapshots"
+)]
+pub async fn verify_snapshot_chain(
+    State(state): State<SnapshotVerifyState>,
+) -> Result<Json<ChainVerificationReport>, ApiError> {
+    let contract = state.contract.as_ref().ok_or_else(|| {
+        ApiError::service_unavailable("CHAIN_UNAVAILABLE", "Snapshot contract is not configured")
+    })?;
+    let verdict = contract
+        .verify_chain_history(MAX_CHAIN_VERIFY_EPOCHS)
+        .await
+        .map_err(|e| {
+            warn!("Snapshot chain verification could not read the contract: {e}");
+            ApiError::service_unavailable(
+                "CHAIN_UNAVAILABLE",
+                "Could not read the snapshot contract",
+            )
+        })?;
+    Ok(Json(match verdict {
+        Ok(n) => ChainVerificationReport {
+            verified: true,
+            epochs_checked: Some(n),
+            error: None,
+        },
+        Err(e) => {
+            warn!("Snapshot chain verification failed: {e}");
+            ChainVerificationReport {
+                verified: false,
+                epochs_checked: None,
+                error: Some(e.to_string()),
+            }
+        }
+    }))
 }
 
 async fn find_snapshot(pool: &SqlitePool, raw_id: &str) -> Result<StoredSnapshot, ApiError> {

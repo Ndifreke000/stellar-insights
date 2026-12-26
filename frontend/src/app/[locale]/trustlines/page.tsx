@@ -10,7 +10,6 @@ import {
   ChevronRight,
   BadgeCheck,
 } from "lucide-react";
-import { TrustlineGrowthChart } from "@/components/charts/TrustlineGrowthChart";
 import {
   TrustlineStat,
   TrustlineSnapshot,
@@ -22,6 +21,15 @@ import {
   fetchTrustlineCohorts,
 } from "@/lib/trustline-api";
 import { logger } from "@/lib/logger";
+import dynamic from "next/dynamic";
+import { SkeletonChart } from "@/components/ui/Skeleton";
+import { LoadingState } from "@/components/ui/states";
+
+// recharts-based charts load as their own chunks (route-level code splitting).
+const TrustlineGrowthChart = dynamic(
+  () => import("@/components/charts/TrustlineGrowthChart").then((m) => m.TrustlineGrowthChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
 
 export default function TrustlinesPage() {
   const [stats, setStats] = useState<TrustlineMetrics | null>(null);
@@ -85,12 +93,7 @@ export default function TrustlinesPage() {
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 border-4 border-accent/20 border-t-accent rounded-full animate-spin glow-accent" />
-          <p className="text-sm font-mono text-muted-foreground uppercase tracking-widest">
-            Syncing Ledger States...
-          </p>
-        </div>
+        <LoadingState label="Syncing ledger states…" className="max-w-md" />
       </div>
     );
   }
@@ -230,7 +233,7 @@ export default function TrustlinesPage() {
                       </div>
                     </div>
                     <ChevronRight
-                      className={`w-4 h-4 ${isSelected ? "text-accent" : "text-muted-foreground/30"}`}
+                      className={`w-4 h-4 ${isSelected ? "text-accent" : "text-muted-foreground"}`}
                     />
                   </div>
                 </button>
@@ -350,7 +353,7 @@ export default function TrustlinesPage() {
                               const ret = c.retention.find((r) => r.week_number === wk);
                               if (!ret) {
                                 return (
-                                  <td key={wk} className="py-2.5 text-center text-muted-foreground/40">
+                                  <td key={wk} className="py-2.5 text-center text-muted-foreground">
                                     -
                                   </td>
                                 );
@@ -377,7 +380,7 @@ export default function TrustlinesPage() {
             </>
           ) : (
             <div className="glass-card rounded-2xl p-6 border border-border/50 flex flex-col items-center justify-center h-full">
-              <Users className="w-12 h-12 text-muted-foreground/30 mb-4" />
+              <Users className="w-12 h-12 text-muted-foreground mb-4" />
               <p className="text-sm font-mono text-muted-foreground uppercase tracking-widest text-center">
                 Select an asset from the leaderboard
                 <br />

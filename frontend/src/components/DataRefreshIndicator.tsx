@@ -47,6 +47,8 @@ export function DataRefreshIndicator({
   return (
     <div
       className={`flex items-center gap-2 flex-wrap ${className}`}
+      role="status"
+      aria-live="polite"
       aria-label="Data refresh status"
     >
       {/* ── Last updated badge ─────────────────────────────────── */}

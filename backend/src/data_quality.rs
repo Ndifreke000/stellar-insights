@@ -56,6 +56,12 @@ pub struct DataQualityService {
     expectations: Vec<Box<dyn DataExpectation>>,
 }
 
+impl Default for DataQualityService {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DataQualityService {
     pub fn new() -> Self {
         Self {

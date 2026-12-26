@@ -76,7 +76,7 @@ const CorridorPairCell = memo(function CorridorPairCell({
         {sourceAsset} <span className="text-muted-foreground mx-0.5">→</span>{" "}
         {destinationAsset}
       </Link>
-      <div className="text-[10px] font-mono text-muted-foreground/70 truncate">
+      <div className="text-[10px] font-mono text-muted-foreground truncate">
         {id}
       </div>
     </div>

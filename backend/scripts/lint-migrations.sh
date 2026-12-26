@@ -28,8 +28,19 @@ WARNINGS=0
 echo "Checking migrations for safety issues..."
 echo ""
 
+# Applied migrations cannot be edited (sqlx verifies checksums), so these
+# SQLite table rebuilds (create _new, copy, DROP, RENAME) predate the marker
+# rule and are exempt.
+LEGACY_EXEMPT=" 044_fix_snapshots_id_type.sql 056_idempotent_contract_events.sql "
+
 for file in $MIGRATION_FILES; do
     filename=$(basename "$file")
+
+    # Down migrations are rollbacks: undoing an additive change is destructive
+    # by definition.
+    if [[ "$filename" == *.down.sql ]] || [[ "$LEGACY_EXEMPT" == *" $filename "* ]]; then
+        continue
+    fi
     
     # Check for destructive statements without contract-phase marker
     if grep -qiE "^\s*(DROP\s+(TABLE|COLUMN|INDEX|CONSTRAINT)|ALTER\s+TABLE\s+.*\bDROP\s+(COLUMN|CONSTRAINT)|RENAME\s+COLUMN)" "$file"; then

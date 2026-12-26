@@ -2,10 +2,17 @@
 
 import { useState, useMemo } from "react";
 import { IssuedAssetsTable } from "./IssuedAssetsTable";
-import { AssetDistributionChart } from "./AssetDistributionChart";
 import { AssetDetailModal } from "./AssetDetailModal";
 import { Download, Filter, ArrowUpDown } from "lucide-react";
 import { IssuedAsset } from "@/lib/api/types";
+import dynamic from "next/dynamic";
+import { SkeletonChart } from "@/components/ui/Skeleton";
+
+// recharts-based charts load as their own chunk (route-level code splitting).
+const AssetDistributionChart = dynamic(
+  () => import("./AssetDistributionChart").then((m) => m.AssetDistributionChart),
+  { ssr: false, loading: () => <SkeletonChart height={300} /> },
+);
 
 interface AssetPortfolioProps {
   assets: IssuedAsset[];

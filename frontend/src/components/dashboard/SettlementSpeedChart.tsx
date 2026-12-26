@@ -34,7 +34,7 @@ export const SettlementSpeedChart: React.FC<SettlementSpeedChartProps> = ({
           <h3 className="text-sm font-bold uppercase tracking-widest text-muted-foreground">
             Speed Distributions // Finality
           </h3>
-          <p className="text-[10px] text-muted-foreground/50 font-mono uppercase mt-1">
+          <p className="text-[10px] text-muted-foreground font-mono uppercase mt-1">
             Network Latency (24h)
           </p>
         </div>

@@ -95,7 +95,7 @@ Two resource templates let a client attach an entity as context:
 
 ## Run it
 
-Requires Node.js 20 or newer. The SDK is linked from this repository, so build
+Requires Node.js 22 or newer. The SDK is linked from this repository, so build
 it first:
 
 ```bash

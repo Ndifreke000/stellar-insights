@@ -282,7 +282,7 @@ mod tests {
         let mut rounds = 0u64;
         while cursor < head {
             rounds += 1;
-            if rounds % 25 == 0 {
+            if rounds.is_multiple_of(25) {
                 c.observe(FetchOutcome::Congested);
                 continue;
             }

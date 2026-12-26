@@ -171,6 +171,8 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({ isOpen, 
                 )}
               </div>
               <button
+                type="button"
+                aria-label="Close notification center"
                 onClick={onClose}
                 className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors"
               >

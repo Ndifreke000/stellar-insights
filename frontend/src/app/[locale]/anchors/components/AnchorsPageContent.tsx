@@ -14,8 +14,15 @@ import {
 } from "./helpers";
 import { SkeletonTable } from "@/components/ui/Skeleton";
 import useAnchorPage from "./useAnchorPage";
-import AnchorList from "./AnchorTable";
-import AnchorCards from "./AnchorCards";
+import dynamic from "next/dynamic";
+
+// Both views embed recharts sparklines: load them as separate chunks.
+const AnchorList = dynamic(() => import("./AnchorTable"), {
+  loading: () => <SkeletonTable rows={5} />,
+});
+const AnchorCards = dynamic(() => import("./AnchorCards"), {
+  loading: () => <SkeletonTable rows={5} />,
+});
 
 
 const AnchorsPageContent = () => {

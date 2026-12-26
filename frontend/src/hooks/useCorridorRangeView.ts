@@ -18,7 +18,7 @@ const DEFAULTS = { range: "30d", compare: false };
 
 const pct = (n: number) => `${n.toFixed(1)}%`;
 const usd = (n: number) =>
-  new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 }).format(n);
+  new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", notation: "compact", minimumFractionDigits: 0, maximumFractionDigits: 1 }).format(n);
 const bps = (n: number) => `${n.toFixed(1)} bps`;
 
 /**

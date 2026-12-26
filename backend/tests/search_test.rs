@@ -76,6 +76,9 @@ async fn get(app: &Router, uri: &str) -> (StatusCode, Value) {
         .unwrap();
     let status = resp.status();
     let body = to_bytes(resp.into_body(), 1 << 20).await.unwrap();
+    if status.is_server_error() {
+        eprintln!("{uri}: {}", String::from_utf8_lossy(&body));
+    }
     (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 

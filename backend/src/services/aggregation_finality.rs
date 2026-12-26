@@ -357,12 +357,17 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        for stmt in include_str!("../../migrations/054_create_aggregation_finality.sql")
-            .split(';')
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.lines().all(|l| l.trim_start().starts_with("--")))
-        {
-            sqlx::query(stmt).execute(&pool).await.unwrap();
+        // Drop comment lines first: they may contain ';'.
+        let sql: String = include_str!("../../migrations/054_create_aggregation_finality.sql")
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("--"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for stmt in sql.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            sqlx::query(sqlx::AssertSqlSafe(stmt.to_owned()))
+                .execute(&pool)
+                .await
+                .unwrap();
         }
         pool
     }

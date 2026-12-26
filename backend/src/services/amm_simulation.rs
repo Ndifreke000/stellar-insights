@@ -3,8 +3,6 @@
 //! This module provides constant-product AMM (Uniswap v2 style) and order-book
 //! walk simulation to estimate path slippage for a given payment amount.
 
-use std::collections::HashMap;
-
 use crate::rpc::horizon::models::{OrderBook, OrderBookEntry};
 use crate::rpc::stellar::Asset;
 
@@ -381,16 +379,17 @@ mod tests {
             fee_bp: 30,
         };
 
-        // Small trade should have minimal price impact
+        // Small trade: impact is essentially just the 0.3% pool fee.
         let impact = pool.calculate_price_impact(100.0, true);
         assert!(
-            impact < 0.001,
+            (0.003..0.0031).contains(&impact),
             "Small trade impact should be low: {}",
             impact
         );
 
         // Large trade should have higher price impact
-        let impact_large = pool.calculate_price_impact(10000.0, true);
+        // 10% of the reserve: constant-product slippage dominates the fee.
+        let impact_large = pool.calculate_price_impact(100_000_000_000.0, true);
         assert!(
             impact_large > impact,
             "Large trade should have higher impact"
@@ -410,10 +409,16 @@ mod tests {
                     amount: "100.0".to_string(),
                 },
             ],
-            asks: vec![OrderBookEntry {
-                price: "101.0".to_string(),
-                amount: "30.0".to_string(),
-            }],
+            asks: vec![
+                OrderBookEntry {
+                    price: "101.0".to_string(),
+                    amount: "30.0".to_string(),
+                },
+                OrderBookEntry {
+                    price: "102.0".to_string(),
+                    amount: "100.0".to_string(),
+                },
+            ],
             base: Asset {
                 asset_type: "native".to_string(),
                 asset_code: None,
@@ -428,7 +433,7 @@ mod tests {
             },
         };
 
-        // Buying 40 USDC should use 30 at 101 and 10 at 100
+        // Buying 40 walks the asks: 30 at 101, then 10 at 102
         let (bought, used) = book.walk_for_buy_amount(40.0);
         assert_eq!(used.len(), 2);
         assert!(bought > 3900.0 && bought < 4100.0, "Got {}", bought);

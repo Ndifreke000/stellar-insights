@@ -11,17 +11,14 @@ import {
   type CorridorSettlementPercentiles,
   type SettlementTrendPoint,
 } from "@/lib/analytics-api";
-import {
-  ResponsiveContainer,
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  Tooltip,
-  Legend,
-  CartesianGrid,
-  TooltipValueType,
-} from "recharts";
+import dynamic from "next/dynamic";
+import { ErrorState } from "@/components/ui/states";
+
+// recharts loads as its own chunk (route-level code splitting).
+const SettlementTrendChart = dynamic(
+  () => import("@/components/charts/SettlementTrendChart").then((m) => m.SettlementTrendChart),
+  { ssr: false, loading: () => <SkeletonChart height={280} /> },
+);
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -108,57 +105,7 @@ function TrendChart({ data }: { data: SettlementTrendPoint[] }) {
           7-Day Settlement Trend (Network-wide)
         </h3>
       </div>
-      <ResponsiveContainer width="100%" height={280}>
-        <LineChart data={chartData} margin={{ top: 4, right: 12, bottom: 4, left: 0 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
-          <XAxis
-            dataKey="bucket"
-            tick={{ fontSize: 9, fontFamily: "monospace", fill: "#64748b" }}
-            interval="preserveStartEnd"
-          />
-          <YAxis
-            tick={{ fontSize: 9, fontFamily: "monospace", fill: "#64748b" }}
-            tickFormatter={(v) => formatMs(v)}
-          />
-          <Tooltip
-            contentStyle={{
-              background: "rgba(15,23,42,0.9)",
-              border: "1px solid rgba(255,255,255,0.1)",
-              borderRadius: 8,
-              fontSize: 10,
-              fontFamily: "monospace",
-            }}
-            formatter={(v?: TooltipValueType) => [formatMs(typeof v === 'number' ? v : Number(v ?? 0)), ""]}
-          />
-          <Legend
-            wrapperStyle={{ fontSize: 10, fontFamily: "monospace" }}
-          />
-          <Line
-            type="monotone"
-            dataKey="p50"
-            stroke="#22c55e"
-            strokeWidth={2}
-            dot={false}
-            name="p50"
-          />
-          <Line
-            type="monotone"
-            dataKey="p95"
-            stroke="#f97316"
-            strokeWidth={2}
-            dot={false}
-            name="p95"
-          />
-          <Line
-            type="monotone"
-            dataKey="p99"
-            stroke="#ef4444"
-            strokeWidth={2}
-            dot={false}
-            name="p99"
-          />
-        </LineChart>
-      </ResponsiveContainer>
+      <SettlementTrendChart data={chartData} />
     </div>
   );
 }
@@ -195,7 +142,9 @@ export default function SettlementDistributionPage() {
     );
   }
 
-  if (!data) return null;
+  if (!data) {
+    return <ErrorState title="Data unavailable" message="The analytics service did not return data." onRetry={() => void load()} />;
+  }
 
   return (
     <ErrorBoundary>

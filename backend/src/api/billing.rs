@@ -95,6 +95,7 @@ fn not_configured() -> Response {
     )
 }
 
+#[allow(clippy::result_large_err)] // axum Response is the handler error type
 fn wallet(user: Option<Extension<Sep10User>>) -> Result<String, Response> {
     user.map(|Extension(u)| u.account).ok_or_else(|| {
         error(

@@ -163,8 +163,9 @@ impl WebhookEventService {
         // For now, we'll get all active webhooks and filter in memory
         // In a production system, you might want to optimize this with a better query
         let all_webhooks = sqlx::query_as::<_, crate::webhooks::Webhook>(
-            "SELECT id, user_id, url, event_types, filters, secret, is_active, created_at, last_fired_at
-             FROM webhooks WHERE is_active = 1"
+            // All columns: `Webhook` also maps the rotation/auto-disable fields
+            // from migration 064, so a partial column list fails to decode.
+            "SELECT * FROM webhooks WHERE is_active = 1",
         )
         .fetch_all(&self.webhook_service.db)
         .await?;

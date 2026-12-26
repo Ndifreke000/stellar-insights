@@ -50,7 +50,7 @@ pub fn compute_corridor_analytics(payments: &[PaymentRecord]) -> Vec<CorridorAna
         });
     }
 
-    analytics.sort_by(|a, b| b.total_transactions.cmp(&a.total_transactions));
+    analytics.sort_by_key(|a| std::cmp::Reverse(a.total_transactions));
     analytics
 }
 
@@ -89,7 +89,7 @@ pub fn get_top_corridors_by_transactions(
     limit: usize,
 ) -> Vec<&CorridorAnalytics> {
     let mut sorted_analytics = analytics.iter().collect::<Vec<_>>();
-    sorted_analytics.sort_by(|a, b| b.total_transactions.cmp(&a.total_transactions));
+    sorted_analytics.sort_by_key(|a| std::cmp::Reverse(a.total_transactions));
     sorted_analytics.truncate(limit);
     sorted_analytics
 }

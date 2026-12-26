@@ -334,7 +334,7 @@ export function ExportDialog({ isOpen, onClose, type, title }: ExportDialogProps
                 </>
               )}
             </button>
-            <p className="text-[9px] font-mono text-muted-foreground/40 text-center mt-4 uppercase tracking-[0.2em]">
+            <p className="text-[9px] font-mono text-muted-foreground text-center mt-4 uppercase tracking-[0.2em]">
               Security clearance level: ALPHA_VETA // 002
             </p>
           </div>

@@ -112,8 +112,8 @@ impl BatchCallerIdentity {
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
 
-        let client_ip = crate::client_ip::client_ip(headers, peer)
-            .unwrap_or_else(|| IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        let client_ip =
+            crate::client_ip::client_ip(headers, peer).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
         let peer_addr = peer.unwrap_or_else(|| SocketAddr::new(client_ip, 0));
 
         Self {

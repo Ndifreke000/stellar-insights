@@ -8,6 +8,7 @@ import {
   ExportRequestResponse,
   ExportableDataTypes,
 } from "@/lib/gdpr-api";
+import { LoadingState } from "@/components/ui/states";
 
 interface DataExportProps {
   onClose?: () => void;
@@ -122,9 +123,7 @@ export function DataExport({ onClose }: DataExportProps) {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center p-8">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-      </div>
+      <LoadingState />
     );
   }
 
@@ -136,6 +135,8 @@ export function DataExport({ onClose }: DataExportProps) {
         </h2>
         {onClose && (
           <button
+            type="button"
+            aria-label="Close"
             onClick={onClose}
             className="text-muted-foreground hover:text-gray-700 dark:text-muted-foreground dark:hover:text-gray-200"
           >

@@ -9,8 +9,6 @@
 use anyhow::{Context, Result};
 use chrono::{DateTime, Duration, Utc};
 use sqlx::{Row, SqlitePool};
-use std::sync::Arc;
-use tracing::{info, warn};
 
 use crate::jobs::config::JobRunConfig;
 

@@ -25,8 +25,12 @@ use payraider_backend::{
     database::{Database, PoolConfig},
     distributed_lock::{instance_id, DistributedLock},
     env_config,
-    ingestion::DataIngestionService,
+    ingestion::{
+        ledger::{LedgerIngestionService, LedgerSourceKind},
+        DataIngestionService,
+    },
     jobs::backfill::{BackfillJob, BackfillState, GalexieS3Source},
+    jobs::{env_flag, JobScheduler},
     leader_election::{spawn_leader_task, DEFAULT_LEASE_TTL},
     middleware::{
         concurrency_limit_middleware, panic_recovery_middleware, ConcurrencyLimitState,
@@ -226,7 +230,7 @@ async fn main() -> anyhow::Result<()> {
         db.clone(),
         cache.clone(),
         ws_state.clone(),
-        ingestion,
+        Arc::clone(&ingestion),
         rpc_client.clone(),
     );
 
@@ -633,7 +637,7 @@ async fn main() -> anyhow::Result<()> {
         fee_bump_tracker,
         account_merge_detector,
         lp_analyzer,
-        price_feed,
+        price_feed.clone(),
         rate_limiter,
         cors,
         pool.clone(),
@@ -732,6 +736,54 @@ async fn main() -> anyhow::Result<()> {
     // Shutdown coordinator
     let shutdown_coordinator = Arc::new(ShutdownCoordinator::new(ShutdownConfig::from_env()));
 
+    // Periodic refresh jobs (anchor metrics sync, cache invalidation, price
+    // feed warm-up). Each job takes a per-job distributed lock, so every
+    // replica may run the scheduler. Toggle with JOB_SCHEDULER_ENABLED, or
+    // per job with JOB_<NAME>_ENABLED / JOB_<NAME>_INTERVAL_SECONDS.
+    let _job_scheduler = env_flag("JOB_SCHEDULER_ENABLED", true).then(|| {
+        tracing::info!("Job scheduler started");
+        JobScheduler::start(
+            db.clone(),
+            cache.clone(),
+            Arc::clone(&ingestion),
+            price_feed.clone(),
+        )
+    });
+
+    // Ledger ingestion fills `ledgers`/`payments`, which the health check's
+    // ledger freshness, aggregation finality and replay read. Off by default:
+    // it issues continuous Horizon/RPC calls. Runs on one replica only.
+    let ledger_ingestion_handle = env_flag("LEDGER_INGESTION_ENABLED", false).then(|| {
+        let interval = Duration::from_secs(
+            std::env::var("LEDGER_INGESTION_INTERVAL_SECONDS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(5),
+        );
+        let batch_size: u32 = std::env::var("LEDGER_INGESTION_BATCH_SIZE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(100);
+        let source = LedgerSourceKind::from_config(
+            &std::env::var("LEDGER_INGESTION_SOURCE").unwrap_or_default(),
+        );
+        let service = Arc::new(
+            LedgerIngestionService::new(rpc_client.clone(), pool.clone(), stellar_network)
+                .with_ledger_source(source)
+                .with_shutdown_flag(shutdown_coordinator.shutdown_flag()),
+        );
+        tracing::info!(?interval, batch_size, "Ledger ingestion enabled");
+        spawn_leader_task(
+            Arc::clone(&cluster_lock),
+            "ledger-ingestion",
+            DEFAULT_LEASE_TTL,
+            move || {
+                let service = Arc::clone(&service);
+                async move { service.run_forever(batch_size, interval).await }
+            },
+        )
+    });
+
     let mut background_tasks: Vec<JoinHandle<()>> = vec![
         pool_metrics_handle,
         pool_exhaustion_handle,
@@ -740,6 +792,9 @@ async fn main() -> anyhow::Result<()> {
         corridor_monitor_handle,
     ];
     if let Some(handle) = telegram_handle {
+        background_tasks.push(handle);
+    }
+    if let Some(handle) = ledger_ingestion_handle {
         background_tasks.push(handle);
     }
     if let Some(handle) = slack_handle {

@@ -25,7 +25,7 @@ async fn app() -> Router {
     sqlx::migrate!("./migrations").run(&pool).await.unwrap();
     payraider_backend::api::user_preferences::routes(pool.clone())
         .layer(middleware::from_fn(auth_middleware))
-        .layer(axum::Extension(JwtSecret(Arc::from(SECRET))))
+        .layer(axum::Extension(JwtSecret(Arc::new(key_ring()))))
         .layer(axum::Extension(TokenRevocationStore(Arc::new(pool))))
 }
 
@@ -42,10 +42,13 @@ fn token(user: &str) -> String {
         sid: None,
         is_admin: false,
     };
-    jsonwebtoken::encode(
-        &jsonwebtoken::Header::default(),
-        &claims,
-        &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()),
+    key_ring().encode(&claims).unwrap()
+}
+
+fn key_ring() -> payraider_backend::auth::key_ring::KeyRing {
+    payraider_backend::auth::key_ring::KeyRing::new(
+        payraider_backend::auth::key_ring::DEFAULT_KID,
+        SECRET,
     )
     .unwrap()
 }

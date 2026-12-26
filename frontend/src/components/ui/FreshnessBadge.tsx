@@ -49,7 +49,7 @@ export const FreshnessBadge: React.FC<FreshnessBadgeProps> = ({
       title={tooltip}
       className={`inline-flex items-center gap-1.5 text-[10px] font-mono text-muted-foreground/75 bg-slate-100/60 dark:bg-slate-800/60 px-2 py-0.5 rounded-md border border-border/40 ${className}`}
     >
-      <Clock className="w-3 h-3 text-muted-foreground/60 shrink-0" aria-hidden="true" />
+      <Clock className="w-3 h-3 text-muted-foreground shrink-0" aria-hidden="true" />
       <span>
         {label} <span className="font-semibold text-foreground/90">{formattedTime}</span>
       </span>

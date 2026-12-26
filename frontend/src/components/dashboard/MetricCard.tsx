@@ -35,7 +35,7 @@ export const MetricCard: React.FC<MetricCardProps> = ({
         <h3 className="text-xs font-bold uppercase tracking-widest text-muted-foreground group-hover:text-accent transition-colors">
           {label}
         </h3>
-        <Activity className={`h-4 w-4 text-muted-foreground/30 group-hover:text-accent transition-colors ${GlowClass}`} aria-hidden="true" />
+        <Activity className={`h-4 w-4 text-muted-foreground group-hover:text-accent transition-colors ${GlowClass}`} aria-hidden="true" />
       </div>
       <div className="flex flex-col">
         <div className="text-3xl font-mono font-bold tracking-tighter text-foreground">
@@ -45,7 +45,7 @@ export const MetricCard: React.FC<MetricCardProps> = ({
         {trend !== undefined && (trend === null || trendDirection === 'flat' || !trendDirection) && (
           <div className="text-[10px] font-mono flex items-center mt-2 text-muted-foreground">
             <span className="font-bold">{trend === null ? 'No data' : '0%'}</span>
-            <span className="text-muted-foreground/50 ml-2 uppercase tracking-tighter">vs prev window</span>
+            <span className="text-muted-foreground ml-2 uppercase tracking-tighter">vs prev window</span>
           </div>
         )}
 
@@ -55,11 +55,11 @@ export const MetricCard: React.FC<MetricCardProps> = ({
               ? <ArrowUpRight className="h-3 w-3 mr-1" aria-hidden="true" />
               : <ArrowDownRight className="h-3 w-3 mr-1" aria-hidden="true" />}
             <span className="font-bold">{Math.abs(trend)}%</span>
-            <span className="text-muted-foreground/50 ml-2 uppercase tracking-tighter">vs prev window</span>
+            <span className="text-muted-foreground ml-2 uppercase tracking-tighter">vs prev window</span>
           </div>
         )}
 
-        {subLabel && <p className="text-[10px] font-mono text-muted-foreground/50 mt-2 uppercase tracking-tighter">{subLabel}</p>}
+        {subLabel && <p className="text-[10px] font-mono text-muted-foreground mt-2 uppercase tracking-tighter">{subLabel}</p>}
 
         <div className="mt-3 pt-2 border-t border-border/30 flex items-center justify-between">
           <FreshnessBadge timestamp={dataAsOf} />

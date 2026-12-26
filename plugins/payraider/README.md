@@ -15,7 +15,7 @@ It is read-only. It never moves funds or signs anything.
 /plugin install payraider@payraider
 ```
 
-Node.js 20 or newer must be on your `PATH`. Nothing else is installed: the
+Node.js 22 or newer must be on your `PATH`. Nothing else is installed: the
 server is a single bundled file, `server/server.mjs`.
 
 ## Configure

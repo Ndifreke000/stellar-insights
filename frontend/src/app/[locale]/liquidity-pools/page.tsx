@@ -188,7 +188,7 @@ export default function LiquidityPoolsPage() {
             <BarChart3 className="w-3 h-3 text-accent" />
             Pool Rankings
           </h3>
-          <p className="text-[10px] font-mono text-muted-foreground/50 uppercase tracking-wider">
+          <p className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">
             Click a pool to view its performance chart below
           </p>
         </div>
@@ -260,7 +260,7 @@ export default function LiquidityPoolsPage() {
                           {pool.reserve_a_asset_code}/
                           {pool.reserve_b_asset_code}
                         </div>
-                        <div className="text-[9px] text-muted-foreground/50">
+                        <div className="text-[9px] text-muted-foreground">
                           {pool.fee_bp / 100}% fee
                         </div>
                       </div>
@@ -330,7 +330,7 @@ export default function LiquidityPoolsPage() {
                 {selectedPool.reserve_a_asset_code}/
                 {selectedPool.reserve_b_asset_code}
               </h3>
-              <p className="text-[9px] font-mono text-muted-foreground/50 mt-1 break-all">
+              <p className="text-[9px] font-mono text-muted-foreground mt-1 break-all">
                 {selectedPool.pool_id}
               </p>
             </div>
@@ -451,7 +451,7 @@ export default function LiquidityPoolsPage() {
               }`}
             >
               <div className="flex items-center gap-2 mb-3">
-                <div className="text-[10px] font-mono text-muted-foreground/50">
+                <div className="text-[10px] font-mono text-muted-foreground">
                   #{idx + 1}
                 </div>
                 <div className="text-xs font-black uppercase">

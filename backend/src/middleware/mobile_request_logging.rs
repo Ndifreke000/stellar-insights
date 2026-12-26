@@ -94,7 +94,7 @@ impl LogSampler {
     /// already-hashed identifier (or `None` when absent).
     pub fn should_log(&mut self, device_hash: Option<&str>) -> bool {
         self.counter = self.counter.wrapping_add(1);
-        if self.counter % SAMPLE_EVERY != 0 {
+        if !self.counter.is_multiple_of(SAMPLE_EVERY) {
             return false;
         }
 

@@ -4,7 +4,6 @@ use payraider_backend::services::aggregation::{AggregationConfig, AggregationSer
 use sqlx::sqlite::SqlitePoolOptions;
 use std::sync::Arc;
 use tracing::{info, Level};
-use tracing_subscriber;
 
 #[tokio::main]
 async fn main() -> Result<()> {

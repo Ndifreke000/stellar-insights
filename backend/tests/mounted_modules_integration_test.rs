@@ -416,8 +416,12 @@ async fn test_twofa_routes_mounted() {
     let app = Router::new()
         .nest("/api/v1/auth/2fa", twofa::routes(service))
         .layer(axum::Extension(
-            payraider_backend::auth_middleware::JwtSecret(Arc::from(
-                "test-secret-value-at-least-32-characters",
+            payraider_backend::auth_middleware::JwtSecret(Arc::new(
+                payraider_backend::auth::key_ring::KeyRing::new(
+                    payraider_backend::auth::key_ring::DEFAULT_KID,
+                    "test-secret-value-at-least-32-characters",
+                )
+                .expect("test key ring"),
             )),
         ))
         .layer(axum::Extension(
