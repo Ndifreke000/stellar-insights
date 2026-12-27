@@ -79,6 +79,13 @@ jobs:
           set_env DATABASE_URL "sqlite:./test_payraider.db"
           set_env REDIS_URL redis://localhost:6379
           set_env RPC_MOCK_MODE true
+          # Required: the server panics at startup without it (same fix as
+          # e2e-nightly.yml).
+          set_env STELLAR_NETWORK testnet
+          # Mainnet config is built at startup too and has no default on purpose.
+          # RPC_MOCK_MODE means neither URL is called.
+          set_env STELLAR_RPC_URL_MAINNET https://mainnet.sorobanrpc.com
+          set_env STELLAR_HORIZON_URL_MAINNET https://horizon.stellar.org
           set_env JWT_SECRET "$(openssl rand -base64 48 | tr -d '\n')"
           set_env ENCRYPTION_KEY "$(openssl rand -hex 32)"
           # Public key only (no secret): enables the SEP-10 wallet sign-in routes.
@@ -97,13 +104,14 @@ jobs:
       - name: Start backend server
         working-directory: backend
         run: |
-          ./target/release/payraider-backend &
+          ./target/release/payraider-backend > server.log 2>&1 &
           echo $! > server.pid
           sleep 10
       
       - name: Wait for server to be ready
         run: |
-          timeout 60 bash -c 'until curl -f http://localhost:8080/health; do sleep 2; done'
+          timeout 60 bash -c 'until curl -sf http://localhost:8080/health; do sleep 2; done' \
+            || { echo 'Backend did not become healthy; last log lines:'; tail -n 100 backend/server.log; exit 1; }
       
       - name: Run quick load test
         if: github.event.inputs.test_type == 'quick' || github.event_name == 'schedule'
