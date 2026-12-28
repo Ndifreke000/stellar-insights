@@ -75,7 +75,7 @@
     "eslint-plugin-jsx-a11y": "6.10.2",
     "jest-axe": "10.0.0",
     "jsdom": "29.1.1",
-    "openapi-typescript": "7.10.1",
+    "openapi-typescript": "7.13.0",
     "prisma": "7.10.1",
     "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
