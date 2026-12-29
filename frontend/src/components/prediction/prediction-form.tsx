@@ -8,7 +8,6 @@ import {
   TrendingUp,
   AlertTriangle,
   CheckCircle,
-  Clock,
   Zap,
   ArrowRightLeft,
   Info,
@@ -16,7 +15,12 @@ import {
 import {
   getPaymentPrediction
 } from "../../lib/api/api";
-import { AlternativeRoute, PredictionResponse } from "@/lib/api/types";
+import {
+  AlternativeRoute,
+  PaymentAction,
+  PredictionCheck,
+  PredictionResponse,
+} from "@/lib/api/types";
 
 // Common asset options for dropdowns
 const ASSETS = [
@@ -55,6 +59,20 @@ const RISK_CONFIG = {
     gradient: "from-red-500 to-rose-400",
     icon: AlertTriangle,
   },
+};
+
+const ACTION_KEY: Record<PaymentAction, string> = {
+  pay: "actions.pay",
+  pay_with_care: "actions.payWithCare",
+  wait: "actions.wait",
+  other_route: "actions.otherRoute",
+  no_data: "actions.noData",
+};
+
+const CHECK_COLOR: Record<PredictionCheck["status"], string> = {
+  pass: "text-emerald-400",
+  warn: "text-amber-400",
+  fail: "text-red-400",
 };
 
 // Circular gauge component for success probability
@@ -155,7 +173,7 @@ function ConfidenceBar({ interval }: { interval: [number, number] }) {
         <span>0%</span>
         <span className="flex items-center gap-1">
           <Info className="w-3 h-3" />
-          Confidence Range
+          95% interval
         </span>
         <span>100%</span>
       </div>
@@ -255,7 +273,6 @@ const PredictionForm = () => {
   const [sourceAsset, setSourceAsset] = useState("USDC");
   const [destAsset, setDestAsset] = useState("XLM");
   const [amount, setAmount] = useState("100.0");
-  const [timeOfDay, setTimeOfDay] = useState("12:00");
 
   const [prediction, setPrediction] = useState<PredictionResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -272,7 +289,6 @@ const PredictionForm = () => {
         source_asset: sourceAsset,
         destination_asset: destAsset,
         amount: parseFloat(amount),
-        time_of_day: timeOfDay,
       });
       setPrediction(response);
     } catch (err) {
@@ -314,7 +330,7 @@ const PredictionForm = () => {
             >
               <h2 className="text-lg font-semibold text-white flex items-center gap-2">
                 <Zap className="w-5 h-5 text-yellow-400" />
-                Payment Details
+                {t("form.details")}
               </h2>
 
               {/* Source Asset */}
@@ -384,25 +400,6 @@ const PredictionForm = () => {
                     required
                   />
                 </div>
-              </div>
-
-              {/* Time of Day */}
-              <div className="space-y-2">
-                <label
-                  htmlFor="time-of-day"
-                  className="block text-sm font-medium text-gray-300 flex items-center gap-2"
-                >
-                  <Clock className="w-4 h-4 text-gray-400" />
-                  {t("form.timeOfDay")}
-                </label>
-                <input
-                  type="time"
-                  id="time-of-day"
-                  value={timeOfDay}
-                  onChange={(e) => setTimeOfDay(e.target.value)}
-                  className="w-full px-4 py-3 bg-gray-900/50 border border-gray-700 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 transition-all"
-                  required
-                />
               </div>
 
               {/* Submit Button */}
@@ -489,12 +486,6 @@ const PredictionForm = () => {
                   exit={{ opacity: 0 }}
                   className="space-y-6"
                 >
-                  {/* Success Gauge */}
-                  <SuccessGauge
-                    probability={prediction.success_probability}
-                    riskLevel={prediction.risk_level}
-                  />
-
                   {/* Risk Badge */}
                   <motion.div
                     initial={{ opacity: 0, scale: 0.9 }}
@@ -511,9 +502,9 @@ const PredictionForm = () => {
                       )}
                       <div>
                         <div
-                          className={`text-sm font-semibold ${RISK_CONFIG[prediction.risk_level].color} uppercase tracking-wide mb-1`}
+                          className={`text-xl font-bold ${RISK_CONFIG[prediction.risk_level].color} tracking-wide mb-1`}
                         >
-                          {prediction.risk_level} Risk
+                          {t(ACTION_KEY[prediction.action])}
                         </div>
                         <p className="text-sm text-gray-300">
                           {prediction.recommendation}
@@ -522,15 +513,50 @@ const PredictionForm = () => {
                     </div>
                   </motion.div>
 
-                  {/* Confidence Interval */}
-                  <ConfidenceBar interval={prediction.confidence_interval} />
+                  {/* Observed success rate; nothing to show without payments */}
+                  {prediction.success_probability !== null && (
+                    <SuccessGauge
+                      probability={prediction.success_probability}
+                      riskLevel={prediction.risk_level}
+                    />
+                  )}
+                  {prediction.confidence_interval && (
+                    <ConfidenceBar interval={prediction.confidence_interval} />
+                  )}
+
+                  {/* The checks behind the answer */}
+                  {prediction.checks.length > 0 && (
+                    <div className="space-y-2">
+                      <h3 className="text-sm font-medium text-muted-foreground uppercase tracking-wide">
+                        {t("results.checks")}
+                      </h3>
+                      <ul className="space-y-2">
+                        {prediction.checks.map((check) => (
+                          <li
+                            key={check.name}
+                            className="flex justify-between gap-4 text-sm text-gray-300"
+                          >
+                            <span>{check.detail}</span>
+                            <span
+                              className={`shrink-0 font-semibold uppercase ${CHECK_COLOR[check.status]}`}
+                            >
+                              {t(`checkStatus.${check.status}`)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
 
                   {/* Alternative Routes */}
                   {prediction.alternative_routes.length > 0 && (
                     <div className="space-y-3">
                       <h3 className="text-sm font-medium text-muted-foreground uppercase tracking-wide">
-                        Better Routes Available
+                        {t("results.alternativeRoutes")}
                       </h3>
+                      <p className="text-xs text-muted-foreground">
+                        {t("results.alternativesNote")}
+                      </p>
                       {prediction.alternative_routes.map((route, index) => (
                         <RouteCard key={index} route={route} index={index} />
                       ))}
@@ -539,7 +565,7 @@ const PredictionForm = () => {
 
                   {/* Model Info */}
                   <div className="pt-4 border-t border-gray-700/50 text-xs text-muted-foreground text-center">
-                    Model version: {prediction.model_version}
+                    {t("results.basis")}: {prediction.model_version}
                   </div>
                 </motion.div>
               )}

@@ -198,18 +198,18 @@
     "waitingSettlement": "Waiting for Settlement Data..."
   },
   "preflight": {
-    "title": "Corridor Success Rate Predictor",
-    "subtitle": "Predict payment success before you send",
+    "title": "Check Before You Pay",
+    "subtitle": "Is this corridor healthy enough to pay on right now?",
     "form": {
       "sourceAsset": "Source Asset",
       "destinationAsset": "Destination Asset",
       "amount": "Amount",
-      "timeOfDay": "Time of Day",
-      "submit": "Predict Success Rate",
-      "submitting": "Checking corridor..."
+      "submit": "Check Corridor",
+      "submitting": "Checking corridor...",
+      "details": "Payment Details"
     },
     "results": {
-      "title": "Preflight Prediction Results",
+      "title": "Answer",
       "successProbability": "Success Probability",
       "riskLevel": "Risk Level",
       "lowRisk": "Low Risk",
@@ -219,10 +219,25 @@
       "liquidityDepth": "Liquidity Depth",
       "alternativeRoutes": "Alternative Corridors",
       "recommendedAction": "Recommendation",
-      "routeSummary": "{source} to {destination} with amount {amount}"
+      "routeSummary": "{source} to {destination} with amount {amount}",
+      "checks": "Checks",
+      "alternativesNote": "Healthier corridors to the same asset. Run the check on one before you pay on it.",
+      "basis": "Based on"
     },
-    "empty": "Select assets and amount to simulate a preflight check.",
-    "error": "Could not reach the PayRaider API to check this corridor. Please try again."
+    "empty": "Select the assets and the amount to check a corridor.",
+    "error": "Could not reach the PayRaider API to check this corridor. Please try again.",
+    "actions": {
+      "pay": "Pay",
+      "payWithCare": "Pay with care",
+      "wait": "Wait",
+      "otherRoute": "Use another route",
+      "noData": "No answer: no recent payments"
+    },
+    "checkStatus": {
+      "pass": "Pass",
+      "warn": "Warn",
+      "fail": "Fail"
+    }
   },
   "corridors": {
     "title": "Payment Corridors",

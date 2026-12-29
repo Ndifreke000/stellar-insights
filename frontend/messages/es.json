@@ -198,18 +198,18 @@
     "waitingSettlement": "Esperando datos de liquidación..."
   },
   "preflight": {
-    "title": "Predictor de Tasa de Éxito de Corredores",
-    "subtitle": "Prediga el éxito del pago antes de enviarlo",
+    "title": "Compruebe Antes de Pagar",
+    "subtitle": "¿Está este corredor en condiciones de pagar ahora mismo?",
     "form": {
       "sourceAsset": "Activo de Origen",
       "destinationAsset": "Activo de Destino",
       "amount": "Monto",
-      "timeOfDay": "Hora del Día",
-      "submit": "Predecir Tasa de Éxito",
-      "submitting": "Comprobando corredor..."
+      "submit": "Comprobar Corredor",
+      "submitting": "Comprobando corredor...",
+      "details": "Detalles del Pago"
     },
     "results": {
-      "title": "Resultados de la Predicción Preflight",
+      "title": "Respuesta",
       "successProbability": "Probabilidad de Éxito",
       "riskLevel": "Nivel de Riesgo",
       "lowRisk": "Riesgo Bajo",
@@ -219,10 +219,25 @@
       "liquidityDepth": "Profundidad de Liquidez",
       "alternativeRoutes": "Corredores Alternativos",
       "recommendedAction": "Recomendación",
-      "routeSummary": "{source} a {destination} con monto {amount}"
+      "routeSummary": "{source} a {destination} con monto {amount}",
+      "checks": "Comprobaciones",
+      "alternativesNote": "Corredores más sanos hacia el mismo activo. Compruebe uno antes de pagar por él.",
+      "basis": "Basado en"
     },
-    "empty": "Seleccione activos y monto para simular una verificación preflight.",
-    "error": "No se pudo conectar con la API de PayRaider para verificar este corredor. Inténtelo de nuevo."
+    "empty": "Seleccione los activos y el monto para comprobar un corredor.",
+    "error": "No se pudo conectar con la API de PayRaider para verificar este corredor. Inténtelo de nuevo.",
+    "actions": {
+      "pay": "Pagar",
+      "payWithCare": "Pagar con cuidado",
+      "wait": "Esperar",
+      "otherRoute": "Usar otra ruta",
+      "noData": "Sin respuesta: no hay pagos recientes"
+    },
+    "checkStatus": {
+      "pass": "Bien",
+      "warn": "Aviso",
+      "fail": "Fallo"
+    }
   },
   "corridors": {
     "title": "Corredores de Pago",

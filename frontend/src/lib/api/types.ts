@@ -20,7 +20,6 @@ export interface PredictionRequest {
   source_asset: string;
   destination_asset: string;
   amount: number;
-  time_of_day: string;
 }
 
 export interface AlternativeRoute {
@@ -31,11 +30,24 @@ export interface AlternativeRoute {
   description: string;
 }
 
+/** What to do with the payment, derived from the API's decision. */
+export type PaymentAction = "pay" | "pay_with_care" | "wait" | "other_route" | "no_data";
+
+export interface PredictionCheck {
+  name: string;
+  status: "pass" | "warn" | "fail";
+  detail: string;
+}
+
 export interface PredictionResponse {
-  success_probability: number;
-  confidence_interval: [number, number];
+  action: PaymentAction;
+  /** Observed success rate (0-1); null when no recent payment was seen. */
+  success_probability: number | null;
+  /** 95% interval around the rate; null when there is no rate. */
+  confidence_interval: [number, number] | null;
   risk_level: "low" | "medium" | "high";
   recommendation: string;
+  checks: PredictionCheck[];
   alternative_routes: AlternativeRoute[];
   /** Where the estimate comes from. */
   model_version: string;

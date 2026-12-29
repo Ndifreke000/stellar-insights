@@ -198,18 +198,18 @@
     "waitingSettlement": "等待结算数据..."
   },
   "preflight": {
-    "title": "通道成功率预测器",
-    "subtitle": "发送前预测支付成功率",
+    "title": "付款前检查",
+    "subtitle": "该通道现在是否健康到可以付款？",
     "form": {
       "sourceAsset": "源资产",
       "destinationAsset": "目标资产",
       "amount": "金额",
-      "timeOfDay": "时间段",
-      "submit": "预测成功率",
-      "submitting": "正在检测通道..."
+      "submit": "检查通道",
+      "submitting": "正在检测通道...",
+      "details": "付款详情"
     },
     "results": {
-      "title": "预检预测结果",
+      "title": "结论",
       "successProbability": "成功概率",
       "riskLevel": "风险等级",
       "lowRisk": "低风险",
@@ -219,10 +219,25 @@
       "liquidityDepth": "流动性深度",
       "alternativeRoutes": "替代通道",
       "recommendedAction": "建议操作",
-      "routeSummary": "{source} 至 {destination}，金额 {amount}"
+      "routeSummary": "{source} 至 {destination}，金额 {amount}",
+      "checks": "检查项",
+      "alternativesNote": "通往同一资产的更健康通道。使用前请先检查该通道。",
+      "basis": "依据"
     },
-    "empty": "选择资产和金额以运行预检测试。",
-    "error": "无法连接到 PayRaider API 检查该通道，请重试。"
+    "empty": "选择资产和金额以检查通道。",
+    "error": "无法连接到 PayRaider API 检查该通道，请重试。",
+    "actions": {
+      "pay": "可以付款",
+      "payWithCare": "谨慎付款",
+      "wait": "等待",
+      "otherRoute": "使用其他路线",
+      "noData": "无结论：没有近期付款"
+    },
+    "checkStatus": {
+      "pass": "通过",
+      "warn": "警告",
+      "fail": "失败"
+    }
   },
   "corridors": {
     "title": "支付通道",

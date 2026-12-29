@@ -9,7 +9,9 @@
 import { monitoring } from "../monitoring";
 import { logger } from "@/lib/logger";
 import { appendPageParams, type PaginatedResponse } from "./pagination";
-import { AnchorMetrics, MuxedAccountAnalytics, PredictionRequest, PredictionResponse } from "./types";
+import { AnchorMetrics, MuxedAccountAnalytics, PaymentAction,
+  PredictionCheck,
+  PredictionRequest, PredictionResponse } from "./types";
 
 import { config } from '@/config';
 export const API_BASE_URL = config.apiUrl;
@@ -186,6 +188,7 @@ interface PreflightCorridor {
 interface PreflightApiResponse {
   decision: "proceed" | "caution" | "hold" | "unknown";
   summary: string;
+  checks: PredictionCheck[];
   corridor: PreflightCorridor | null;
   alternatives: PreflightCorridor[];
 }
@@ -213,6 +216,26 @@ const RISK_BY_DECISION: Record<PreflightApiResponse["decision"], PredictionRespo
 };
 
 /**
+ * The answer shown to the payer. A held payment becomes "use another route"
+ * when the API lists a healthier corridor to the same asset, else "wait".
+ */
+export function paymentAction(
+  decision: PreflightApiResponse["decision"],
+  hasAlternatives: boolean,
+): PaymentAction {
+  switch (decision) {
+    case "proceed":
+      return "pay";
+    case "caution":
+      return "pay_with_care";
+    case "hold":
+      return hasAlternatives ? "other_route" : "wait";
+    case "unknown":
+      return "no_data";
+  }
+}
+
+/**
  * Estimate a payment's chance of success from the backend's pre-payment
  * check: the corridor's observed success rate over recent payments, a Wilson
  * interval around it, and the check's decision as the risk level.
@@ -237,10 +260,12 @@ export async function getPaymentPrediction(
   const total = corridor?.total_attempts ?? 0;
 
   return {
-    success_probability: corridor ? corridor.success_rate / 100 : 0,
-    confidence_interval: wilsonInterval(successes, total),
+    action: paymentAction(response.decision, response.alternatives.length > 0),
+    success_probability: corridor ? corridor.success_rate / 100 : null,
+    confidence_interval: corridor ? wilsonInterval(successes, total) : null,
     risk_level: RISK_BY_DECISION[response.decision],
     recommendation: response.summary,
+    checks: response.checks,
     alternative_routes: response.alternatives.map((alt) => ({
       source_asset: alt.source_asset,
       destination_asset: alt.destination_asset,
