@@ -1,4 +1,4 @@
-use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 
 /// Registers the authentication schemes referenced by `security(...)` on endpoints.
@@ -22,10 +22,15 @@ impl Modify for SecurityAddon {
         );
         components.add_security_scheme(
             "api_key",
-            SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(
-                "X-API-Key",
-                "API key created via `POST /api/keys`. Example: `X-API-Key: si_live_...`",
-            ))),
+            SecurityScheme::Http(
+                HttpBuilder::new()
+                    .scheme(HttpAuthScheme::Bearer)
+                    .description(Some(
+                        "API key created via `POST /api/api-keys`. \
+                         Example: `Authorization: Bearer si_live_...`",
+                    ))
+                    .build(),
+            ),
         );
     }
 }
@@ -41,14 +46,13 @@ impl Modify for SecurityAddon {
             email = "support@payraider.io"
         ),
         license(
-            name = "MIT",
-            url = "https://opensource.org/licenses/MIT"
+            name = "Apache-2.0",
+            url = "https://www.apache.org/licenses/LICENSE-2.0"
         )
     ),
     modifiers(&SecurityAddon),
     servers(
-        (url = "http://localhost:8080", description = "Local development server"),
-        (url = "https://api.payraider.io", description = "Production server")
+        (url = "http://localhost:8080", description = "Local development server")
     ),
     paths(
         // Anchors
@@ -274,6 +278,7 @@ impl Modify for SecurityAddon {
             crate::api::corridors::SuccessRateDataPoint,
             crate::api::corridors::LatencyDataPoint,
             crate::api::corridors::LiquidityDataPoint,
+            crate::api::corridors::VolumeDataPoint,
             crate::api::price_feed::PriceResponse,
             crate::api::price_feed::PricesResponse,
             crate::api::price_feed::ConvertResponse,

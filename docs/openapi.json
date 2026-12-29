@@ -8,8 +8,8 @@
       "email": "support@payraider.io"
     },
     "license": {
-      "name": "MIT",
-      "url": "https://opensource.org/licenses/MIT"
+      "name": "Apache-2.0",
+      "url": "https://www.apache.org/licenses/LICENSE-2.0"
     },
     "version": "1.0.0"
   },
@@ -17,10 +17,6 @@
     {
       "url": "http://localhost:8080",
       "description": "Local development server"
-    },
-    {
-      "url": "https://api.payraider.io",
-      "description": "Production server"
     }
   ],
   "paths": {
@@ -2537,6 +2533,7 @@
           "Corridors"
         ],
         "summary": "Get recent failed payments for a corridor with result codes",
+        "description": "**DATA SOURCE: RPC**. Failures among the last 1000 payments on the\nnetwork, newest first. `total` counts that sample, not all history.",
         "operationId": "get_corridor_failures",
         "parameters": [
           {
@@ -2551,6 +2548,7 @@
           {
             "name": "page",
             "in": "query",
+            "description": "Page number, from 1",
             "required": false,
             "schema": {
               "type": [
@@ -2563,6 +2561,7 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Items per page (default 10, max 20). Every item costs one Horizon\nlookup for its result code, so the cap is low.",
             "required": false,
             "schema": {
               "type": [
@@ -6915,7 +6914,8 @@
           "corridor",
           "historical_success_rate",
           "latency_distribution",
-          "liquidity_trends"
+          "liquidity_trends",
+          "historical_volume"
         ],
         "properties": {
           "corridor": {
@@ -6929,19 +6929,26 @@
             },
             "description": "Historical success rate data points"
           },
+          "historical_volume": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VolumeDataPoint"
+            },
+            "description": "Settled volume per day over the sampled payments"
+          },
           "latency_distribution": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/LatencyDataPoint"
             },
-            "description": "Latency distribution histogram"
+            "description": "Always empty: settlement latency is not measured"
           },
           "liquidity_trends": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/LiquidityDataPoint"
             },
-            "description": "Liquidity trend over time"
+            "description": "Always empty: past liquidity depth is not recorded"
           },
           "related_corridors": {
             "type": [
@@ -6964,6 +6971,7 @@
           "source_account",
           "destination_account",
           "amount",
+          "amount_asset",
           "result_code",
           "category",
           "error_message"
@@ -6971,7 +6979,13 @@
         "properties": {
           "amount": {
             "type": "number",
-            "format": "double"
+            "format": "double",
+            "description": "Amount the sender tried to move, in units of `amount_asset`"
+          },
+          "amount_asset": {
+            "type": "string",
+            "description": "Asset code `amount` is in: the source asset for payments and strict\nsends, the destination asset for strict receives",
+            "example": "USDC"
           },
           "category": {
             "type": "string"
@@ -6983,10 +6997,13 @@
             "type": "string"
           },
           "id": {
-            "type": "string"
+            "type": "string",
+            "description": "Horizon operation id"
           },
           "result_code": {
-            "type": "string"
+            "type": "string",
+            "description": "Stellar result code of the operation that aborted the transaction,\n`tx_failed` when no operation explains it, `unknown` when the\ntransaction result could not be read",
+            "example": "op_too_few_offers"
           },
           "source_account": {
             "type": "string"
@@ -7127,8 +7144,8 @@
           "average_latency_ms": {
             "type": "number",
             "format": "double",
-            "description": "Average latency in milliseconds",
-            "example": 450.5
+            "description": "Not measured, always 0: the payments stream carries no submission time,\nso settlement latency cannot be derived from it.",
+            "example": 0.0
           },
           "destination_asset": {
             "type": "string",
@@ -7171,26 +7188,26 @@
           "liquidity_volume_24h_usd": {
             "type": "number",
             "format": "double",
-            "description": "24-hour trading volume in USD",
+            "description": "Volume in USD of the sampled payments that settled in the last 24 hours.\nA lower bound: only the most recent payments are sampled.",
             "example": 150000.0
           },
           "median_latency_ms": {
             "type": "number",
             "format": "double",
-            "description": "Median latency in milliseconds",
-            "example": 380.0
+            "description": "Not measured, always 0 (see `average_latency_ms`)",
+            "example": 0.0
           },
           "p95_latency_ms": {
             "type": "number",
             "format": "double",
-            "description": "95th percentile latency in milliseconds",
-            "example": 850.0
+            "description": "Not measured, always 0 (see `average_latency_ms`)",
+            "example": 0.0
           },
           "p99_latency_ms": {
             "type": "number",
             "format": "double",
-            "description": "99th percentile latency in milliseconds",
-            "example": 1200.0
+            "description": "Not measured, always 0 (see `average_latency_ms`)",
+            "example": 0.0
           },
           "source_asset": {
             "type": "string",
@@ -9389,8 +9406,8 @@
                 "average_latency_ms": {
                   "type": "number",
                   "format": "double",
-                  "description": "Average latency in milliseconds",
-                  "example": 450.5
+                  "description": "Not measured, always 0: the payments stream carries no submission time,\nso settlement latency cannot be derived from it.",
+                  "example": 0.0
                 },
                 "destination_asset": {
                   "type": "string",
@@ -9433,26 +9450,26 @@
                 "liquidity_volume_24h_usd": {
                   "type": "number",
                   "format": "double",
-                  "description": "24-hour trading volume in USD",
+                  "description": "Volume in USD of the sampled payments that settled in the last 24 hours.\nA lower bound: only the most recent payments are sampled.",
                   "example": 150000.0
                 },
                 "median_latency_ms": {
                   "type": "number",
                   "format": "double",
-                  "description": "Median latency in milliseconds",
-                  "example": 380.0
+                  "description": "Not measured, always 0 (see `average_latency_ms`)",
+                  "example": 0.0
                 },
                 "p95_latency_ms": {
                   "type": "number",
                   "format": "double",
-                  "description": "95th percentile latency in milliseconds",
-                  "example": 850.0
+                  "description": "Not measured, always 0 (see `average_latency_ms`)",
+                  "example": 0.0
                 },
                 "p99_latency_ms": {
                   "type": "number",
                   "format": "double",
-                  "description": "99th percentile latency in milliseconds",
-                  "example": 1200.0
+                  "description": "Not measured, always 0 (see `average_latency_ms`)",
+                  "example": 0.0
                 },
                 "source_asset": {
                   "type": "string",
@@ -11641,6 +11658,26 @@
           }
         }
       },
+      "VolumeDataPoint": {
+        "type": "object",
+        "required": [
+          "timestamp",
+          "volume_usd"
+        ],
+        "properties": {
+          "timestamp": {
+            "type": "string",
+            "description": "Start of the day (UTC)",
+            "example": "2024-01-15T00:00:00Z"
+          },
+          "volume_usd": {
+            "type": "number",
+            "format": "double",
+            "description": "Volume in USD of the payments that settled on this day",
+            "example": 150000.0
+          }
+        }
+      },
       "WebhookResponse": {
         "type": "object",
         "description": "Webhook creation response",
@@ -11757,10 +11794,9 @@
     },
     "securitySchemes": {
       "api_key": {
-        "type": "apiKey",
-        "in": "header",
-        "name": "X-API-Key",
-        "description": "API key created via `POST /api/keys`. Example: `X-API-Key: si_live_...`"
+        "type": "http",
+        "scheme": "bearer",
+        "description": "API key created via `POST /api/api-keys`. Example: `Authorization: Bearer si_live_...`"
       },
       "bearer_auth": {
         "type": "http",

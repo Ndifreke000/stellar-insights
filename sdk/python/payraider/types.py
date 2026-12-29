@@ -110,11 +110,17 @@ class LiquidityDataPoint(ApiModel):
     volume_24h_usd: float
 
 
+class VolumeDataPoint(ApiModel):
+    timestamp: str
+    volume_usd: float
+
+
 class CorridorDetail(ApiModel):
     corridor: Corridor
     historical_success_rate: List[SuccessRateDataPoint]
     latency_distribution: List[LatencyDataPoint]
     liquidity_trends: List[LiquidityDataPoint]
+    historical_volume: List[VolumeDataPoint] = []
     related_corridors: Optional[List[Corridor]] = None
 
 

@@ -1042,7 +1042,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get recent failed payments for a corridor with result codes */
+        /**
+         * Get recent failed payments for a corridor with result codes
+         * @description **DATA SOURCE: RPC**. Failures among the last 1000 payments on the
+         *     network, newest first. `total` counts that sample, not all history.
+         */
         get: operations["get_corridor_failures"];
         put?: never;
         post?: never;
@@ -2889,20 +2893,38 @@ export interface components {
             corridor: components["schemas"]["CorridorResponse"];
             /** @description Historical success rate data points */
             historical_success_rate: components["schemas"]["SuccessRateDataPoint"][];
-            /** @description Latency distribution histogram */
+            /** @description Settled volume per day over the sampled payments */
+            historical_volume: components["schemas"]["VolumeDataPoint"][];
+            /** @description Always empty: settlement latency is not measured */
             latency_distribution: components["schemas"]["LatencyDataPoint"][];
-            /** @description Liquidity trend over time */
+            /** @description Always empty: past liquidity depth is not recorded */
             liquidity_trends: components["schemas"]["LiquidityDataPoint"][];
             /** @description Related corridors */
             related_corridors?: components["schemas"]["CorridorResponse"][] | null;
         };
         CorridorFailedPayment: {
-            /** Format: double */
+            /**
+             * Format: double
+             * @description Amount the sender tried to move, in units of `amount_asset`
+             */
             amount: number;
+            /**
+             * @description Asset code `amount` is in: the source asset for payments and strict
+             *     sends, the destination asset for strict receives
+             * @example USDC
+             */
+            amount_asset: string;
             category: string;
             destination_account: string;
             error_message: string;
+            /** @description Horizon operation id */
             id: string;
+            /**
+             * @description Stellar result code of the operation that aborted the transaction,
+             *     `tx_failed` when no operation explains it, `unknown` when the
+             *     transaction result could not be read
+             * @example op_too_few_offers
+             */
             result_code: string;
             source_account: string;
             timestamp: string;
@@ -2944,8 +2966,9 @@ export interface components {
         CorridorResponse: {
             /**
              * Format: double
-             * @description Average latency in milliseconds
-             * @example 450.5
+             * @description Not measured, always 0: the payments stream carries no submission time,
+             *     so settlement latency cannot be derived from it.
+             * @example 0
              */
             average_latency_ms: number;
             /**
@@ -2988,26 +3011,27 @@ export interface components {
             liquidity_trend: string;
             /**
              * Format: double
-             * @description 24-hour trading volume in USD
+             * @description Volume in USD of the sampled payments that settled in the last 24 hours.
+             *     A lower bound: only the most recent payments are sampled.
              * @example 150000
              */
             liquidity_volume_24h_usd: number;
             /**
              * Format: double
-             * @description Median latency in milliseconds
-             * @example 380
+             * @description Not measured, always 0 (see `average_latency_ms`)
+             * @example 0
              */
             median_latency_ms: number;
             /**
              * Format: double
-             * @description 95th percentile latency in milliseconds
-             * @example 850
+             * @description Not measured, always 0 (see `average_latency_ms`)
+             * @example 0
              */
             p95_latency_ms: number;
             /**
              * Format: double
-             * @description 99th percentile latency in milliseconds
-             * @example 1200
+             * @description Not measured, always 0 (see `average_latency_ms`)
+             * @example 0
              */
             p99_latency_ms: number;
             /**
@@ -3945,8 +3969,9 @@ export interface components {
             data: {
                 /**
                  * Format: double
-                 * @description Average latency in milliseconds
-                 * @example 450.5
+                 * @description Not measured, always 0: the payments stream carries no submission time,
+                 *     so settlement latency cannot be derived from it.
+                 * @example 0
                  */
                 average_latency_ms: number;
                 /**
@@ -3989,26 +4014,27 @@ export interface components {
                 liquidity_trend: string;
                 /**
                  * Format: double
-                 * @description 24-hour trading volume in USD
+                 * @description Volume in USD of the sampled payments that settled in the last 24 hours.
+                 *     A lower bound: only the most recent payments are sampled.
                  * @example 150000
                  */
                 liquidity_volume_24h_usd: number;
                 /**
                  * Format: double
-                 * @description Median latency in milliseconds
-                 * @example 380
+                 * @description Not measured, always 0 (see `average_latency_ms`)
+                 * @example 0
                  */
                 median_latency_ms: number;
                 /**
                  * Format: double
-                 * @description 95th percentile latency in milliseconds
-                 * @example 850
+                 * @description Not measured, always 0 (see `average_latency_ms`)
+                 * @example 0
                  */
                 p95_latency_ms: number;
                 /**
                  * Format: double
-                 * @description 99th percentile latency in milliseconds
-                 * @example 1200
+                 * @description Not measured, always 0 (see `average_latency_ms`)
+                 * @example 0
                  */
                 p99_latency_ms: number;
                 /**
@@ -4826,6 +4852,19 @@ export interface components {
         VerifyTwoFaRequest: {
             code: string;
             pending_token: string;
+        };
+        VolumeDataPoint: {
+            /**
+             * @description Start of the day (UTC)
+             * @example 2024-01-15T00:00:00Z
+             */
+            timestamp: string;
+            /**
+             * Format: double
+             * @description Volume in USD of the payments that settled on this day
+             * @example 150000
+             */
+            volume_usd: number;
         };
         /** @description Webhook creation response */
         WebhookResponse: {
@@ -7294,7 +7333,12 @@ export interface operations {
     get_corridor_failures: {
         parameters: {
             query?: {
+                /** @description Page number, from 1 */
                 page?: number | null;
+                /**
+                 * @description Items per page (default 10, max 20). Every item costs one Horizon
+                 *     lookup for its result code, so the cap is low.
+                 */
                 limit?: number | null;
             };
             header?: never;
