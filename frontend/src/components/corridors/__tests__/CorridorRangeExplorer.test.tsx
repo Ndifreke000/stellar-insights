@@ -56,6 +56,16 @@ describe("useCorridorRangeView", () => {
     expect(result.current.sliced?.successRate).toHaveLength(3);
   });
 
+  it("handles the backend's payload, which has no slippage or liquidity history", () => {
+    query = "range=24h&compare=1";
+    const { historical_slippage: _slippage, ...rest } = detail();
+    const data: CorridorDetailData = { ...rest, liquidity_trends: [] };
+    const { result } = renderHook(() => useCorridorRangeView(data));
+    expect(result.current.sliced?.volume).toHaveLength(1);
+    expect(result.current.sliced?.slippage).toEqual([]);
+    expect(result.current.sliced?.metrics.map((m) => m.label)).toEqual(["Success rate", "Volume"]);
+  });
+
   it("reads range and compare from the URL and computes deltas", () => {
     query = "range=24h&compare=1";
     const { result } = renderHook(() => useCorridorRangeView(detail()));

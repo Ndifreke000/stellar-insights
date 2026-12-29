@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { CorridorMetrics } from "@/lib/api/corridors";
+import { formatLatency, isMeasured } from "@/lib/corridor-metrics";
 import {
   TrendingUp,
   Droplets,
@@ -35,6 +36,9 @@ export const CorridorHeatmap: React.FC<CorridorHeatmapProps> = ({
 }) => {
   const [tooltipData, setTooltipData] = useState<TooltipData | null>(null);
   const [activeMetric, setActiveMetric] = useState<HeatmapMetric>("health");
+
+  // Offer the latency view only when some corridor has a measured latency.
+  const hasLatency = corridors.some((c) => isMeasured(c.average_latency_ms));
 
   // Transform corridor data into matrix structure
   const { matrix, sourceAssets, destinationAssets } = useMemo(() => {
@@ -266,13 +270,15 @@ export const CorridorHeatmap: React.FC<CorridorHeatmapProps> = ({
             <TrendingUp className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Volume</span>
           </button>
-          <button
-            onClick={() => setActiveMetric("latency")}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${activeMetric === "latency" ? "bg-accent text-white shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
-          >
-            <Clock className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Latency</span>
-          </button>
+          {hasLatency && (
+            <button
+              onClick={() => setActiveMetric("latency")}
+              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${activeMetric === "latency" ? "bg-accent text-white shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Latency</span>
+            </button>
+          )}
         </div>
 
         {/* Legend */}
@@ -433,7 +439,7 @@ export const CorridorHeatmap: React.FC<CorridorHeatmapProps> = ({
                   <span className="text-xs sm:text-sm">Avg Latency</span>
                 </div>
                 <span className="font-semibold text-blue-600 dark:text-link-primary text-xs sm:text-sm">
-                  {tooltipData.corridorData.average_latency_ms.toFixed(0)}ms
+                  {formatLatency(tooltipData.corridorData.average_latency_ms)}
                 </span>
               </div>
 

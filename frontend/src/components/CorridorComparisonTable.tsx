@@ -11,6 +11,7 @@ import {
   ChevronRight
 } from 'lucide-react';
 import { CorridorMetrics } from '@/lib/api/corridors';
+import { isMeasured, NOT_MEASURED } from '@/lib/corridor-metrics';
 
 // --- Pagination Component ---
 interface PaginationProps {
@@ -151,15 +152,17 @@ interface MetricConfig {
   format: (value: number) => string;
   higherIsBetter: boolean;
   unit?: string;
+  /** The backend may not measure this one; its column shows only when it does. */
+  optional?: boolean;
 }
 
 const METRICS: MetricConfig[] = [
   { label: 'Success Rate', key: 'success_rate', format: (v) => `${v.toFixed(2)}%`, higherIsBetter: true },
   { label: 'Health Score', key: 'health_score', format: (v) => v.toFixed(1), higherIsBetter: true },
-  { label: 'Avg Latency', key: 'average_latency_ms', format: (v) => `${v.toFixed(0)}ms`, higherIsBetter: false },
+  { label: 'Avg Latency', key: 'average_latency_ms', format: (v) => `${v.toFixed(0)}ms`, higherIsBetter: false, optional: true },
   { label: 'Liquidity Depth', key: 'liquidity_depth_usd', format: (v) => `$${(v / 1000000).toFixed(2)}M`, higherIsBetter: true },
   { label: '24h Volume', key: 'liquidity_volume_24h_usd', format: (v) => `$${(v / 1000).toFixed(0)}K`, higherIsBetter: true },
-  { label: 'Avg Slippage', key: 'average_slippage_bps', format: (v) => `${v.toFixed(2)} bps`, higherIsBetter: false },
+  { label: 'Avg Slippage', key: 'average_slippage_bps', format: (v) => `${v.toFixed(2)} bps`, higherIsBetter: false, optional: true },
 ];
 
 interface MetricBounds {
@@ -170,10 +173,12 @@ interface MetricBounds {
 const ComparisonTableRow = memo(function ComparisonTableRow({
   corridor,
   rowIndex,
+  metrics,
   boundsMap,
 }: {
   corridor: CorridorMetrics;
   rowIndex: number;
+  metrics: MetricConfig[];
   boundsMap: Record<MetricKey, MetricBounds>;
 }) {
   return (
@@ -195,8 +200,18 @@ const ComparisonTableRow = memo(function ComparisonTableRow({
           </div>
         </div>
       </th>
-      {METRICS.map((metric) => {
+      {metrics.map((metric) => {
         const value = corridor[metric.key] as number;
+        if (metric.optional && !isMeasured(value)) {
+          return (
+            <td
+              key={metric.key}
+              className="px-4 py-4 whitespace-nowrap text-sm border-l border-gray-100 dark:border-slate-700 text-muted-foreground"
+            >
+              {NOT_MEASURED}
+            </td>
+          );
+        }
         const { best, worst } = boundsMap[metric.key];
         const range = Math.abs(best - worst);
         const position = range > 0 ? Math.abs(value - worst) / range : 0.5;
@@ -246,6 +261,11 @@ export function CorridorComparisonTable({ corridors, onExport }: CorridorCompari
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
+  const metrics = useMemo(
+    () => METRICS.filter((m) => !m.optional || corridors.some((c) => isMeasured(c[m.key]))),
+    [corridors],
+  );
+
   // Precompute best/worst per metric once in O(N * M) instead of per cell O(N^2 * M).
   const boundsMap = useMemo(() => {
     const result = {} as Record<MetricKey, MetricBounds>;
@@ -258,6 +278,7 @@ export function CorridorComparisonTable({ corridors, onExport }: CorridorCompari
       let maxVal = -Infinity;
       for (const c of corridors) {
         const v = c[metric.key] as number;
+        if (metric.optional && !isMeasured(v)) continue;
         if (v < minVal) minVal = v;
         if (v > maxVal) maxVal = v;
       }
@@ -327,7 +348,7 @@ export function CorridorComparisonTable({ corridors, onExport }: CorridorCompari
               >
                 Corridor
               </th>
-              {METRICS.map((metric) => (
+              {metrics.map((metric) => (
                 <th
                   key={metric.key}
                   scope="col"
@@ -360,6 +381,7 @@ export function CorridorComparisonTable({ corridors, onExport }: CorridorCompari
                       key={corridor.id}
                       corridor={corridor}
                       rowIndex={vItem.index}
+                      metrics={metrics}
                       boundsMap={boundsMap}
                     />
                   );
@@ -369,7 +391,8 @@ export function CorridorComparisonTable({ corridors, onExport }: CorridorCompari
                     key={corridor.id}
                     corridor={corridor}
                     rowIndex={idx}
-                    boundsMap={boundsMap}
+                    metrics={metrics}
+                      boundsMap={boundsMap}
                   />
                 ))}
           </tbody>

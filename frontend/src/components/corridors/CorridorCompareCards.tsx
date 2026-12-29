@@ -9,6 +9,7 @@ import {
   ArrowRight
 } from "lucide-react";
 import { CorridorMetrics } from "@/lib/api/corridors";
+import { formatLatency, formatSlippage } from "@/lib/corridor-metrics";
 
 interface CompareCardsProps {
     corridors: CorridorMetrics[];
@@ -119,19 +120,17 @@ export function CorridorCompareCards({ corridors }: CompareCardsProps) {
                                 <span
                                     className="font-semibold text-gray-900 dark:text-white"
                                     aria-labelledby={`latency-label-${corridor.id}`}
-                                    aria-label={`${corridor.average_latency_ms.toFixed(0)} milliseconds`}
                                 >
-                                    {corridor.average_latency_ms.toFixed(0)}ms
+                                    {formatLatency(corridor.average_latency_ms)}
                                 </span>
                             </div>
                             <div className="flex justify-between items-center text-sm mt-1">
                                 <span className="text-gray-500 dark:text-gray-400" id={`slippage-label-${corridor.id}`}>Avg Slippage</span>
                                 <span
-                                    className="font-semibold text-red-500"
+                                    className="font-semibold text-gray-900 dark:text-white"
                                     aria-labelledby={`slippage-label-${corridor.id}`}
-                                    aria-label={`${corridor.average_slippage_bps.toFixed(2)} basis points`}
                                 >
-                                    {corridor.average_slippage_bps.toFixed(2)} bps
+                                    {formatSlippage(corridor.average_slippage_bps)}
                                 </span>
                             </div>
                         </div>
@@ -139,46 +138,5 @@ export function CorridorCompareCards({ corridors }: CompareCardsProps) {
                 </article>
             ))}
         </div>
-    );
-}
-
-export function BestTimeToTransact({ corridors }: { corridors: CorridorMetrics[] }) {
-    const recommendations = corridors.map(c => {
-        let hour = "08:00 UTC";
-        let reason = "Lowest historical slippage";
-
-        if (c.success_rate < 90) {
-            hour = "14:00 UTC";
-            reason = "Peak network stability";
-        }
-
-        return { id: c.id, hour, reason };
-    });
-
-    return (
-        <section
-            className="bg-gradient-to-r from-blue-600 to-indigo-700 rounded-xl p-6 text-white shadow-lg mb-8"
-            aria-labelledby="best-time-heading"
-        >
-            <h3 id="best-time-heading" className="text-lg font-bold mb-4 flex items-center gap-2">
-                <Clock className="w-5 h-5" aria-hidden="true" /> Best Time to Transact
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6" role="list">
-                {recommendations.map(rec => (
-                    <div
-                        key={rec.id}
-                        className="bg-white/10 backdrop-blur-sm rounded-lg p-4 border border-white/20"
-                        role="listitem"
-                        aria-label={`Recommendation for ${rec.id}`}
-                    >
-                        <p className="text-blue-100 text-xs font-semibold mb-1" aria-hidden="true">{rec.id}</p>
-                        <p className="text-2xl font-bold mb-1" aria-label={`Recommended time: ${rec.hour}`}>
-                            {rec.hour}
-                        </p>
-                        <p className="text-xs text-blue-200">{rec.reason}</p>
-                    </div>
-                ))}
-            </div>
-        </section>
     );
 }

@@ -39,12 +39,12 @@ const RESULT_CODE_VARIANTS: Record<string, { bg: string; text: string; border: s
     text: "text-purple-700 dark:text-purple-300",
     border: "border-purple-500/30",
   },
-  op_cross_failed: {
+  op_too_few_offers: {
     bg: "bg-amber-500/10 dark:bg-amber-500/20",
     text: "text-amber-700 dark:text-amber-300",
     border: "border-amber-500/30",
   },
-  tx_too_late: {
+  op_under_dest_min: {
     bg: "bg-indigo-500/10 dark:bg-indigo-500/20",
     text: "text-indigo-700 dark:text-indigo-300",
     border: "border-indigo-500/30",
@@ -93,7 +93,8 @@ const FailureTableRow = memo(function FailureTableRow({
         {fail.category.replace(/_/g, " ")}
       </td>
       <td className="py-3 px-3 whitespace-nowrap font-bold text-gray-900 dark:text-white">
-        ${fail.amount.toFixed(2)}
+        {fail.amount.toFixed(2)}
+        {fail.amount_asset ? ` ${fail.amount_asset}` : ""}
       </td>
       <td className="py-3 px-3 whitespace-nowrap">
         <div className="flex items-center gap-1.5 text-muted-foreground">
@@ -189,7 +190,7 @@ export function CorridorRecentFailures({ corridorKey }: CorridorRecentFailuresPr
           </h3>
           {data && data.total > 0 && (
             <Badge variant="outline" className="border-red-500/30 text-red-500 font-mono text-xs">
-              {data.total} recorded
+              {data.total} in recent sample
             </Badge>
           )}
         </div>
@@ -235,7 +236,7 @@ export function CorridorRecentFailures({ corridorKey }: CorridorRecentFailuresPr
             No Recent Payment Failures
           </p>
           <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
-            All recent payments in this corridor were settled successfully. Failed payments will appear here with Stellar operation result codes when detected.
+            None of the recent payments sampled for this corridor failed. Failed payments appear here with their Stellar result codes.
           </p>
         </div>
       ) : (

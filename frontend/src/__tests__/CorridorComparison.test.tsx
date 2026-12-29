@@ -131,6 +131,18 @@ describe('CorridorComparisonTable', () => {
     expect(screen.getByText('$4.50M')).toBeInTheDocument();
   });
 
+  it('leaves out latency and slippage when the backend did not measure them', () => {
+    const corridors = mockCorridors.map(({ average_slippage_bps: _slippage, ...c }) => ({
+      ...c,
+      average_latency_ms: 0,
+    }));
+    render(<CorridorComparisonTable corridors={corridors} />);
+
+    expect(screen.queryByText('Avg Latency')).not.toBeInTheDocument();
+    expect(screen.queryByText('Avg Slippage')).not.toBeInTheDocument();
+    expect(screen.getByText('Health Score')).toBeInTheDocument();
+  });
+
   it('formats latency values correctly', () => {
     render(<CorridorComparisonTable corridors={mockCorridors} />);
     

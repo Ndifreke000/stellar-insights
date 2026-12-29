@@ -32,23 +32,23 @@ export function useCorridorRangeView(data: CorridorDetailData | null) {
 
   const sliced = useMemo(() => {
     if (!data) return null;
-    const end = latestTimestamp([
-      data.historical_success_rate,
-      data.historical_volume,
-      data.historical_slippage,
-      data.liquidity_trends,
-    ]);
+    // Not every backend version sends every series.
+    const successRate = data.historical_success_rate ?? [];
+    const volume = data.historical_volume ?? [];
+    const slippage = data.historical_slippage ?? [];
+    const liquidity = data.liquidity_trends ?? [];
+    const end = latestTimestamp([successRate, volume, slippage, liquidity]);
     const cur = {
-      successRate: sliceRange(data.historical_success_rate, range, end),
-      volume: sliceRange(data.historical_volume, range, end),
-      slippage: sliceRange(data.historical_slippage, range, end),
-      liquidity: sliceRange(data.liquidity_trends, range, end),
+      successRate: sliceRange(successRate, range, end),
+      volume: sliceRange(volume, range, end),
+      slippage: sliceRange(slippage, range, end),
+      liquidity: sliceRange(liquidity, range, end),
     };
     const prev = {
-      successRate: slicePreviousRange(data.historical_success_rate, range, end),
-      volume: slicePreviousRange(data.historical_volume, range, end),
-      slippage: slicePreviousRange(data.historical_slippage, range, end),
-      liquidity: slicePreviousRange(data.liquidity_trends, range, end),
+      successRate: slicePreviousRange(successRate, range, end),
+      volume: slicePreviousRange(volume, range, end),
+      slippage: slicePreviousRange(slippage, range, end),
+      liquidity: slicePreviousRange(liquidity, range, end),
     };
     const metrics: ComparisonMetric[] = [
       {
@@ -66,13 +66,17 @@ export function useCorridorRangeView(data: CorridorDetailData | null) {
         higherIsBetter: true,
         format: usd,
       },
-      {
+    ];
+    if (liquidity.length > 0) {
+      metrics.push({
         label: "Liquidity (end of period)",
         delta: periodDelta(aggregate(cur.liquidity, "liquidity_usd", "last"), aggregate(prev.liquidity, "liquidity_usd", "last")),
         higherIsBetter: true,
         format: usd,
-      },
-      {
+      });
+    }
+    if (slippage.length > 0) {
+      metrics.push({
         label: "Avg slippage",
         delta: periodDelta(
           aggregate(cur.slippage, "average_slippage_bps", "mean"),
@@ -80,8 +84,8 @@ export function useCorridorRangeView(data: CorridorDetailData | null) {
         ),
         higherIsBetter: false,
         format: bps,
-      },
-    ];
+      });
+    }
     return { ...cur, metrics };
   }, [data, range]);
 

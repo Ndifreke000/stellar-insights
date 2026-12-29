@@ -24,6 +24,7 @@ describe("CorridorRecentFailures", () => {
           source_account: "GAEXAMPLEACCOUNT1",
           destination_account: "GBEXAMPLEACCOUNT2",
           amount: 1500,
+          amount_asset: "USDC",
           result_code: "op_underfunded",
           category: "insufficient_funds",
           error_message: "Not enough source balance to fulfill payment",
@@ -41,7 +42,7 @@ describe("CorridorRecentFailures", () => {
 
     await waitFor(() => {
       expect(screen.getByText("op_underfunded")).toBeInTheDocument();
-      expect(screen.getByText("$1500.00")).toBeInTheDocument();
+      expect(screen.getByText("1500.00 USDC")).toBeInTheDocument();
       expect(screen.getByText(/insufficient funds/i)).toBeInTheDocument();
       expect(screen.getByText(/Not enough source balance to fulfill payment/i)).toBeInTheDocument();
     });
@@ -61,7 +62,7 @@ describe("CorridorRecentFailures", () => {
 
     await waitFor(() => {
       expect(screen.getByText(/No Recent Payment Failures/i)).toBeInTheDocument();
-      expect(screen.getByText(/All recent payments in this corridor were settled successfully/i)).toBeInTheDocument();
+      expect(screen.getByText(/None of the recent payments sampled for this corridor failed/i)).toBeInTheDocument();
     });
   });
 

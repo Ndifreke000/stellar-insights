@@ -11,6 +11,7 @@ export interface CorridorMetrics {
   total_attempts: number;
   successful_payments: number;
   failed_payments: number;
+  /** 0 when not measured, which is always the case for the current backend. */
   average_latency_ms: number;
   median_latency_ms: number;
   p95_latency_ms: number;
@@ -18,7 +19,8 @@ export interface CorridorMetrics {
   liquidity_depth_usd: number;
   liquidity_volume_24h_usd: number;
   liquidity_trend: "increasing" | "stable" | "decreasing";
-  average_slippage_bps: number;
+  /** Absent: the backend does not measure corridor slippage. */
+  average_slippage_bps?: number;
   health_score: number;
   last_updated: string;
 }
@@ -31,8 +33,8 @@ export interface CorridorDetailData {
   historical_success_rate: SuccessRateDataPoint[];
   latency_distribution: LatencyDataPoint[];
   liquidity_trends: LiquidityDataPoint[];
-  historical_volume: VolumeDataPoint[];
-  historical_slippage: SlippageDataPoint[];
+  historical_volume?: VolumeDataPoint[];
+  historical_slippage?: SlippageDataPoint[];
   related_corridors?: CorridorMetrics[];
 }
 
@@ -52,6 +54,8 @@ export interface CorridorFailedPayment {
   source_account: string;
   destination_account: string;
   amount: number;
+  /** Asset code `amount` is denominated in. */
+  amount_asset?: string;
   result_code: string;
   category: string;
   error_message: string;
@@ -74,20 +78,10 @@ export async function getCorridorFailures(
   page = 1,
   limit = 10,
 ): Promise<PaginatedCorridorFailures> {
-  try {
-    return await api.get<PaginatedCorridorFailures>(
-      `/corridors/${encodeURIComponent(corridorKey)}/failures?page=${page}&limit=${limit}`,
-    );
-  } catch {
-    return {
-      corridor_key: corridorKey,
-      items: [],
-      total: 0,
-      page,
-      page_size: limit,
-      total_pages: 0,
-    };
-  }
+  // Errors propagate: an unreachable API must not read as "no failures".
+  return api.get<PaginatedCorridorFailures>(
+    `/corridors/${encodeURIComponent(corridorKey)}/failures?page=${page}&limit=${limit}`,
+  );
 }
 
 export interface CorridorFilters {

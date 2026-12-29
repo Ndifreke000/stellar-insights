@@ -536,10 +536,10 @@ function CorridorsPageContent() {
                 <div className="space-y-3">
                   <div className="flex justify-between items-center text-[10px] font-mono uppercase tracking-tighter">
                     <span className="text-muted-foreground">
-                      Settlement Time
+                      Payments Sampled
                     </span>
                     <span className="text-accent font-bold">
-                      {corridor.average_latency_ms.toFixed(0)}ms
+                      {corridor.total_attempts.toLocaleString()}
                     </span>
                   </div>
                   <div className="flex justify-between items-center text-[10px] font-mono uppercase tracking-tighter">

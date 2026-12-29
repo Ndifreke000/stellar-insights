@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import type { CorridorMetrics } from "@/lib/api/corridors";
+import { formatLatency } from "@/lib/corridor-metrics";
 
 export type CorridorTableSortField =
   | "health_score"
@@ -151,7 +152,7 @@ const LatencyCell = memo(function LatencyCell({
       role="cell"
       className="flex-1 px-3 text-xs font-mono text-accent font-semibold"
     >
-      {latencyMs.toFixed(0)}ms
+      {formatLatency(latencyMs, "n/a")}
     </div>
   );
 });

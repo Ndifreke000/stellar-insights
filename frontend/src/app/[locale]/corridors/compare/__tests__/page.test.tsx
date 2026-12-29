@@ -27,7 +27,6 @@ vi.mock("@/components/corridors/CorridorCompareCards", () => ({
   CorridorCompareCards: ({ corridors }: { corridors: { id: string }[] }) => (
     <div data-testid="compared">{corridors.map((c) => c.id).join(",")}</div>
   ),
-  BestTimeToTransact: () => null,
 }));
 vi.mock("@/components/CorridorComparisonTable", () => ({
   CorridorComparisonTable: () => null,

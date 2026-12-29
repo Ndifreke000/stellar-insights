@@ -9,7 +9,6 @@ import {
   Droplets,
   CheckCircle2,
   AlertCircle,
-  Clock,
   BarChart3,
   ChevronRight,
   Home,
@@ -17,6 +16,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CorridorMetrics } from "@/lib/api/corridors";
+import { formatLatency } from "@/lib/corridor-metrics";
 import { ObservedDataNotice } from "@/components/corridors/ObservedDataError";
 import { useCorridorDetail, useRealtimeCacheSync } from "@/lib/react-query/queries";
 import { logger } from "@/lib/logger";
@@ -305,17 +305,15 @@ function CorridorDetailContent() {
           <div className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg p-6 hover:border-blue-500 transition-colors">
             <div className="flex items-center justify-between mb-4">
               <span className="text-muted-foreground dark:text-muted-foreground text-sm font-medium">
-                Avg Latency
+                Failed Payments
               </span>
-              <Clock className="w-5 h-5 text-blue-500" />
+              <AlertCircle className="w-5 h-5 text-blue-500" />
             </div>
             <div className="text-3xl font-bold text-blue-500">
-              {corridor.average_latency_ms.toFixed(0)}
-              <span className="text-xl">ms</span>
+              {corridor.failed_payments.toLocaleString()}
             </div>
             <p className="text-muted-foreground dark:text-muted-foreground text-xs mt-2">
-              Med: {corridor.median_latency_ms}ms | P99:{" "}
-              {corridor.p99_latency_ms}ms
+              Settlement time: {formatLatency(corridor.average_latency_ms).toLowerCase()}
             </p>
           </div>
 
@@ -373,15 +371,22 @@ function CorridorDetailContent() {
           <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden">
             <VolumeTrendChart data={rangeView.sliced?.volume ?? []} rangeLabel={RANGE_LABEL[rangeView.range]} />
           </div>
-          <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden">
-            <SlippageTrendChart data={rangeView.sliced?.slippage ?? []} rangeLabel={RANGE_LABEL[rangeView.range]} />
-          </div>
-          <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden">
-            <LatencyDistributionChart data={data.latency_distribution} />
-          </div>
-          <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden lg:col-span-2">
-            <LiquidityTrendChart data={rangeView.sliced?.liquidity ?? []} rangeLabel={RANGE_LABEL[rangeView.range]} />
-          </div>
+          {/* The backend does not measure these yet; show each chart only when it has data. */}
+          {(data.historical_slippage?.length ?? 0) > 0 && (
+            <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden">
+              <SlippageTrendChart data={rangeView.sliced?.slippage ?? []} rangeLabel={RANGE_LABEL[rangeView.range]} />
+            </div>
+          )}
+          {data.latency_distribution.length > 0 && (
+            <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden">
+              <LatencyDistributionChart data={data.latency_distribution} />
+            </div>
+          )}
+          {data.liquidity_trends.length > 0 && (
+            <div className="border border-gray-200 dark:border-slate-700 rounded-lg shadow-sm overflow-hidden lg:col-span-2">
+              <LiquidityTrendChart data={rangeView.sliced?.liquidity ?? []} rangeLabel={RANGE_LABEL[rangeView.range]} />
+            </div>
+          )}
         </div>
 
         <CorridorRecentFailures corridorKey={corridorPair} />
@@ -439,8 +444,8 @@ function CorridorDetailContent() {
         <div className="mt-8 p-4 bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg text-gray-600 dark:text-gray-400 text-sm">
           <p>Last updated: {lastUpdate.toLocaleString()}</p>
           <p className="mt-2 text-xs">
-            Charts update every 5 minutes with 30-day historical data. Real-time
-            updates via WebSocket.
+            Figures come from the most recent payments on the network, refreshed
+            every 5 minutes. Live updates arrive over WebSocket.
           </p>
         </div>
 

@@ -129,14 +129,14 @@ export function SuccessRateCompareChart({ corridors }: CompareChartsProps) {
 export function VolumeCompareChart({ corridors }: CompareChartsProps) {
   const allTimestamps = Array.from(
     new Set(
-      corridors.flatMap((c) => c.historical_volume.map((d) => d.timestamp)),
+      corridors.flatMap((c) => (c.historical_volume ?? []).map((d) => d.timestamp)),
     ),
   ).sort();
 
   const chartData = allTimestamps.map((ts) => {
     const dataPoint: Record<string, string | number> = { timestamp: ts };
     corridors.forEach((c) => {
-      const point = c.historical_volume.find((d) => d.timestamp === ts);
+      const point = c.historical_volume?.find((d) => d.timestamp === ts);
       if (point) {
         dataPoint[c.corridor.id] = point.volume_usd;
       }
@@ -232,14 +232,14 @@ export function VolumeCompareChart({ corridors }: CompareChartsProps) {
 export function SlippageCompareChart({ corridors }: CompareChartsProps) {
   const allTimestamps = Array.from(
     new Set(
-      corridors.flatMap((c) => c.historical_slippage.map((d) => d.timestamp)),
+      corridors.flatMap((c) => (c.historical_slippage ?? []).map((d) => d.timestamp)),
     ),
   ).sort();
 
   const chartData = allTimestamps.map((ts) => {
     const dataPoint: Record<string, string | number> = { timestamp: ts };
     corridors.forEach((c) => {
-      const point = c.historical_slippage.find((d) => d.timestamp === ts);
+      const point = c.historical_slippage?.find((d) => d.timestamp === ts);
       if (point) {
         dataPoint[c.corridor.id] = point.average_slippage_bps;
       }

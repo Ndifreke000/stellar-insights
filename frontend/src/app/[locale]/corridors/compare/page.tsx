@@ -17,11 +17,9 @@ import {
 import { Link } from "@/i18n/navigation";
 import { CorridorDetailData } from "@/lib/api/corridors";
 import { useCorridorDetails } from "@/lib/react-query/queries";
-import {
-  CorridorCompareCards,
-  BestTimeToTransact,
-} from "@/components/corridors/CorridorCompareCards";
+import { CorridorCompareCards } from "@/components/corridors/CorridorCompareCards";
 import { CorridorComparisonTable } from "@/components/CorridorComparisonTable";
+import { isMeasured } from "@/lib/corridor-metrics";
 import { LoadingState } from "@/components/ui/states";
 import dynamic from "next/dynamic";
 import { SkeletonChart } from "@/components/ui/Skeleton";
@@ -107,10 +105,10 @@ function ComparisonContent() {
       `${d.corridor.source_asset}-${d.corridor.destination_asset}`,
       d.corridor.success_rate.toFixed(2),
       d.corridor.health_score.toFixed(1),
-      d.corridor.average_latency_ms.toFixed(0),
+      isMeasured(d.corridor.average_latency_ms) ? d.corridor.average_latency_ms.toFixed(0) : "",
       d.corridor.liquidity_depth_usd.toFixed(2),
       d.corridor.liquidity_volume_24h_usd.toFixed(2),
-      d.corridor.average_slippage_bps.toFixed(2),
+      isMeasured(d.corridor.average_slippage_bps) ? d.corridor.average_slippage_bps.toFixed(2) : "",
       d.corridor.total_attempts,
       d.corridor.successful_payments,
       d.corridor.failed_payments,
@@ -314,16 +312,13 @@ function ComparisonContent() {
         onExport={handleExportCSV}
       />
 
-      {/* Recommendations */}
-      <BestTimeToTransact corridors={corridorData.map((d) => d.corridor)} />
-
       {/* Charts Section */}
       <div className="grid grid-cols-1 gap-8">
         <SuccessRateCompareChart corridors={corridorData} />
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          <VolumeCompareChart corridors={corridorData} />
+        <VolumeCompareChart corridors={corridorData} />
+        {corridorData.some((d) => (d.historical_slippage ?? []).length > 0) && (
           <SlippageCompareChart corridors={corridorData} />
-        </div>
+        )}
       </div>
       </>
       )}
