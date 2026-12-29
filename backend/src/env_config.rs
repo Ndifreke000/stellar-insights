@@ -78,6 +78,7 @@ const KNOWN_VARS: &[&str] = &[
     "RPC_RATE_LIMIT_BURST_SIZE",
     "RPC_RATE_LIMIT_QUEUE_SIZE",
     "RPC_RATE_LIMIT_REQUESTS_PER_MINUTE",
+    "RUST_LOG",
     "SEP10_CHALLENGE_EXPIRY_SECONDS",
     "SEP10_HOME_DOMAIN",
     "SEP10_SERVER_PUBLIC_KEY",
@@ -920,6 +921,21 @@ mod tests {
             "JWT_ACTIVE_KID",
         ] {
             assert!(KNOWN_VARS.contains(&var), "{var} missing from KNOWN_VARS");
+        }
+    }
+
+    /// The README quick start copies `.env.example`, so startup must accept
+    /// every variable named in it, commented out or not.
+    #[test]
+    fn env_example_only_names_known_vars() {
+        for line in include_str!("../.env.example").lines() {
+            let line = line.trim_start_matches(['#', ' ']);
+            let Some((name, _)) = line.split_once('=') else {
+                continue;
+            };
+            if APP_PREFIXES.iter().any(|prefix| name.starts_with(prefix)) && !name.contains(' ') {
+                assert!(KNOWN_VARS.contains(&name), "{name} is not in KNOWN_VARS");
+            }
         }
     }
 

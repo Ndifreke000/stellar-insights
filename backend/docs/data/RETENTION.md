@@ -80,7 +80,11 @@ This ensures:
 
 ## API Request Log Retention
 
-`api_request_logs` (created by migration `069_create_api_request_logs.sql`) grows unbounded if left unmanaged, which inflates the SQLite file size and backup time. The retention job now covers this table using the same non-blocking batched deletion strategy as other tables.
+> **Not implemented yet.** Migration 069 creates `api_request_logs`, but the retention job in
+> `src/services/retention.rs` does not touch it and nothing reads the variables below. This section is
+> the planned design.
+
+`api_request_logs` (created by migration `069_create_api_request_logs.sql`) grows unbounded if left unmanaged, which inflates the SQLite file size and backup time. The plan is to cover it with the same non-blocking batched deletion strategy as other tables.
 
 ### Retention policy
 

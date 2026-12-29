@@ -62,7 +62,7 @@ Add backend to `elk/docker-compose.yml`:
 backend:
   build: ../backend
   environment:
-    - DATABASE_URL=sqlite:./payraider.db
+    - DATABASE_URL=sqlite:./payraider.db?mode=rwc
     - LOG_FORMAT=json
     - RUST_LOG=backend=info,tower_http=info
   ports:

@@ -109,7 +109,7 @@ backend:
   ports:
     - "8080:8080"
   environment:
-    - DATABASE_URL=sqlite:./payraider.db
+    - DATABASE_URL=sqlite:./payraider.db?mode=rwc
     - LOG_FORMAT=json
     - RUST_LOG=info
   depends_on:
