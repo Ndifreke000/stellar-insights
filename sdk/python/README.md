@@ -1,11 +1,13 @@
 # payraider
 
-Official Python SDK for the [PayRaider](https://payraider.com) API — real-time payment corridor and anchor analytics for the Stellar network.
+Python SDK for the [PayRaider](https://github.com/Ndifreke000/stellar-insights) API: payment corridor and anchor analytics for the Stellar network.
 
 ## Install
 
+Not on PyPI yet. Install from this repository:
+
 ```bash
-pip install payraider
+pip install ./sdk/python
 ```
 
 ## Usage

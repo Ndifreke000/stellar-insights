@@ -2,28 +2,25 @@
 
 ## Overview
 
-The PayRaider API provides real-time payment analytics, anchor monitoring, and cross-border payment corridor insights for the Stellar network.
+The API serves payment corridor, anchor and asset analytics for the Stellar network. Its main endpoint is the pre-payment check, `GET /api/v1/preflight`.
 
-**Base URL:** `https://api.payraider.io`  
-**API Version:** 1.0.0  
-**OpenAPI Spec:** `/api-docs/openapi.json`
+There is no public hosted instance. The examples use a backend running on your machine.
 
-## Interactive API Explorer
+**Base URL:** `http://localhost:8080`
+**OpenAPI spec:** [`docs/openapi.json`](../../../docs/openapi.json), which lists every endpoint with its parameters and response types. A running backend also serves Swagger UI at `/api/docs`.
 
-Access the interactive Swagger UI at:
-- **Development:** `http://localhost:8080/swagger-ui`
-- **Production:** `https://api.payraider.io/swagger-ui`
+The spec also describes some handlers that the server does not mount yet: SEP-31, contract events, `/api/verifications` and the `/api/snapshots` generate and health routes. They return 404 and are left out below. Sign-in, API key, billing and transaction routes are mounted only when SEP-10 (`SEP10_SERVER_PUBLIC_KEY`) and Redis are set up.
 
 ## Authentication
 
-### API Key Authentication
-
-Include your API key in the `Authorization` header:
+Read-only endpoints, including preflight, corridors and anchors, need no key. An API key gives you your own rate limit. Send it as a bearer token:
 
 ```bash
 curl -H "Authorization: Bearer YOUR_API_KEY" \
-  https://api.payraider.io/api/anchors
+  http://localhost:8080/api/anchors
 ```
+
+The [integration guide](../../../docs/guides/INTEGRATION_GUIDE.md) shows how to create a key.
 
 ### OAuth 2.0
 
@@ -31,7 +28,7 @@ For third-party integrations, use OAuth 2.0:
 
 ```bash
 # Get authorization code
-GET /api/oauth/authorize?client_id=YOUR_CLIENT_ID&redirect_uri=YOUR_REDIRECT_URI
+POST /api/oauth/authorize
 
 # Exchange for access token
 POST /api/oauth/token
@@ -47,45 +44,39 @@ Content-Type: application/json
 
 ## Core Endpoints
 
+### Pre-payment check
+- `GET /api/v1/preflight` - Decision for one payment (`proceed`, `caution`, `hold` or `unknown`)
+- `POST /api/v1/preflight` - Same, with a JSON body
+- `POST /api/v1/preflight/batch` - Check 1 to 100 payments
+
+See the [decision model](../services/DECISION_MODEL.md).
+
 ### Anchors
 - `GET /api/anchors` - List all anchors
 - `GET /api/anchors/{id}` - Get anchor details
 - `GET /api/anchors/account/{account}` - Get anchor by account
-- `GET /api/anchors/{id}/muxed` - Get muxed account analytics
+- `GET /api/analytics/muxed` - Get muxed account analytics
 
 ### Payment Corridors
 - `GET /api/corridors` - List payment corridors
 - `GET /api/corridors/{corridor_key}` - Get corridor details
+- `GET /api/corridors/{corridor_key}/failures` - Failed payments among the last 1,000 network payments, with Stellar result codes
+- `GET /api/corridors/{corridor_key}/health-score` - Get the health score
 
-### Contract Events
-- `GET /api/analytics/verification-summary` - Get smart contract verification summary
-- `GET /api/analytics/contract-events` - List contract events
-- `GET /api/analytics/contract-events/{id}` - Get details of a contract event
-- `GET /api/analytics/contract-events/epoch/{epoch}` - List contract events for a specific epoch
-- `GET /api/analytics/event-stats` - Get contract event statistics
-
-### SEP-31 Proxy
-- `GET /api/sep31/info` - Get SEP-31 anchor info
-- `POST /api/sep31/quote` - Create a SEP-31 payment quote
-- `POST /api/sep31/transactions` - Create a SEP-31 transaction
-- `GET /api/sep31/transactions` - List SEP-31 transactions
-- `GET /api/sep31/transactions/{id}` - Get a specific SEP-31 transaction
-- `GET /api/sep31/customer` - Get KYC customer information
-- `PUT /api/sep31/customer` - Update KYC customer information
-- `GET /api/sep31/anchors` - List configured SEP-31 anchors
+A corridor key is `CODE:ISSUER->CODE:ISSUER` (URL-encoded), with `XLM:native` for XLM. Latency fields are always 0 because settlement time is not measured.
 
 ### Snapshots
-- `POST /api/snapshots/generate` - Generate a ledger state snapshot
-- `GET /api/snapshots/contract/health` - Check health of snapshot contract service
+- `GET /api/v1/snapshots/{id}` - Get a snapshot
+- `GET /api/v1/snapshots/{id}/verify` - Check a snapshot against the hash stored on Stellar
+- `GET /api/v1/snapshots/chain/verify` - Check the whole hash chain
 
 ### Price Feed
-- `GET /api/prices` - Get current asset prices
-- `GET /api/prices/{asset}` - Get specific asset price
-- `POST /api/prices/convert` - Convert between assets
+- `GET /api/prices?asset=...` - Get the price of an asset
+- `GET /api/prices/batch` - Get several prices
+- `GET /api/prices/convert?asset=...&amount=...` - Convert an amount to USD
 
 ### Cost Calculator
-- `POST /api/cost-calculator/estimate` - Estimate payment costs
-- `POST /api/cost-calculator/routes` - Compare payment routes
+- `POST /api/cost-calculator/estimate` - Estimate payment costs and compare routes
 
 ### Alerts
 - `GET /api/alerts/rules` - List alert rules
@@ -95,94 +86,45 @@ Content-Type: application/json
 - `GET /api/alerts/history` - Get alert history
 
 ### Webhooks
-- `POST /api/webhooks` - Register webhook
-- `GET /api/webhooks` - List webhooks
-- `DELETE /api/webhooks/{id}` - Delete webhook
-- `POST /api/webhooks/{id}/test` - Test webhook
+- `POST /api/v1/webhooks` - Register webhook
+- `GET /api/v1/webhooks` - List webhooks
+- `DELETE /api/v1/webhooks/{id}` - Delete webhook
+- `POST /api/v1/webhooks/{id}/test` - Test webhook
 
-## Request/Response Examples
+## Examples
 
-### Get Anchor Details
+### Check a payment
 
-**Request:**
 ```bash
-curl -X GET "https://api.payraider.io/api/anchors/anchor-123" \
-  -H "Authorization: Bearer YOUR_API_KEY"
+curl "http://localhost:8080/api/v1/preflight?source_asset=XLM&destination_asset=USDC&amount_usd=100"
 ```
 
-**Response:**
+The [decision model](../services/DECISION_MODEL.md#example-full-response) shows a full response.
+
+### Estimate payment costs
+
+```bash
+curl -X POST "http://localhost:8080/api/cost-calculator/estimate" \
+  -H "Content-Type: application/json" \
+  -d '{"source_currency": "USDC", "destination_currency": "NGN", "source_amount": 1000}'
+```
+
+The response has `best_route`, every route in `routes` with its cost breakdown, and the network `fee_model`.
+
+## Error Handling
+
+Most errors have this shape. `details` and `request_id` are optional:
+
 ```json
 {
-  "id": "anchor-123",
-  "name": "Example Anchor",
-  "account": "GBUQWP3BOUZX34ULNQG23RQ6F4BVWCIYHBT6RIKCEWXC5ZAZMQG5HJ5",
-  "domain": "example.com",
-  "status": "active",
-  "metrics": {
-    "total_transactions": 15234,
-    "success_rate": 0.9987,
-    "avg_transaction_time_ms": 2340,
-    "total_volume_usd": 5234000
+  "error": {
+    "code": "INVALID_AMOUNT",
+    "message": "amount_usd must be a positive number"
   }
 }
 ```
 
-### Estimate Payment Costs
-
-**Request:**
-```bash
-curl -X POST "https://api.payraider.io/api/cost-calculator/estimate" \
-  -H "Authorization: Bearer YOUR_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "source_asset": "USD:GBUQWP3BOUZX34ULNQG23RQ6F4BVWCIYHBT6RIKCEWXC5ZAZMQG5HJ5",
-    "destination_asset": "EUR:GBUQWP3BOUZX34ULNQG23RQ6F4BVWCIYHBT6RIKCEWXC5ZAZMQG5HJ5",
-    "amount": 1000
-  }'
-```
-
-**Response:**
-```json
-{
-  "routes": [
-    {
-      "path": ["USD", "EUR"],
-      "total_cost": 15.50,
-      "exchange_rate": 0.92,
-      "fees": {
-        "network_fee": 0.00001,
-        "bridge_fee": 0.50,
-        "liquidity_fee": 15.00
-      },
-      "estimated_time_ms": 3000
-    }
-  ]
-}
-```
-
-## Error Handling
-
-All errors follow a consistent format:
-
-```json
-{
-  "error": "INVALID_REQUEST",
-  "message": "Missing required parameter: source_asset",
-  "status": 400,
-  "request_id": "req-12345"
-}
-```
-
-### Common Error Codes
-
-| Code | Status | Description |
-|------|--------|-------------|
-| `INVALID_REQUEST` | 400 | Invalid request parameters |
-| `UNAUTHORIZED` | 401 | Missing or invalid authentication |
-| `FORBIDDEN` | 403 | Insufficient permissions |
-| `NOT_FOUND` | 404 | Resource not found |
-| `RATE_LIMITED` | 429 | Too many requests |
-| `INTERNAL_ERROR` | 500 | Server error |
+Use the HTTP status to tell the kind of error: 400 invalid input, 401 not signed in, 403 not allowed, 404 not found, 429 too many requests, 500 server error, 503 a service the API needs is unavailable. The code gives the exact reason.
 
 ## Rate Limiting
 
@@ -202,10 +144,7 @@ The API implements a three-tier rate limiting system based on client authenticat
    - Include key in `Authorization: Bearer YOUR_API_KEY` header
    - Keys follow format `si_live_*` (production) or `si_test_*` (testing)
 
-2. **Premium tier:** Contact support@payraider.io with your use case
-   - Specify your expected request volume
-   - Include your API key ID
-   - Include organization name and contact information
+2. **Premium tier:** pay for the Pro plan in USDC through `POST /api/billing/invoices` (only when the operator set `PAYRAIDER_TREASURY_ACCOUNT`)
 
 ### Per-Endpoint Rate Limits
 
@@ -213,8 +152,6 @@ Some endpoints have stricter limits due to computational cost:
 
 | Endpoint | Authenticated | Premium |
 |----------|---------------|---------|
-| `/api/export/csv` | 10/min | 20/min |
-| `/api/export/excel` | 10/min | 20/min |
 | `/api/analytics` | 40/min | 100/min |
 | `/api/rpc` | 200/min | 500/min |
 
@@ -334,40 +271,43 @@ def fetch_with_rate_limit(url, headers=None):
 2. **Implement backoff:** Use `Retry-After` header value when implementing retries
 3. **Batch requests:** Group multiple queries into single requests when possible
 4. **Cache results:** Store responses with appropriate TTLs to reduce API calls
-5. **Contact support:** If you consistently hit rate limits, request a higher tier
 
 ## Pagination
 
 List endpoints support pagination:
 
 ```bash
-GET /api/anchors?page=1&limit=50&sort=name&order=asc
+GET /api/anchors?limit=50&cursor=NEXT_CURSOR
 ```
 
 **Response:**
 ```json
 {
-  "data": [...],
+  "data": [],
   "pagination": {
-    "page": 1,
     "limit": 50,
-    "total": 1234,
-    "pages": 25
+    "total": 312,
+    "has_next": true,
+    "has_prev": false,
+    "next_cursor": "djE6bzo1MA",
+    "prev_cursor": null
   }
 }
 ```
+
+Pass `next_cursor` as `cursor` to get the next page. `offset` still works but is deprecated.
 
 ## WebSocket API
 
 Real-time updates via WebSocket:
 
 ```javascript
-const ws = new WebSocket('wss://api.payraider.io/ws');
+const ws = new WebSocket('ws://localhost:8080/ws');
 
 ws.onopen = () => {
   ws.send(JSON.stringify({
     type: 'subscribe',
-    channel: 'corridor:USD:EUR'
+    channels: ['corridor:USDC:ISSUER->XLM:native']
   }));
 };
 
@@ -377,18 +317,13 @@ ws.onmessage = (event) => {
 };
 ```
 
-## SDKs and Libraries
+## SDKs
 
-- **JavaScript/TypeScript:** `npm install @payraider/sdk`
-- **Python:** `pip install payraider`
-- **Go:** `go get github.com/payraider/go-sdk`
+TypeScript, React and Python clients are in [`sdk/`](../../../sdk/docs/README.md). They are not on npm or PyPI yet. Set the base URL to your own backend.
 
 ## Support
 
-- **Documentation:** https://docs.payraider.io
-- **API Status:** https://status.payraider.io
-- **Support Email:** support@payraider.io
-- **GitHub Issues:** https://github.com/Ndifreke000/payraider/issues
+Open an issue on [GitHub](https://github.com/Ndifreke000/stellar-insights/issues).
 
 ## Changelog
 

@@ -1,4 +1,4 @@
-# 🌐 PayRaider RPC API Documentation
+# PayRaider RPC API Documentation
 
 **Version:** v0.1.0  
 **Last Updated:** February 26, 2026
@@ -13,7 +13,7 @@ Complete API reference for accessing real-time Stellar blockchain data and analy
 
 ---
 
-## 📋 Table of Contents
+## Table of Contents
 
 1. [Quick Start](#quick-start)
 2. [Configuration](#configuration)
@@ -25,7 +25,7 @@ Complete API reference for accessing real-time Stellar blockchain data and analy
 
 ---
 
-## 🚀 Quick Start
+## Quick Start
 
 ### Base URLs
 
@@ -88,7 +88,7 @@ curl http://localhost:8080/api/v2/status
 
 ---
 
-## 🔧 Configuration
+## Configuration
 
 ### Environment Variables
 
@@ -96,7 +96,7 @@ Create `.env` file in backend directory:
 
 ```env
 # Database
-DATABASE_URL=sqlite:payraider.db
+DATABASE_URL=sqlite:payraider.db?mode=rwc
 
 # Server
 SERVER_HOST=127.0.0.1
@@ -125,7 +125,7 @@ Returns mock data for all RPC endpoints.
 
 ---
 
-## 🔌 RPC Endpoints
+## RPC Endpoints
 
 ### Health Check
 
@@ -382,7 +382,7 @@ limit=10"
 
 ---
 
-## 📊 Analytics Endpoints
+## Analytics Endpoints
 
 ### Anchors
 
@@ -596,7 +596,7 @@ curl -X POST http://localhost:8080/api/corridors \
 
 ---
 
-## 📝 Response Codes
+## Response Codes
 
 | Code | Description |
 |------|-------------|
@@ -612,7 +612,7 @@ curl -X POST http://localhost:8080/api/corridors \
 
 ---
 
-## 💡 Usage Examples
+## Usage Examples
 
 ### JavaScript/TypeScript
 
@@ -732,7 +732,7 @@ curl -X PUT http://localhost:8080/api/anchors/1/metrics \
 
 ---
 
-## 🔗 External Resources
+## External Resources
 
 - **OnFinality RPC:** https://stellar.api.onfinality.io/public
 - **Stellar Horizon:** https://horizon.stellar.org
@@ -742,7 +742,7 @@ curl -X PUT http://localhost:8080/api/anchors/1/metrics \
 
 ---
 
-## 🔐 Authentication
+## Authentication
 
 Currently, the API is open for development. Production deployment should implement:
 
@@ -755,7 +755,7 @@ See `FUTURE_TASKS.md` for authentication implementation plan.
 
 ---
 
-## 📈 Rate Limiting
+## Rate Limiting
 
 **Current Limits (Development):**
 - No rate limiting
@@ -767,7 +767,7 @@ See `FUTURE_TASKS.md` for authentication implementation plan.
 
 ---
 
-## 🐛 Error Handling
+## Error Handling
 
 All errors follow this format:
 

@@ -1,11 +1,13 @@
 # @payraider/react
 
-React hooks and components for [PayRaider](https://github.com/Ndifreke000/payraider), built on top of [`@payraider/sdk`](../typescript).
+React hooks and components for [PayRaider](https://github.com/Ndifreke000/stellar-insights), built on top of [`@payraider/sdk`](../typescript).
 
 ## Install
 
+Not on npm yet. Build `sdk/typescript` and `sdk/react` in this repository, then install both from their folders:
+
 ```bash
-npm install @payraider/react @payraider/sdk
+npm install /path/to/stellar-insights/sdk/typescript /path/to/stellar-insights/sdk/react
 ```
 
 ## Quickstart

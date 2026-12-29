@@ -3,15 +3,15 @@
 > Tracking issue: [#2849](https://github.com/Ndifreke000/stellar-insights/issues/2849)
 > Status: the inventory below is the **current** state of `.github/workflows/`. The consolidation at the end is still a **proposal**; nothing in that section is implemented.
 
-Workflows that were deleted because they were failing on `main` (rust-lint, coverage, CodeQL, OpenAPI checks, contract fuzzing, testnet deploy, Vault tests, terraform validation, commitlint, and others) are listed with their failure causes in [REMOVED_CI_WORKFLOWS.md](REMOVED_CI_WORKFLOWS.md).
+Workflows that were deleted because they were failing on `main` (rust-lint, coverage, an older CodeQL setup, OpenAPI checks, contract fuzzing, testnet deploy, Vault tests, terraform validation, commitlint, and others) are listed with their failure causes in [REMOVED_CI_WORKFLOWS.md](REMOVED_CI_WORKFLOWS.md).
 
-## Current inventory (25 workflows)
+## Current inventory (28 workflows)
 
 ### Pull request checks
 
 | Workflow | Triggers on | Jobs |
 | --- | --- | --- |
-| `backend-ci.yml` | `backend/**` | `backend`: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` |
+| `backend-ci.yml` | `backend/**` (also on push to `main`) | `backend`: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` |
 | `migration-safety.yml` | `backend/migrations/**`, `backend/src/database.rs` | `lint-migrations`, `test-schema-compatibility`, `check-no-destructive-without-marker` |
 | `rate-limit-redis.yml` | `backend/src/rate_limit.rs` and its tests | `redis-rate-limit` (Redis service container) |
 | `frontend-build.yml` | `frontend/**` | `build` |
@@ -29,6 +29,8 @@ Workflows that were deleted because they were failing on `main` (rust-lint, cove
 | `secret-scanning.yml` | every PR / push to `main` | `trufflehog`, `tracked-credentials` |
 | `enforce-folder-size.yml` | every push and PR | `policy_check` |
 | `pr-malware-guard.yml` | `pull_request_target` | `scan` (comments "DO NOT MERGE" and adds a `malware` label when a PR looks malicious) |
+| `codeql.yml` | every PR / push to `main` (plus weekly cron) | `analyze` |
+| `dependency-review.yml` | every PR | dependency review |
 
 ### Deploy, scheduled and manual
 
@@ -41,13 +43,14 @@ Workflows that were deleted because they were failing on `main` (rust-lint, cove
 | `backup-database.yml` | daily and weekly cron, dispatch | Backup verification |
 | `load-tests.yml` | weekly cron, release, dispatch | k6 load tests |
 | `zap-scan.yml` | nightly cron, dispatch | OWASP ZAP baseline scan of staging |
+| `scorecard.yml` | push to `main`, weekly cron, dispatch | OpenSSF Scorecard |
 
 ## Known overlaps
 
 1. Three frontend PR workflows (`frontend-build`, `accessibility`, `performance-budget`) each install dependencies and build separately.
 2. `enforce-folder-size.yml` runs on both `push` and `pull_request`, so each PR commit runs it twice.
 3. `gas-regression.yml` has no path filter and runs for frontend-only PRs.
-4. Backend tests, coverage and OpenAPI drift checks used to live in separate workflows; only `backend-ci.yml` remains, so there is currently no coverage or OpenAPI check in CI.
+4. Backend tests, coverage and OpenAPI drift checks used to live in separate workflows; only `backend-ci.yml` remains, so CI has no coverage check. `frontend-lint.yml` checks that the frontend types match `docs/openapi.json`, but nothing checks that file against the backend.
 
 ## Proposed consolidation (not implemented)
 
@@ -55,7 +58,7 @@ Workflows that were deleted because they were failing on `main` (rust-lint, cove
 - Reusable `_rust.yml`, `_node.yml` and `_python.yml` (`workflow_call`) that install once and run lint, test and build as steps of one job, with `Swatinem/rust-cache` / `setup-node` caching.
 - A final `ci-ok` job that passes when every needed job is `success` or `skipped`, so branch protection only needs that one check.
 - Deploy workflows stay separate because they carry their own environments and approvals.
-- Re-add the removed checks (coverage, OpenAPI drift, CodeQL, `cargo audit`) inside the new layout once the causes in [REMOVED_CI_WORKFLOWS.md](REMOVED_CI_WORKFLOWS.md) are fixed.
+- Re-add the removed checks (coverage, OpenAPI drift, `cargo audit`) inside the new layout once the causes in [REMOVED_CI_WORKFLOWS.md](REMOVED_CI_WORKFLOWS.md) are fixed.
 
 Measure the change with the median PR wall-clock time and billable minutes for 50 PRs before and after:
 

@@ -8,8 +8,8 @@ PayRaider follows semantic versioning for API endpoints to ensure backward compa
 
 | Version | Status | Release Date | Sunset Date | Support Level |
 |---------|--------|--------------|-------------|---------------|
-| v1      | Active | 2024-01-01   | 2025-01-01  | Full Support  |
-| v2      | Reserved | TBD        | TBD         | N/A           |
+| v1      | Deprecated | 2024-01-01 | 2026-12-31 (sent in the `Sunset` header, not enforced: v1 keeps working) | Full Support  |
+| v2      | Preview (status and corridors only) | TBD        | TBD         | N/A           |
 
 ## Versioning Strategy
 
@@ -245,7 +245,6 @@ curl -v http://localhost:8080/api/v1/anchors
 For API versioning questions:
 - Check this documentation
 - Review CHANGELOG.md for breaking changes
-- Contact support@payraider.com
 - Open an issue on GitHub
 
 ## References

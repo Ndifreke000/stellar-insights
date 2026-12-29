@@ -165,8 +165,8 @@ if (check.decision === "unknown") {
 ## Step 3 — Retries and alternatives
 
 When a decision is `hold` or `caution`, `alternatives` lists up to three
-healthier corridors to the same destination asset, ordered by health score
-(best first).
+healthier corridors to the same destination asset, ordered by success rate and
+then by estimated cost for your amount (best first).
 
 ```json
 "alternatives": [
@@ -229,9 +229,15 @@ will pick it up automatically.
 
 ## TypeScript SDK quick start
 
+The package is not on npm yet. Build it from this repository and install it
+from the folder:
+
 ```bash
-npm install @payraider/sdk
+cd sdk/typescript && npm install && npm run build
+npm install /path/to/stellar-insights/sdk/typescript   # in your app
 ```
+
+Always set `baseUrl` to your own backend: there is no public hosted API.
 
 ```typescript
 import { PayRaider } from "@payraider/sdk";
@@ -270,8 +276,10 @@ async function safelyPay(source: string, dest: string, amountUsd: number) {
 
 ## Python SDK quick start
 
+The package is not on PyPI yet. Install it from this repository:
+
 ```bash
-pip install payraider
+pip install ./sdk/python
 ```
 
 ```python
@@ -302,7 +310,12 @@ async def safe_pay(source: str, dest: str, amount_usd: float):
 Invalid input returns HTTP 400 with a standard error shape:
 
 ```json
-{ "error": "amount_usd must be positive" }
+{
+  "error": {
+    "code": "INVALID_AMOUNT",
+    "message": "amount_usd must be a positive number"
+  }
+}
 ```
 
 Common validation errors:
@@ -325,7 +338,7 @@ is safe.
   checks combine into a decision
 - [PLUGIN.md](PLUGIN.md) — MCP server, Claude plugin, and USDC billing
 - [OpenAPI spec](../openapi.json) — machine-readable schema; also served live at
-  `/api-docs` on a running backend
+  `/api/docs` on a running backend
 - [Snapshot anchoring](../../backend/docs/services/SNAPSHOT_ANCHORING.md) — verify that published
   metrics match the hash anchored on Stellar
   (`GET /api/v1/snapshots/{id}/verify`)

@@ -1,5 +1,7 @@
 # PayRaider — Official Code Documentation
 
+> **Superseded.** This page describes features, endpoints, SDK calls and a production URL that do not match the current code. Use [ARCHITECTURE.md](../../ARCHITECTURE.md), the [API reference](../../backend/docs/api/API_DOCUMENTATION.md) and the [integration guide](../guides/INTEGRATION_GUIDE.md) instead.
+
 > **Real-time payment analytics for Stellar.**
 > Production-grade stack for measuring and improving cross-border payment reliability on the Stellar network.
 
@@ -7,27 +9,27 @@
 
 ## Table of Contents
 
-1. [Overview](#overview)
-2. [Repository Structure](#repository-structure)
-3. [Backend — Rust Analytics Engine](#backend--rust-analytics-engine)
-4. [Frontend — Next.js Dashboard](#frontend--nextjs-dashboard)
-5. [Soroban Smart Contracts](#soroban-smart-contracts)
-6. [Mobile App — React Native](#mobile-app--react-native)
-7. [SDKs](#sdks)
-8. [API Reference](#api-reference)
-9. [RPC API Reference](#rpc-api-reference)
-10. [WebSocket API](#websocket-api)
-11. [Database Schema](#database-schema)
-12. [Infrastructure & Deployment](#infrastructure--deployment)
-13. [Observability Stack](#observability-stack)
-14. [Security Architecture](#security-architecture)
-15. [Performance Standards](#performance-standards)
-16. [Dependencies & Versioning](#dependencies--versioning)
-17. [Secrets Management](#secrets-management)
-18. [Gas Costs & Benchmarks](#gas-costs--benchmarks)
-19. [CI/CD Pipelines](#cicd-pipelines)
-20. [Contributing](#contributing)
-21. [Quick Start](#quick-start)
+1. [Overview](#1-overview)
+2. [Repository Structure](#2-repository-structure)
+3. [Backend — Rust Analytics Engine](#3-backend--rust-analytics-engine)
+4. [Frontend — Next.js Dashboard](#4-frontend--nextjs-dashboard)
+5. [Soroban Smart Contracts](#5-soroban-smart-contracts)
+6. [Mobile App — React Native](#6-mobile-app--react-native)
+7. [SDKs](#7-sdks)
+8. [API Reference](#8-api-reference)
+9. [RPC API Reference](#9-rpc-api-reference)
+10. [WebSocket API](#10-websocket-api)
+11. [Database Schema](#11-database-schema)
+12. [Infrastructure & Deployment](#12-infrastructure--deployment)
+13. [Observability Stack](#13-observability-stack)
+14. [Security Architecture](#14-security-architecture)
+15. [Performance Standards](#15-performance-standards)
+16. [Dependencies & Versioning](#16-dependencies--versioning)
+17. [Secrets Management](#17-secrets-management)
+18. [Gas Costs & Benchmarks](#18-gas-costs--benchmarks)
+19. [CI/CD Pipelines](#19-cicd-pipelines)
+20. [Contributing](#20-contributing)
+21. [Quick Start](#21-quick-start)
 
 ---
 

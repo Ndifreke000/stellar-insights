@@ -2,12 +2,10 @@
 
 This guide describes how to connect the entire PayRaider stack (backend, frontend, mobile, contracts, and SDK examples) to the Stellar Testnet.
 
-> Verified against a real, start-to-finish testnet deployment (fresh keypair → Friendbot funding → all 9 contracts deployed via `scripts/deploy-contracts-testnet.sh`, IDs recorded in [`contracts/.env.testnet`](../../contracts/.env.testnet)). The steps and gotchas below reflect what actually happened, not just what was expected to work.
-
 ## Prerequisites
 
 1. **Rust with the `wasm32v1-none` target.**
-   Soroban contracts in this workspace build against `soroban-sdk = "26.0.1"`, which targets `wasm32v1-none` — **not** the `wasm32-unknown-unknown` target that most Rust installs default to for WASM. Building without installing this target first fails. Install it explicitly:
+   Soroban contracts in this workspace build for `wasm32v1-none`, **not** `wasm32-unknown-unknown`. Building without installing this target first fails. Install it explicitly:
    ```bash
    rustup target add wasm32v1-none
    ```
@@ -55,14 +53,14 @@ Before deploying contracts or making transactions, you need a funded Stellar acc
 
 To configure the backend to read from the testnet:
 
-1. Copy `backend/.env.example` to `backend/.env`.
+1. Copy `backend/.env.example` to `backend/.env` and replace `ENCRYPTION_KEY` and `JWT_SECRET` as shown in the [README](../../README.md#quick-start).
 2. Update the network environment variables:
    ```ini
    # Set network to testnet
    STELLAR_NETWORK=testnet
    STELLAR_NETWORK_PASSPHRASE="Test SDF Network ; September 2015"
 
-   # SEP-10 server key (must start with G and be 56 characters)
+   # Optional: SEP-10 server key for wallet sign-in (must start with G and be 56 characters)
    SEP10_SERVER_PUBLIC_KEY=YOUR_TESTNET_PUBLIC_KEY
    SEP10_HOME_DOMAIN=localhost:8080
    ```
@@ -74,9 +72,9 @@ To configure the backend to read from the testnet:
 
 ---
 
-## Deploy contracts to testnet
+## Deploy the contract to testnet
 
-The workspace has **9 contracts** with dependency ordering (`access-control` and `payraider` are depended on by most of the others). Deploying them one at a time by hand is error-prone — use the deploy script, which builds everything, deploys in the correct order, and records the results.
+Only the `payraider` contract is built and deployed. The others are in [`contracts/archive/`](../../contracts/archive/README.md) and are not used by the backend.
 
 1. **Make sure prerequisites are installed** (see above): `rustup target add wasm32v1-none` and the Stellar CLI.
 
@@ -86,33 +84,14 @@ The workspace has **9 contracts** with dependency ordering (`access-control` and
    ```
    (`my-identity` is the identity created in [Fund a testnet account](#fund-a-testnet-account-with-friendbot) above. You can also set `STELLAR_ACCOUNT=my-identity` instead of passing `--source`, and override the transaction fee with `--fee <stroops>`, default `100`.)
 
-   This builds all contracts for release (`cargo build --release --target wasm32v1-none`), then deploys them in dependency order:
-   `access-control → payraider → analytics → governance → escrow → token-swap → multi-sig-wallet → time-locked-transactions → upgrade`.
+   This builds the contract for release (`cargo build --release --target wasm32v1-none`) and deploys it.
 
-3. **Contract IDs are written to `contracts/.env.testnet`** as the deploy progresses (one line appended per successful deploy, so a partial run still leaves you with the IDs deployed so far). Source it to use the IDs in your shell:
-   ```bash
-   source contracts/.env.testnet
-   ```
+3. **The contract ID is written to `contracts/.env.testnet`** as `PAYRAIDER_CONTRACT_ID`. The script overwrites that file, so keep a copy if you still need the IDs in it. Set the new ID as `SNAPSHOT_CONTRACT_ID` in `backend/.env`.
 
-   This repo's `contracts/.env.testnet` already has the IDs from a real deployment, committed for reference:
+   The committed `contracts/.env.testnet` lists IDs from an earlier deployment that also included the archived contracts. Testnet is reset from time to time, so check an ID on a testnet explorer before relying on it.
 
-   | Contract | Env var | Contract ID |
-   |---|---|---|
-   | access-control | `ACCESS_CONTROL_CONTRACT_ID` | `CAZO4LD7NSWZFUJCB5ORHS3IBFJC76KHSOCPTHVDBDBISZJ72ACSHPH5` |
-   | payraider | `PAYRAIDER_CONTRACT_ID` | `CAPHQZ4BBT43HU5EUSJAOPKWB66HGLTN4AKJUALV3R2RXS4A6IOXWUTL` |
-   | analytics | `ANALYTICS_CONTRACT_ID` | `CAJAIBW6BXRSM4CW76KRWM2UVDJOWYYPJROO2EIHB376MP6V3PGTORNF` |
-   | governance | `GOVERNANCE_CONTRACT_ID` | `CCBGEJY2CNM7XOMV5D25NARRW6MKMFW3XOU72YQOMC7VUWHNENHM3JQV` |
-   | escrow | `ESCROW_CONTRACT_ID` | `CCI3YVIWBXM5YMOJZGN26CZDVQ2WRZJFSOLU6FCF4KDZ3O2KFCI7RSI2` |
-   | token-swap | `TOKEN_SWAP_CONTRACT_ID` | `CDUQO3ZZICNSRIUHGA6EAL2KIMKDYFURBVGOPWDEJKPJ3P2WKSHPIOQN` |
-   | multi-sig-wallet | `MULTI_SIG_WALLET_CONTRACT_ID` | `CC6I665SUO7IY5IEQ4YGPBHTIX6HJJ5GB3BUQQFBB2KUI7GQT2AITLPK` |
-   | time-locked-transactions | `TIME_LOCKED_TRANSACTIONS_CONTRACT_ID` | `CBAFVZVCQJQXXK5BBKIX7ERC7ULYNTGF3DFLTFSF4GYE77GNUOOOYIJV` |
-   | upgrade | `UPGRADE_CONTRACT_ID` | `CBT3WW736ZU3GYPCE5S6GB4QHX3FDFSC53LZRSBRHQBMRD2HWR7DXZXB` |
+### Deploying manually
 
-   These are real, already-deployed IDs — if you just need *a* testnet deployment to point the backend/frontend at, you don't have to redeploy; use `contracts/.env.testnet` directly. Only re-run the script if you've changed contract code and need fresh IDs (there's no upgrade-in-place for a new WASM hash on a new contract ID — each deploy is a new contract).
-
-### Deploying a single contract manually
-
-If you only need to (re)deploy one contract, e.g. after a local code change:
 ```bash
 cd contracts
 cargo build --target wasm32v1-none --release
@@ -121,7 +100,7 @@ stellar contract deploy \
   --source my-identity \
   --network testnet
 ```
-The command prints the new Contract ID on success — a 56-character StrKey string starting with `C` (not a hex string), e.g. `CAPHQZ4BBT43HU5EUSJAOPKWB66HGLTN4AKJUALV3R2RXS4A6IOXWUTL`.
+The command prints the new Contract ID on success: a 56-character StrKey string starting with `C` (not a hex string), e.g. `CAPHQZ4BBT43HU5EUSJAOPKWB66HGLTN4AKJUALV3R2RXS4A6IOXWUTL`.
 
 ---
 
@@ -167,24 +146,21 @@ To run the React Native mobile app pointing to the testnet:
 
 ---
 
-## Run SDK examples against testnet
+## Use the TypeScript SDK against your backend
 
-To run SDK examples pointing to the testnet:
+The SDK talks to the backend, not to Stellar directly, so point `baseUrl` at the backend you started above. It is not on npm yet; see the [integration guide](INTEGRATION_GUIDE.md#typescript-sdk-quick-start).
 
-1. Verify that your SDK configuration imports the testnet passphrase and endpoint.
-2. Example script usage:
-   ```javascript
-   import { StellarSdk } from '@payraider/sdk';
+```typescript
+import { PayRaider } from "@payraider/sdk";
 
-   const sdk = new StellarSdk({
-     network: 'testnet',
-     rpcUrl: 'https://soroban-testnet.stellar.org',
-     horizonUrl: 'https://horizon-testnet.stellar.org'
-   });
-
-   // Run your integration script
-   await sdk.fetchCorridors();
-   ```
+const client = new PayRaider({ baseUrl: "http://localhost:8080" });
+const check = await client.preflight.check({
+  source_asset: "XLM",
+  destination_asset: "USDC",
+  amount_usd: 100,
+});
+console.log(check.decision, check.summary);
+```
 
 ---
 

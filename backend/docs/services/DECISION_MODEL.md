@@ -21,7 +21,7 @@ checks, each producing **pass / warn / fail**, then combines them into a single
 | `hold` | At least one check failed | Do not pay on this corridor now |
 | `unknown` | No recent payments observed | No recommendation; apply your own policy |
 
-`unknown` is not a failure — it means the corridor has no recent payment
+`unknown` is not a failure. It means the corridor has no recent payment
 history on the Stellar ledger.  Apply your own policy (e.g. treat it as
 `caution`, or fall back to a known-good corridor).
 
@@ -60,11 +60,11 @@ The caller may override `min_success_rate` per request (clamped to safe
 bounds).  The default (`DEFAULT_MIN_SUCCESS_RATE = 95.0`) and the warn margin
 (`WARN_MARGIN_SUCCESS_RATE = 10.0`) are defined in `preflight.rs`.
 
-> **Stellar context.** The Stellar payment stream only records settlements, so
-> the success rate in PayRaider reflects corridor-level factors (anchor
-> availability, liquidity, compliance holds) rather than individual transaction
-> errors. See [SEP-31](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0031.md)
-> for the cross-border payment standard that anchors implement.
+> **Where the rate comes from.** The backend reads the last 1,000 payments on
+> the network from Horizon, including failed ones (`include_failed=true`), and
+> counts those between the two assets. Failed path payments, many of them
+> automated trades, count as failures. On mainnet 1,000 payments cover a short
+> window, so check `sample_size` before trusting the rate.
 
 ### 2. `liquidity`
 
@@ -90,8 +90,9 @@ statistically meaningful.
 
 ### 4. `health_score`
 
-A composite 0–100 score aggregated from corridor metadata (success rate,
-latency, liquidity depth, recent volume).  Higher is healthier.
+A composite 0–100 score: 60 % success rate, 20 % recent volume and 20 % number
+of payments (the last two on a log scale). Latency is not measured and is not
+part of it.  Higher is healthier.
 
 | Status | Condition |
 |---|---|
@@ -178,12 +179,6 @@ estimated, meaning you should expect ~$25 less output than Horizon's quote.
 
 ---
 
-## Configuration
-
-| Constant | Value | Description |
-
----
-
 ## Example: full response
 
 ```json
@@ -193,7 +188,7 @@ estimated, meaning you should expect ~$25 less output than Horizon's quote.
   "score": 83.0,
   "corridor": {
     "id": "USDC:G...->NGN:G...",
-    "success_rate": 97.0,
+    "success_rate": 100.0,
     "liquidity_depth_usd": 166600.0
   },
   "checks": [
