@@ -9,7 +9,9 @@ use std::sync::Arc;
 use tower::util::ServiceExt;
 
 // Use correct handlers from the updated API
-use payraider_backend::api::corridors::{get_corridor_detail, list_corridors};
+use payraider_backend::api::corridors::{
+    get_corridor_detail, get_corridor_failures, list_corridors,
+};
 use payraider_backend::cache::{CacheConfig, CacheManager};
 use payraider_backend::database::Database;
 use payraider_backend::request_id::request_id_middleware;
@@ -37,6 +39,10 @@ async fn create_test_router(db: Arc<Database>) -> Router {
         .route(
             "/api/corridors/{corridor_key}",
             axum::routing::get(get_corridor_detail),
+        )
+        .route(
+            "/api/corridors/{corridor_key}/failures",
+            axum::routing::get(get_corridor_failures),
         )
         .with_state(state)
         .layer(middleware::from_fn(request_id_middleware))
@@ -200,4 +206,86 @@ async fn test_corridor_detail_returns_304_on_if_none_match() {
         .await
         .unwrap();
     assert_eq!(second.status(), StatusCode::NOT_MODIFIED);
+}
+
+async fn get_json(app: &Router, uri: &str) -> Value {
+    let response = app
+        .clone()
+        .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{uri}");
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+/// The detail endpoint used to report every corridor at 100% because it
+/// ignored failed payments, and it invented latency figures.
+#[tokio::test]
+async fn corridor_detail_counts_failed_payments() {
+    let db = Arc::new(Database::new(setup_test_db().await));
+    let app = create_test_router(db).await;
+
+    let json = get_json(&app, "/api/corridors/XLM%3Anative-%3EXLM%3Anative").await;
+    let corridor = &json["corridor"];
+
+    let total = corridor["total_attempts"].as_i64().unwrap();
+    let failed = corridor["failed_payments"].as_i64().unwrap();
+    assert!(failed > 0, "mock mode fails every seventh payment");
+    assert_eq!(
+        corridor["successful_payments"].as_i64().unwrap() + failed,
+        total
+    );
+    let expected = (total - failed) as f64 / total as f64 * 100.0;
+    assert!((corridor["success_rate"].as_f64().unwrap() - expected).abs() < 1e-6);
+
+    let history = json["historical_success_rate"].as_array().unwrap();
+    assert!(history[0]["success_rate"].as_f64().unwrap() < 100.0);
+    assert!(!json["historical_volume"].as_array().unwrap().is_empty());
+    assert_eq!(corridor["average_latency_ms"], 0.0);
+    assert!(json["latency_distribution"].as_array().unwrap().is_empty());
+}
+
+/// Failures are the failed payments of the stream, with the result code read
+/// from their transaction. They used to be generated.
+#[tokio::test]
+async fn corridor_failures_come_from_the_payment_stream() {
+    let db = Arc::new(Database::new(setup_test_db().await));
+    let app = create_test_router(db).await;
+    let key = "/api/corridors/XLM%3Anative-%3EXLM%3Anative/failures";
+
+    let first = get_json(&app, &format!("{key}?limit=2")).await;
+    let total = first["total"].as_u64().unwrap();
+    assert!(total > 2);
+    assert_eq!(first["total_pages"].as_u64().unwrap(), total.div_ceil(2));
+    let items = first["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    for item in items {
+        let index: u32 = item["transaction_hash"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("txhash_")
+            .expect("hash comes from the mock stream")
+            .parse()
+            .unwrap();
+        assert_eq!(index % 7, 3, "mock mode fails every seventh payment");
+        assert_eq!(item["result_code"], "op_too_few_offers");
+        assert_eq!(item["category"], "path_not_found");
+        assert!(item["amount"].as_f64().unwrap() > 0.0);
+        assert_eq!(item["amount_asset"], "XLM");
+    }
+
+    let second = get_json(&app, &format!("{key}?limit=2&page=2")).await;
+    assert_ne!(first["items"][0]["id"], second["items"][0]["id"]);
+
+    // No failures seen is an empty list, not made-up rows.
+    let none = get_json(
+        &app,
+        "/api/corridors/NONE%3Aissuer-%3EFAKE%3Aissuer/failures",
+    )
+    .await;
+    assert_eq!(none["total"], 0);
+    assert!(none["items"].as_array().unwrap().is_empty());
 }

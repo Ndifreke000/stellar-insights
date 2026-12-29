@@ -9,6 +9,10 @@ use super::stellar::{
 
 pub const MOCK_OLDEST_LEDGER: u64 = 51_565_760;
 pub const MOCK_LATEST_LEDGER: u64 = 51_565_820;
+/// Result of a failed strict-send (`op_too_few_offers`), copied from mainnet.
+/// Every failed mock payment reports this result.
+pub const MOCK_FAILED_RESULT_XDR: &str = "AAAAAAAAAMj////zh5l8kf1z8WDsgIEK6zzJsdrg3+IGoqBkJEPGmvCgb9cAAAAAAAAAAP////8AAAABAAAAAAAAAA3////2AAAAAAAAAAA=";
+
 pub fn mock_health_response() -> HealthResponse {
     HealthResponse {
         status: "healthy".to_string(),

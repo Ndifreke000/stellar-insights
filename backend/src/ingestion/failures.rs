@@ -19,8 +19,8 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use stellar_xdr::curr::{
     InnerTransactionResultResult, Limits, OperationResult, OperationResultTr,
-    PathPaymentStrictReceiveResult, PathPaymentStrictSendResult, ReadXdr, TransactionResult,
-    TransactionResultResult,
+    PathPaymentStrictReceiveResult, PathPaymentStrictSendResult, PaymentResult, ReadXdr,
+    TransactionResult, TransactionResultResult,
 };
 
 /// Which path-payment operation produced a result.
@@ -206,6 +206,58 @@ pub fn path_payment_outcomes(result: &TransactionResult) -> Vec<PathPaymentOutco
 pub fn decode_result_xdr(result_xdr: &str) -> Result<Vec<PathPaymentOutcome>, FailureDecodeError> {
     let result = TransactionResult::from_xdr_base64(result_xdr, Limits::none())?;
     Ok(path_payment_outcomes(&result))
+}
+
+/// Horizon-style result code of a failed transaction: the first failing
+/// operation's code, or `tx_failed` when no operation result explains it.
+/// `None` when the transaction succeeded.
+///
+/// The first failing operation is what aborted the transaction, so this is
+/// the reason to show for every payment inside it.
+pub fn transaction_failure_code(
+    result_xdr: &str,
+) -> Result<Option<&'static str>, FailureDecodeError> {
+    let result = TransactionResult::from_xdr_base64(result_xdr, Limits::none())?;
+    if matches!(
+        result.result,
+        TransactionResultResult::TxSuccess(_) | TransactionResultResult::TxFeeBumpInnerSuccess(_)
+    ) {
+        return Ok(None);
+    }
+    let code = op_results(&result).iter().find_map(|op| match op {
+        OperationResult::OpInner(OperationResultTr::Payment(r)) => {
+            payment_failure(r).map(PathPaymentFailureCode::as_str)
+        }
+        OperationResult::OpInner(OperationResultTr::PathPaymentStrictReceive(r)) => {
+            PathPaymentFailureCode::from_strict_receive(r).map(PathPaymentFailureCode::as_str)
+        }
+        OperationResult::OpInner(OperationResultTr::PathPaymentStrictSend(r)) => {
+            PathPaymentFailureCode::from_strict_send(r).map(PathPaymentFailureCode::as_str)
+        }
+        // Another operation type; its outcome is not decoded here.
+        OperationResult::OpInner(_) => None,
+        OperationResult::OpBadAuth => Some("op_bad_auth"),
+        OperationResult::OpNoAccount => Some("op_no_source_account"),
+        _ => Some("op_failed"),
+    });
+    Ok(Some(code.unwrap_or("tx_failed")))
+}
+
+/// Plain payments fail with a subset of the path-payment codes.
+fn payment_failure(r: &PaymentResult) -> Option<PathPaymentFailureCode> {
+    use PathPaymentFailureCode as C;
+    Some(match r {
+        PaymentResult::Success => return None,
+        PaymentResult::Malformed => C::Malformed,
+        PaymentResult::Underfunded => C::Underfunded,
+        PaymentResult::SrcNoTrust => C::SrcNoTrust,
+        PaymentResult::SrcNotAuthorized => C::SrcNotAuthorized,
+        PaymentResult::NoDestination => C::NoDestination,
+        PaymentResult::NoTrust => C::NoTrust,
+        PaymentResult::NotAuthorized => C::NotAuthorized,
+        PaymentResult::LineFull => C::LineFull,
+        PaymentResult::NoIssuer => C::NoIssuer,
+    })
 }
 
 /// Per-corridor breakdown of path-payment outcomes. This is the single
@@ -602,5 +654,56 @@ mod tests {
         let n = tally_path_payment_failures(&xdr, &mut counts).unwrap();
         assert_eq!(n, 1);
         assert_eq!(counts.count(C::OfferCrossSelf), 1);
+    }
+
+    #[test]
+    fn transaction_failure_code_names_the_operation_that_aborted() {
+        let xdr = tx_result_xdr(
+            vec![
+                strict_receive(None),
+                strict_send(Some(C::UnderDestmin)),
+                strict_send(Some(C::Underfunded)),
+            ],
+            true,
+        );
+        assert_eq!(
+            transaction_failure_code(&xdr).unwrap(),
+            Some("op_under_dest_min")
+        );
+
+        let payment = OperationResult::OpInner(OperationResultTr::Payment(PaymentResult::NoTrust));
+        let xdr = tx_result_xdr(vec![payment], true);
+        assert_eq!(transaction_failure_code(&xdr).unwrap(), Some("op_no_trust"));
+
+        let xdr = tx_result_xdr(vec![OperationResult::OpBadAuth], true);
+        assert_eq!(transaction_failure_code(&xdr).unwrap(), Some("op_bad_auth"));
+    }
+
+    #[test]
+    fn transaction_failure_code_handles_success_fee_bumps_and_garbage() {
+        let ok = tx_result_xdr(vec![strict_send(None)], false);
+        assert_eq!(transaction_failure_code(&ok).unwrap(), None);
+
+        let fee_bump = fee_bump_result_xdr(vec![strict_receive(Some(C::OverSendmax))]);
+        assert_eq!(
+            transaction_failure_code(&fee_bump).unwrap(),
+            Some("op_over_source_max")
+        );
+
+        let empty = tx_result_xdr(vec![], true);
+        assert_eq!(transaction_failure_code(&empty).unwrap(), Some("tx_failed"));
+
+        assert!(transaction_failure_code("not xdr").is_err());
+    }
+
+    /// `result_xdr` of a failed mainnet strict-send, as Horizon returned it on
+    /// 2026-12-29 (transaction fc807f50...0909b3).
+    #[test]
+    fn transaction_failure_code_decodes_a_mainnet_result() {
+        let xdr = "AAAAAAAAAMj////zh5l8kf1z8WDsgIEK6zzJsdrg3+IGoqBkJEPGmvCgb9cAAAAAAAAAAP////8AAAABAAAAAAAAAA3////2AAAAAAAAAAA=";
+        assert_eq!(
+            transaction_failure_code(xdr).unwrap(),
+            Some("op_too_few_offers")
+        );
     }
 }

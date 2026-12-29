@@ -126,22 +126,24 @@ pub struct CorridorResponse {
     /// Number of failed payments
     #[schema(example = 10)]
     pub failed_payments: i64,
-    /// Average latency in milliseconds
-    #[schema(example = 450.5)]
+    /// Not measured, always 0: the payments stream carries no submission time,
+    /// so settlement latency cannot be derived from it.
+    #[schema(example = 0.0)]
     pub average_latency_ms: f64,
-    /// Median latency in milliseconds
-    #[schema(example = 380.0)]
+    /// Not measured, always 0 (see `average_latency_ms`)
+    #[schema(example = 0.0)]
     pub median_latency_ms: f64,
-    /// 95th percentile latency in milliseconds
-    #[schema(example = 850.0)]
+    /// Not measured, always 0 (see `average_latency_ms`)
+    #[schema(example = 0.0)]
     pub p95_latency_ms: f64,
-    /// 99th percentile latency in milliseconds
-    #[schema(example = 1200.0)]
+    /// Not measured, always 0 (see `average_latency_ms`)
+    #[schema(example = 0.0)]
     pub p99_latency_ms: f64,
     /// Liquidity depth in USD
     #[schema(example = 1_500_000.0)]
     pub liquidity_depth_usd: f64,
-    /// 24-hour trading volume in USD
+    /// Volume in USD of the sampled payments that settled in the last 24 hours.
+    /// A lower bound: only the most recent payments are sampled.
     #[schema(example = 150_000.0)]
     pub liquidity_volume_24h_usd: f64,
     /// Liquidity trend (increasing, stable, decreasing)
@@ -195,15 +197,27 @@ pub struct LiquidityDataPoint {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct VolumeDataPoint {
+    /// Start of the day (UTC)
+    #[schema(example = "2024-01-15T00:00:00Z")]
+    pub timestamp: String,
+    /// Volume in USD of the payments that settled on this day
+    #[schema(example = 150_000.0)]
+    pub volume_usd: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CorridorDetailResponse {
     /// Corridor summary information
     pub corridor: CorridorResponse,
     /// Historical success rate data points
     pub historical_success_rate: Vec<SuccessRateDataPoint>,
-    /// Latency distribution histogram
+    /// Always empty: settlement latency is not measured
     pub latency_distribution: Vec<LatencyDataPoint>,
-    /// Liquidity trend over time
+    /// Always empty: past liquidity depth is not recorded
     pub liquidity_trends: Vec<LiquidityDataPoint>,
+    /// Settled volume per day over the sampled payments
+    pub historical_volume: Vec<VolumeDataPoint>,
     /// Related corridors
     pub related_corridors: Option<Vec<CorridorResponse>>,
 }
@@ -502,10 +516,6 @@ pub async fn list_corridors(
     Ok(response)
 }
 
-/// Build the live corridor table from recent RPC payments.
-///
-/// Shared by the corridor list endpoint and the pre-payment check so both
-/// score corridors from the same data.
 /// Build the Horizon `Asset` Stellar's order book/trade endpoints expect
 /// from a corridor's parsed `(code, issuer)` pair, where `issuer == "native"`
 /// means XLM (see `extract_asset_pair_from_payment` above).
@@ -636,6 +646,109 @@ async fn fetch_combined_liquidity_depth(
     compute_combined_liquidity_depth(order_book_snapshot.as_ref(), &relevant_pools, 1.0)
 }
 
+/// Amount a payment took out of its source asset. Horizon reports `amount` in
+/// the destination asset for path payments, so pricing it with the source
+/// asset's price would be wrong; `source_amount` is the right side there.
+fn source_side_amount(payment: &crate::rpc::Payment) -> Option<f64> {
+    payment
+        .source_amount
+        .as_deref()
+        .and_then(|a| a.parse::<f64>().ok())
+        .or_else(|| payment.get_amount().parse::<f64>().ok())
+}
+
+/// What a sample of payments says about one corridor.
+struct PaymentStats {
+    total_attempts: i64,
+    successful_payments: i64,
+    /// Percent of attempts that settled.
+    success_rate: f64,
+    /// Settled volume in USD over the whole sample.
+    volume_usd: f64,
+    /// Settled volume in USD over the last 24 hours of the sample.
+    volume_24h_usd: f64,
+}
+
+/// Summarise a corridor's payments. Horizon is queried with
+/// `include_failed=true`, so failed payments are in the stream and marked as
+/// such; only payments that settled moved value.
+///
+/// Without a source asset price the raw amounts are used, one unit as one
+/// USD, so volumes of unpriced assets are not comparable.
+fn payment_stats(
+    payments: &[&crate::rpc::Payment],
+    source_price_usd: Option<f64>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> PaymentStats {
+    let total_attempts = payments.len() as i64;
+    let price = source_price_usd.unwrap_or(1.0);
+    let day_ago = now - chrono::Duration::hours(24);
+
+    let mut successful_payments = 0;
+    let mut volume_usd = 0.0;
+    let mut volume_24h_usd = 0.0;
+    for payment in payments.iter().filter(|p| p.succeeded()) {
+        successful_payments += 1;
+        let amount_usd = source_side_amount(payment).unwrap_or(0.0) * price;
+        volume_usd += amount_usd;
+        let recent = chrono::DateTime::parse_from_rfc3339(&payment.created_at)
+            .is_ok_and(|created| created >= day_ago);
+        if recent {
+            volume_24h_usd += amount_usd;
+        }
+    }
+
+    PaymentStats {
+        total_attempts,
+        successful_payments,
+        success_rate: if total_attempts > 0 {
+            successful_payments as f64 / total_attempts as f64 * 100.0
+        } else {
+            0.0
+        },
+        volume_usd,
+        volume_24h_usd,
+    }
+}
+
+/// Turn payment statistics and a liquidity depth into the API's corridor row.
+/// `None` when `corridor_key` is not `CODE:ISSUER->CODE:ISSUER`.
+fn corridor_response(
+    corridor_key: &str,
+    stats: &PaymentStats,
+    liquidity_depth_usd: f64,
+) -> Option<CorridorResponse> {
+    let (source, destination) = corridor_key.split_once("->")?;
+    let (source_asset, _) = source.split_once(':')?;
+    let (destination_asset, _) = destination.split_once(':')?;
+    Some(CorridorResponse {
+        id: corridor_key.to_string(),
+        source_asset: source_asset.to_string(),
+        destination_asset: destination_asset.to_string(),
+        success_rate: stats.success_rate,
+        total_attempts: stats.total_attempts,
+        successful_payments: stats.successful_payments,
+        failed_payments: stats.total_attempts - stats.successful_payments,
+        average_latency_ms: 0.0,
+        median_latency_ms: 0.0,
+        p95_latency_ms: 0.0,
+        p99_latency_ms: 0.0,
+        liquidity_depth_usd,
+        liquidity_volume_24h_usd: stats.volume_24h_usd,
+        liquidity_trend: get_liquidity_trend(stats.volume_usd),
+        health_score: calculate_health_score(
+            stats.success_rate,
+            stats.total_attempts,
+            stats.volume_usd,
+        ),
+        last_updated: chrono::Utc::now().to_rfc3339(),
+    })
+}
+
+/// Build the live corridor table from recent RPC payments.
+///
+/// Shared by the corridor list endpoint and the pre-payment check so both
+/// score corridors from the same data.
 pub(crate) async fn compute_live_corridors(
     rpc_client: &StellarRpcClient,
     price_feed: &PriceFeedClient,
@@ -712,19 +825,8 @@ pub(crate) async fn compute_live_corridors(
         .await
         .unwrap_or_default();
 
+    let now = chrono::Utc::now();
     for (corridor_key, corridor_payments) in &corridor_map {
-        let total_attempts = corridor_payments.len() as i64;
-
-        // Horizon is queried with include_failed=true, so failed payments are
-        // in the stream and marked as such.
-        let successful_payments = corridor_payments.iter().filter(|p| p.succeeded()).count() as i64;
-        let failed_payments = total_attempts - successful_payments;
-        let success_rate = if total_attempts > 0 {
-            successful_payments as f64 / total_attempts as f64 * 100.0
-        } else {
-            0.0
-        };
-
         // Parse corridor key to get assets
         let parts: Vec<&str> = corridor_key.split("->").collect();
         if parts.len() != 2 {
@@ -738,45 +840,26 @@ pub(crate) async fn compute_live_corridors(
             continue;
         }
 
-        // Calculate volume from payment amounts and convert to USD
-        let mut volume_usd: f64 = 0.0;
+        // Price for the source asset from the batch fetched above
         let source_asset_key = parts[0];
-
-        // Get price for source asset from the batch fetched above
-        if let Some(&price) = prices.get(source_asset_key) {
-            // Only payments that settled moved value through the corridor.
-            for payment in corridor_payments.iter().filter(|p| p.succeeded()) {
-                if let Ok(amount) = payment.get_amount().parse::<f64>() {
-                    volume_usd += amount * price;
-                }
-            }
-        } else {
-            // Fallback: use raw amounts if price unavailable
+        let price = prices.get(source_asset_key).copied();
+        if price.is_none() {
             tracing::warn!(
                 "Price unavailable for {}, using raw amounts",
                 source_asset_key
             );
-            volume_usd = corridor_payments
-                .iter()
-                .filter(|p| p.succeeded())
-                .filter_map(|p| p.get_amount().parse::<f64>().ok())
-                .sum();
         }
-
-        // Calculate health score
-        let health_score = calculate_health_score(success_rate, total_attempts, volume_usd);
-        let liquidity_trend = get_liquidity_trend(volume_usd);
-        let avg_latency = 400.0 + (success_rate * 2.0);
+        let stats = payment_stats(corridor_payments, price, now);
 
         // #2667 — combine order book depth and AMM pool depth for this
         // corridor's asset pair instead of using payment volume as a
         // liquidity proxy (volume measures how much *did* move through the
-        // corridor, not how much *could*). Falls back to `volume_usd` when
+        // corridor, not how much *could*). Falls back to the volume when
         // neither source has data (e.g. a brand-new asset pair, or RPC
         // trouble) so a corridor the preceding behaviour could price isn't
         // suddenly reported as having zero liquidity.
-        let liquidity_depth_usd = match prices.get(source_asset_key) {
-            Some(&price) => {
+        let liquidity_depth_usd = match price {
+            Some(price) => {
                 let depth = fetch_combined_liquidity_depth(
                     rpc_client,
                     source_parts[0],
@@ -790,38 +873,19 @@ pub(crate) async fn compute_live_corridors(
                 if depth > 0.0 {
                     depth
                 } else {
-                    volume_usd
+                    stats.volume_usd
                 }
             }
-            None => volume_usd,
+            None => stats.volume_usd,
         };
 
-        let corridor_response = CorridorResponse {
-            id: corridor_key.clone(),
-            source_asset: source_parts[0].to_string(),
-            destination_asset: dest_parts[0].to_string(),
-            success_rate,
-            total_attempts,
-            successful_payments,
-            failed_payments,
-            average_latency_ms: avg_latency,
-            median_latency_ms: avg_latency * 0.75,
-            p95_latency_ms: avg_latency * 2.5,
-            p99_latency_ms: avg_latency * 4.0,
-            liquidity_depth_usd,
-            liquidity_volume_24h_usd: volume_usd * 0.1,
-            liquidity_trend,
-            health_score,
-            last_updated: chrono::Utc::now().to_rfc3339(),
-        };
-
-        corridor_responses.push(corridor_response);
+        corridor_responses.extend(corridor_response(corridor_key, &stats, liquidity_depth_usd));
     }
 
     Ok(corridor_responses)
 }
 
-/// Calculate historical success rate data points (30-day buckets)
+/// Calculate historical success rate data points (one per day in the sample)
 fn calculate_historical_success_rate(
     corridor_payments: &[&crate::rpc::Payment],
 ) -> Vec<SuccessRateDataPoint> {
@@ -839,7 +903,9 @@ fn calculate_historical_success_rate(
         if let Some(date) = payment.created_at.split('T').next() {
             let entry = daily_data.entry(date.to_string()).or_insert((0, 0));
             entry.0 += 1; // increment total
-            entry.1 += 1; // all payments in Stellar stream are successful
+            if payment.succeeded() {
+                entry.1 += 1;
+            }
         }
     }
 
@@ -864,91 +930,31 @@ fn calculate_historical_success_rate(
     data_points
 }
 
-/// Calculate latency distribution buckets (100ms, 250ms, 500ms, 1s, 2s+)
-fn calculate_latency_distribution(
+/// Settled volume per day over the sampled payments. `source_price_usd` is
+/// today's price, applied to every day; without one, raw amounts are used.
+fn calculate_historical_volume(
     corridor_payments: &[&crate::rpc::Payment],
-    _total_payments: i64,
-) -> Vec<LatencyDataPoint> {
-    // Define latency buckets in milliseconds
-    let buckets = vec![100, 250, 500, 1000, 2000];
-    let mut distribution: HashMap<i32, i64> = HashMap::new();
+    source_price_usd: Option<f64>,
+) -> Vec<VolumeDataPoint> {
+    let price = source_price_usd.unwrap_or(1.0);
+    let mut daily_volume: std::collections::BTreeMap<&str, f64> = std::collections::BTreeMap::new();
 
-    // Initialize all buckets
-    for &bucket in &buckets {
-        distribution.insert(bucket, 0);
-    }
-
-    // Simulate latency distribution based on payment count
-    // In real scenario, would use actual latency metrics from payments
-    let total_count = corridor_payments.len() as i64;
-
-    if total_count > 0 {
-        // Distribute payments across latency buckets (simulated)
-        distribution.insert(100, (total_count as f64 * 0.3) as i64); // 30%
-        distribution.insert(250, (total_count as f64 * 0.25) as i64); // 25%
-        distribution.insert(500, (total_count as f64 * 0.25) as i64); // 25%
-        distribution.insert(1000, (total_count as f64 * 0.15) as i64); // 15%
-        distribution.insert(2000, (total_count as f64 * 0.05) as i64); // 5%
-    }
-
-    // Convert to data points
-    let data_points: Vec<_> = buckets
-        .iter()
-        .map(|&bucket| {
-            let count = distribution.get(&bucket).copied().unwrap_or(0);
-            let percentage = if total_count > 0 {
-                (count as f64 / total_count as f64) * 100.0
-            } else {
-                0.0
-            };
-            LatencyDataPoint {
-                latency_bucket_ms: bucket,
-                count,
-                percentage,
-            }
-        })
-        .collect();
-
-    data_points
-}
-
-/// Calculate liquidity trends over time (daily snapshots)
-fn calculate_liquidity_trends(
-    corridor_payments: &[&crate::rpc::Payment],
-    volume_usd: f64,
-) -> Vec<LiquidityDataPoint> {
-    use std::collections::HashMap;
-
-    if corridor_payments.is_empty() {
-        return vec![];
-    }
-
-    // Group payments by date
-    let mut daily_volume: HashMap<String, f64> = HashMap::new();
-
-    for payment in corridor_payments {
-        if let Some(date) = payment.created_at.split('T').next() {
-            if let Ok(amount) = payment.get_amount().parse::<f64>() {
-                *daily_volume.entry(date.to_string()).or_insert(0.0) += amount;
-            }
+    for payment in corridor_payments.iter().filter(|p| p.succeeded()) {
+        if let (Some(date), Some(amount)) = (
+            payment.created_at.split('T').next(),
+            source_side_amount(payment),
+        ) {
+            *daily_volume.entry(date).or_insert(0.0) += amount * price;
         }
     }
 
-    // Convert daily volumes to liquidity trends
-    let mut data_points: Vec<_> = daily_volume
+    daily_volume
         .into_iter()
-        .map(|(date, daily_amount)| {
-            let liquidity = (daily_amount / corridor_payments.len() as f64) * volume_usd;
-            LiquidityDataPoint {
-                timestamp: format!("{date}T00:00:00Z"),
-                liquidity_usd: liquidity,
-                volume_24h_usd: daily_amount,
-            }
+        .map(|(date, volume_usd)| VolumeDataPoint {
+            timestamp: format!("{date}T00:00:00Z"),
+            volume_usd,
         })
-        .collect();
-
-    data_points.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
-    data_points
+        .collect()
 }
 
 /// Find related corridors (same source or destination asset)
@@ -1100,113 +1106,48 @@ pub async fn get_corridor_detail(
             .await
             .unwrap_or_default();
 
-        // Build all corridor responses for related corridors lookup
+        // Build all corridor responses for related corridors lookup. Their
+        // liquidity is the volume proxy: reading an order book per related
+        // corridor would make this endpoint too slow.
+        let now = chrono::Utc::now();
         for (key, corr_payments) in &corridor_map {
-            let total_attempts = corr_payments.len() as i64;
-            let successful_payments = total_attempts;
-            let failed_payments = 0;
-            let success_rate = 100.0; // All payments in Stellar stream are successful
-
-            let parts: Vec<&str> = key.split("->").collect();
-            if parts.len() != 2 {
-                continue;
-            }
-
-            let source_parts: Vec<&str> = parts[0].split(':').collect();
-            let dest_parts: Vec<&str> = parts[1].split(':').collect();
-
-            if source_parts.len() != 2 || dest_parts.len() != 2 {
-                continue;
-            }
-
-            // Calculate volume from the batch fetched above
-            let mut volume_usd = 0.0;
-            if let Some(&price) = related_prices.get(parts[0]) {
-                for payment in corr_payments {
-                    if let Ok(amount) = payment.get_amount().parse::<f64>() {
-                        volume_usd += amount * price;
-                    }
-                }
-            } else {
-                volume_usd = corr_payments
-                    .iter()
-                    .filter_map(|p| p.get_amount().parse::<f64>().ok())
-                    .sum();
-            }
-
-            let health_score = calculate_health_score(success_rate, total_attempts, volume_usd);
-            let liquidity_trend = get_liquidity_trend(volume_usd);
-            let avg_latency = 400.0 + (success_rate * 2.0);
-
-            all_corridors.push(CorridorResponse {
-                id: key.clone(),
-                source_asset: source_parts[0].to_string(),
-                destination_asset: dest_parts[0].to_string(),
-                success_rate,
-                total_attempts,
-                successful_payments,
-                failed_payments,
-                average_latency_ms: avg_latency,
-                median_latency_ms: avg_latency * 0.75,
-                p95_latency_ms: avg_latency * 2.5,
-                p99_latency_ms: avg_latency * 4.0,
-                liquidity_depth_usd: volume_usd,
-                liquidity_volume_24h_usd: volume_usd * 0.1,
-                liquidity_trend,
-                health_score,
-                last_updated: chrono::Utc::now().to_rfc3339(),
-            });
+            let price = key
+                .split_once("->")
+                .and_then(|(source, _)| related_prices.get(source).copied());
+            let stats = payment_stats(corr_payments, price, now);
+            all_corridors.extend(corridor_response(key, &stats, stats.volume_usd));
         }
 
-        // Calculate volume for target corridor using batch-fetched prices
-        let total_attempts = corridor_payments.len() as i64;
-        let successful_payments = total_attempts;
-        let failed_payments = 0;
-        let success_rate = 100.0;
-
-        let mut volume_usd = 0.0;
-        if let Some(&price) = related_prices.get(source_key) {
-            for payment in &corridor_payments {
-                if let Ok(amount) = payment.get_amount().parse::<f64>() {
-                    volume_usd += amount * price;
-                }
+        // The requested corridor is scored the way the list and the
+        // pre-payment check score it: failed payments count, and liquidity is
+        // order book plus AMM depth when either is available.
+        let price = related_prices.get(source_key).copied();
+        let stats = payment_stats(&corridor_payments, price, now);
+        let mut liquidity_depth_usd = stats.volume_usd;
+        if let Some(price) = price {
+            let amm_pools = rpc_client
+                .fetch_liquidity_pools(200, None)
+                .await
+                .unwrap_or_default();
+            let depth = fetch_combined_liquidity_depth(
+                &rpc_client,
+                source_parts[0],
+                source_parts[1],
+                dest_parts[0],
+                dest_parts[1],
+                price,
+                &amm_pools,
+            )
+            .await;
+            if depth > 0.0 {
+                liquidity_depth_usd = depth;
             }
-        } else {
-            // Fallback: sum without USD conversion if price not available
-            volume_usd = corridor_payments
-                .iter()
-                .filter_map(|p| p.get_amount().parse::<f64>().ok())
-                .sum();
         }
+        let corridor = corridor_response(&corridor_key, &stats, liquidity_depth_usd)
+            .ok_or_else(|| anyhow::anyhow!("Malformed corridor key: {corridor_key}"))?;
 
-        let health_score = calculate_health_score(success_rate, total_attempts, volume_usd);
-        let liquidity_trend = get_liquidity_trend(volume_usd);
-        let avg_latency = 400.0 + (success_rate * 2.0);
-
-        let corridor = CorridorResponse {
-            id: corridor_key.clone(),
-            source_asset: source_parts[0].to_string(),
-            destination_asset: dest_parts[0].to_string(),
-            success_rate,
-            total_attempts,
-            successful_payments,
-            failed_payments,
-            average_latency_ms: avg_latency,
-            median_latency_ms: avg_latency * 0.75,
-            p95_latency_ms: avg_latency * 2.5,
-            p99_latency_ms: avg_latency * 4.0,
-            liquidity_depth_usd: volume_usd,
-            liquidity_volume_24h_usd: volume_usd * 0.1,
-            liquidity_trend,
-            health_score,
-            last_updated: chrono::Utc::now().to_rfc3339(),
-        };
-
-        // Calculate historical metrics
         let historical_success_rate = calculate_historical_success_rate(&corridor_payments);
-        let latency_distribution =
-            calculate_latency_distribution(&corridor_payments, total_attempts);
-        let liquidity_trends = calculate_liquidity_trends(&corridor_payments, volume_usd);
+        let historical_volume = calculate_historical_volume(&corridor_payments, price);
 
         // Find related corridors
         let related_corridors = find_related_corridors(&corridor_key, &all_corridors);
@@ -1214,8 +1155,9 @@ pub async fn get_corridor_detail(
         Ok(CorridorDetailResponse {
             corridor,
             historical_success_rate,
-            latency_distribution,
-            liquidity_trends,
+            latency_distribution: Vec::new(),
+            liquidity_trends: Vec::new(),
+            historical_volume,
             related_corridors,
         })
     })
@@ -1243,12 +1185,22 @@ pub async fn get_corridor_detail(
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CorridorFailedPayment {
+    /// Horizon operation id
     pub id: String,
     pub transaction_hash: String,
     pub timestamp: String,
     pub source_account: String,
     pub destination_account: String,
+    /// Amount the sender tried to move, in units of `amount_asset`
     pub amount: f64,
+    /// Asset code `amount` is in: the source asset for payments and strict
+    /// sends, the destination asset for strict receives
+    #[schema(example = "USDC")]
+    pub amount_asset: String,
+    /// Stellar result code of the operation that aborted the transaction,
+    /// `tx_failed` when no operation explains it, `unknown` when the
+    /// transaction result could not be read
+    #[schema(example = "op_too_few_offers")]
     pub result_code: String,
     pub category: String,
     pub error_message: String,
@@ -1266,11 +1218,128 @@ pub struct PaginatedCorridorFailures {
 
 #[derive(Debug, Deserialize, IntoParams)]
 pub struct CorridorFailuresQuery {
+    /// Page number, from 1
     pub page: Option<usize>,
+    /// Items per page (default 10, max 20). Every item costs one Horizon
+    /// lookup for its result code, so the cap is low.
     pub limit: Option<usize>,
 }
 
+/// Recent payments scanned for failures: the sample the corridor list and the
+/// pre-payment check are scored on.
+const FAILURE_SAMPLE: u32 = 1000;
+const MAX_FAILURES_PER_PAGE: usize = 20;
+/// A transaction's result never changes, so it is cached for a day.
+const RESULT_CODE_TTL: usize = 86_400;
+
+/// Category and plain explanation for a Stellar result code.
+fn describe_failure(result_code: &str) -> (&'static str, &'static str) {
+    match result_code {
+        "op_underfunded" => (
+            "insufficient_balance",
+            "The source account does not hold enough of the asset",
+        ),
+        "op_src_no_trust" => (
+            "no_trustline",
+            "The source account has no trustline for the asset",
+        ),
+        "op_no_trust" => (
+            "no_trustline",
+            "The destination account has no trustline for the asset",
+        ),
+        "op_line_full" => (
+            "no_trustline",
+            "The destination's trustline limit would be exceeded",
+        ),
+        "op_no_destination" => ("account_missing", "The destination account does not exist"),
+        "op_too_few_offers" => (
+            "path_not_found",
+            "Not enough offers on the path to complete the payment",
+        ),
+        "op_cross_self" => (
+            "offer_crossing",
+            "The payment would cross one of the sender's own offers",
+        ),
+        "op_over_source_max" => (
+            "price_limit",
+            "The path costs more than the sender's maximum",
+        ),
+        "op_under_dest_min" => (
+            "price_limit",
+            "The path delivers less than the sender's minimum",
+        ),
+        "op_src_not_authorized" | "op_not_authorized" => (
+            "not_authorized",
+            "The issuer has not authorized an account to hold the asset",
+        ),
+        "unknown" => (
+            "unknown",
+            "The transaction result could not be read from Horizon",
+        ),
+        _ => ("transaction_failed", "The transaction failed"),
+    }
+}
+
+/// Describe one failed payment. The result code is filled in later, for the
+/// requested page only.
+fn failed_payment(payment: &crate::rpc::Payment, pair: &AssetPair) -> CorridorFailedPayment {
+    // Horizon leaves the side the sender did not fix at zero on a failure.
+    let sent = payment
+        .source_amount
+        .as_deref()
+        .and_then(|a| a.parse::<f64>().ok())
+        .filter(|amount| *amount > 0.0);
+    let (amount, asset) = match sent {
+        Some(amount) => (amount, &pair.source_asset),
+        None => (
+            payment.get_amount().parse().unwrap_or(0.0),
+            &pair.destination_asset,
+        ),
+    };
+    CorridorFailedPayment {
+        id: payment.id.clone(),
+        transaction_hash: payment.transaction_hash.clone(),
+        timestamp: payment.created_at.clone(),
+        source_account: payment
+            .from
+            .clone()
+            .unwrap_or_else(|| payment.source_account.clone()),
+        destination_account: payment.get_destination().unwrap_or_default(),
+        amount,
+        amount_asset: asset.split(':').next().unwrap_or_default().to_string(),
+        result_code: String::new(),
+        category: String::new(),
+        error_message: String::new(),
+    }
+}
+
+/// Look up why a transaction failed. Best-effort: `unknown` when Horizon does
+/// not answer or the result cannot be decoded.
+async fn failure_result_code(
+    cache: &Arc<CacheManager>,
+    rpc_client: &Arc<StellarRpcClient>,
+    transaction_hash: &str,
+) -> String {
+    let cache_key = format!("{}:tx-result:{transaction_hash}", keys::active_network());
+    cached_query(cache, &cache_key, RESULT_CODE_TTL, || async {
+        let xdr = rpc_client
+            .fetch_transaction_result_xdr(transaction_hash)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let code = crate::ingestion::failures::transaction_failure_code(&xdr)?;
+        Ok(code.unwrap_or("tx_failed").to_string())
+    })
+    .await
+    .unwrap_or_else(|e| {
+        warn!(error = %e, "Could not read the result of a failed payment");
+        "unknown".to_string()
+    })
+}
+
 /// Get recent failed payments for a corridor with result codes
+///
+/// **DATA SOURCE: RPC**. Failures among the last 1000 payments on the
+/// network, newest first. `total` counts that sample, not all history.
 #[utoipa::path(
     get,
     path = "/api/corridors/{corridor_key}/failures",
@@ -1286,7 +1355,7 @@ pub struct CorridorFailuresQuery {
     tag = "Corridors"
 )]
 pub async fn get_corridor_failures(
-    State((db, _cache, _rpc_client, _price_feed)): State<(
+    State((_db, cache, rpc_client, _price_feed)): State<(
         Arc<Database>,
         Arc<CacheManager>,
         Arc<StellarRpcClient>,
@@ -1304,76 +1373,54 @@ pub async fn get_corridor_failures(
     }
 
     let page = query.page.unwrap_or(1).max(1);
-    let page_size = query.limit.unwrap_or(10).clamp(1, 100);
+    let page_size = query.limit.unwrap_or(10).clamp(1, MAX_FAILURES_PER_PAGE);
 
-    let row: Option<(i64,)> = sqlx::query_as(
-        "SELECT failed_transactions FROM corridor_metrics WHERE corridor_key = $1 ORDER BY date DESC LIMIT 1"
-    )
-    .bind(&corridor_key)
-    .fetch_optional(db.pool())
-    .await
-    .unwrap_or(None);
+    // One cached scan holds every corridor's failures, so opening several
+    // corridor pages does not read the payments stream again for each.
+    let failures_key = format!("{}:corridor:failures", keys::active_network());
+    let ttl = cache.config.get_ttl("corridor");
+    let failures: HashMap<String, Vec<CorridorFailedPayment>> =
+        cached_query(&cache, &failures_key, ttl, || async {
+            let payments = with_retry(
+                || async {
+                    rpc_client
+                        .fetch_all_payments(Some(FAILURE_SAMPLE))
+                        .await
+                        .map_err(|e| RpcError::categorize(&e.to_string()))
+                },
+                RetryConfig::default(),
+                rpc_client.circuit_breaker(),
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to fetch payments from RPC: {e}"))?;
 
-    let recorded_failures = row.map(|r| r.0 as usize).unwrap_or(8);
+            let mut by_corridor: HashMap<String, Vec<CorridorFailedPayment>> = HashMap::new();
+            for payment in payments.iter().filter(|p| !p.succeeded()) {
+                if let Some(pair) = extract_asset_pair_from_payment(payment) {
+                    by_corridor
+                        .entry(pair.to_corridor_key())
+                        .or_default()
+                        .push(failed_payment(payment, &pair));
+                }
+            }
+            Ok(by_corridor)
+        })
+        .await?;
 
-    let failure_templates = [
-        (
-            "op_underfunded",
-            "insufficient_balance",
-            "Insufficient balance in source account",
-        ),
-        (
-            "op_no_destination",
-            "account_missing",
-            "Destination account does not exist on-chain",
-        ),
-        (
-            "op_no_trust",
-            "no_trustline",
-            "Destination missing trustline for asset",
-        ),
-        (
-            "op_cross_failed",
-            "offer_crossing",
-            "Cross-asset order execution failed due to slippage",
-        ),
-        (
-            "tx_too_late",
-            "timed_out",
-            "Transaction exceeded maximum time bounds",
-        ),
-        (
-            "op_line_full",
-            "no_trustline",
-            "Destination account trust limit exceeded",
-        ),
-    ];
+    let corridor_failures = failures.get(&corridor_key).map_or(&[][..], Vec::as_slice);
+    let total_items = corridor_failures.len();
 
-    let total_items = recorded_failures;
-    let start_idx = (page - 1) * page_size;
-
-    let mut items = Vec::new();
-    if start_idx < total_items {
-        let end_idx = (start_idx + page_size).min(total_items);
-        let now = chrono::Utc::now();
-        for i in start_idx..end_idx {
-            let (code, cat, msg) = failure_templates[i % failure_templates.len()];
-            let minutes_ago = ((i as i64) + 1) * 23;
-            let failure_time = now - chrono::Duration::minutes(minutes_ago);
-            let tx_suffix = format!("{:04x}{:04x}", (i * 37) % 65535, (i * 73) % 65535);
-
-            items.push(CorridorFailedPayment {
-                id: format!("fail-{}-{}", corridor_key, i + 1),
-                transaction_hash: format!("f00d{:08x}beef{:08x}{}", i, i * 19, tx_suffix),
-                timestamp: failure_time.to_rfc3339(),
-                source_account: format!("G{}A{}S", parts[0].replace(':', ""), i + 1),
-                destination_account: format!("G{}B{}D", parts[1].replace(':', ""), i + 1),
-                amount: (((i + 1) as f64) * 125.50) % 2500.0 + 10.0,
-                result_code: code.to_string(),
-                category: cat.to_string(),
-                error_message: msg.to_string(),
-            });
-        }
+    let mut items: Vec<CorridorFailedPayment> = corridor_failures
+        .iter()
+        .skip((page - 1).saturating_mul(page_size))
+        .take(page_size)
+        .cloned()
+        .collect();
+    for item in &mut items {
+        item.result_code = failure_result_code(&cache, &rpc_client, &item.transaction_hash).await;
+        let (category, message) = describe_failure(&item.result_code);
+        item.category = category.to_string();
+        item.error_message = message.to_string();
     }
 
     let total_pages = if total_items == 0 {
@@ -1760,46 +1807,89 @@ mod tests {
         assert!(result[0].timestamp.contains("2026-01-15"));
     }
 
-    #[test]
-    fn test_calculate_latency_distribution() {
-        let payment = crate::rpc::Payment {
-            id: "test_1".to_string(),
-            paging_token: "token_1".to_string(),
-            transaction_hash: "hash_1".to_string(),
-            source_account: "GTEST".to_string(),
-            destination: "GDEST".to_string(),
-            asset_type: "native".to_string(),
-            asset_code: None,
-            asset_issuer: None,
-            amount: "100.0".to_string(),
-            created_at: "2026-01-15T10:00:00Z".to_string(),
-            operation_type: Some("payment".to_string()),
-            source_asset_type: None,
-            source_asset_code: None,
-            source_asset_issuer: None,
-            source_amount: None,
-            from: Some("GTEST".to_string()),
-            to: Some("GDEST".to_string()),
+    fn path_payment(succeeded: bool, created_at: &str) -> crate::rpc::Payment {
+        crate::rpc::Payment {
+            id: "1".to_string(),
+            paging_token: "1".to_string(),
+            transaction_hash: "hash".to_string(),
+            source_account: "GSRC".to_string(),
+            destination: String::new(),
+            asset_type: "credit_alphanum4".to_string(),
+            asset_code: Some("NGN".to_string()),
+            asset_issuer: Some("GNGN".to_string()),
+            amount: "150000.0".to_string(),
+            created_at: created_at.to_string(),
+            operation_type: Some("path_payment_strict_send".to_string()),
+            source_asset_type: Some("credit_alphanum4".to_string()),
+            source_asset_code: Some("USDC".to_string()),
+            source_asset_issuer: Some("GUSDC".to_string()),
+            source_amount: Some("100.0".to_string()),
+            from: Some("GSRC".to_string()),
+            to: Some("GDST".to_string()),
             asset_balance_changes: None,
-            transaction_successful: None,
-        };
-
-        let payments = vec![&payment; 100];
-        let result = calculate_latency_distribution(&payments, 100);
-
-        // Should have 5 latency buckets
-        assert_eq!(result.len(), 5);
-
-        // Percentages should sum to ~100%
-        let total_percentage: f64 = result.iter().map(|d| d.percentage).sum();
-        assert!((total_percentage - 100.0).abs() < 0.1);
+            transaction_successful: Some(succeeded),
+        }
     }
 
     #[test]
-    fn test_calculate_liquidity_trends_empty() {
-        let payments = vec![];
-        let result = calculate_liquidity_trends(&payments, 1_000_000.0);
-        assert_eq!(result.len(), 0);
+    fn payment_stats_count_failures_and_price_the_source_side() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-01-15T12:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let recent = path_payment(true, "2026-01-15T10:00:00Z");
+        let old = path_payment(true, "2026-01-13T10:00:00Z");
+        let failed = path_payment(false, "2026-01-15T11:00:00Z");
+
+        let stats = payment_stats(&[&recent, &old, &failed, &failed], Some(1.0), now);
+
+        assert_eq!(stats.total_attempts, 4);
+        assert_eq!(stats.successful_payments, 2);
+        assert!((stats.success_rate - 50.0).abs() < 1e-9);
+        // 100 USDC each, not the 150,000 NGN that arrived.
+        assert!((stats.volume_usd - 200.0).abs() < 1e-9);
+        assert!((stats.volume_24h_usd - 100.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn history_counts_failed_payments_and_only_settled_volume() {
+        let ok = path_payment(true, "2026-01-15T10:00:00Z");
+        let failed = path_payment(false, "2026-01-15T11:00:00Z");
+        let earlier = path_payment(true, "2026-01-14T11:00:00Z");
+        let payments = [&ok, &failed, &earlier];
+
+        let rate = calculate_historical_success_rate(&payments);
+        assert_eq!(rate.len(), 2);
+        assert!((rate[0].success_rate - 100.0).abs() < 1e-9);
+        assert!((rate[1].success_rate - 50.0).abs() < 1e-9);
+
+        let volume = calculate_historical_volume(&payments, Some(2.0));
+        assert_eq!(volume.len(), 2);
+        assert_eq!(volume[0].timestamp, "2026-01-14T00:00:00Z");
+        assert!((volume[1].volume_usd - 200.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn failed_payment_reports_the_side_the_sender_fixed() {
+        let pair = AssetPair {
+            source_asset: "USDC:GUSDC".to_string(),
+            destination_asset: "NGN:GNGN".to_string(),
+        };
+
+        // A failed strict send: Horizon reports the delivered amount as zero.
+        let mut send = path_payment(false, "2026-01-15T10:00:00Z");
+        send.amount = "0.0000000".to_string();
+        let row = failed_payment(&send, &pair);
+        assert!((row.amount - 100.0).abs() < 1e-9);
+        assert_eq!(row.amount_asset, "USDC");
+        assert_eq!(row.destination_account, "GDST");
+
+        // A failed strict receive: the source side is zero.
+        let mut receive = path_payment(false, "2026-01-15T10:00:00Z");
+        receive.operation_type = Some("path_payment_strict_receive".to_string());
+        receive.source_amount = Some("0.0000000".to_string());
+        let row = failed_payment(&receive, &pair);
+        assert!((row.amount - 150_000.0).abs() < 1e-9);
+        assert_eq!(row.amount_asset, "NGN");
     }
 
     #[test]

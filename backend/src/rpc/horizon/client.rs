@@ -127,6 +127,41 @@ impl StellarRpcClient {
             .unwrap_or_default())
     }
 
+    /// Fetch the base64 `result_xdr` of one transaction. The payments stream
+    /// says that a payment failed; only the transaction says why.
+    pub async fn fetch_transaction_result_xdr(&self, hash: &str) -> Result<String, RpcError> {
+        if self.mock_mode {
+            return Ok(crate::rpc::mock_stellar::MOCK_FAILED_RESULT_XDR.to_string());
+        }
+
+        let result = self
+            .execute_with_retry(|| self.fetch_transaction_result_xdr_internal(hash))
+            .await;
+        result.inspect_err(|e| {
+            metrics::record_rpc_error(e.error_type_label(), "stellar");
+        })
+    }
+
+    async fn fetch_transaction_result_xdr_internal(&self, hash: &str) -> Result<String, RpcError> {
+        #[derive(serde::Deserialize)]
+        struct TransactionResultBody {
+            result_xdr: String,
+        }
+
+        let url = format!("{}/transactions/{hash}", self.horizon_url);
+        let response = send_traced(self.client.get(&url), "horizon")
+            .await
+            .map_err(|e| RpcError::NetworkError(e.to_string()))?;
+        if !response.status().is_success() {
+            return Err(map_response_error(response).await);
+        }
+        let body: TransactionResultBody = response
+            .json()
+            .await
+            .map_err(|e| RpcError::ParseError(e.to_string()))?;
+        Ok(body.result_xdr)
+    }
+
     /// Fetch recent trades
     pub async fn fetch_trades(
         &self,
