@@ -90,7 +90,7 @@ const CorridorCard: React.FC<CorridorCardProps> = ({ corridor, onPress }) => {
       style={({ pressed }) => [styles.card, pressed && onPress && styles.cardPressed]}
       onPress={onPress ? () => onPress(corridor.id) : undefined}
       accessibilityRole={onPress ? 'button' : 'text'}
-      accessibilityLabel={`${corridor.source_asset} to ${corridor.destination_asset}, ${healthStyles.label}, success rate ${corridor.success_rate.toFixed(1)} percent, health score ${corridor.health_score.toFixed(0)}, liquidity ${formatMillions(corridor.liquidity_depth_usd)}, ${corridor.successful_payments.toLocaleString()} of ${corridor.total_attempts.toLocaleString()} payments successful, average latency ${corridor.average_latency_ms.toFixed(0)} milliseconds`}
+      accessibilityLabel={`${corridor.source_asset} to ${corridor.destination_asset}, ${healthStyles.label}, success rate ${corridor.success_rate.toFixed(1)} percent, health score ${corridor.health_score.toFixed(0)}, liquidity ${formatMillions(corridor.liquidity_depth_usd)}, ${corridor.successful_payments.toLocaleString()} of ${corridor.total_attempts.toLocaleString()} payments successful${corridor.average_latency_ms > 0 ? `, average latency ${corridor.average_latency_ms.toFixed(0)} milliseconds` : ''}`}
     >
       <View style={[styles.cardHeader, largeText && styles.stacked]}>
         <View style={!largeText && styles.cardTitleBlock}>
@@ -125,8 +125,11 @@ const CorridorCard: React.FC<CorridorCardProps> = ({ corridor, onPress }) => {
 
       <Text style={styles.cardMeta}>
         {corridor.successful_payments.toLocaleString()} /{' '}
-        {corridor.total_attempts.toLocaleString()} payments · Avg latency{' '}
-        {corridor.average_latency_ms.toFixed(0)} ms
+        {corridor.total_attempts.toLocaleString()} payments
+        {/* The API reports 0 when latency is not measured. */}
+        {corridor.average_latency_ms > 0
+          ? ` · Avg latency ${corridor.average_latency_ms.toFixed(0)} ms`
+          : ''}
       </Text>
     </Pressable>
   );

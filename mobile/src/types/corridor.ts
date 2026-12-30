@@ -10,6 +10,7 @@ export interface CorridorMetrics {
   total_attempts: number;
   successful_payments: number;
   failed_payments: number;
+  /** 0 when not measured, which is always the case for the current backend. */
   average_latency_ms: number;
   median_latency_ms: number;
   p95_latency_ms: number;
@@ -17,7 +18,7 @@ export interface CorridorMetrics {
   liquidity_depth_usd: number;
   liquidity_volume_24h_usd: number;
   liquidity_trend: LiquidityTrend;
-  average_slippage_bps: number;
+  average_slippage_bps?: number;
   health_score: number;
   last_updated: string;
 }
@@ -55,8 +56,8 @@ export interface CorridorDetailData {
   historical_success_rate: SuccessRateDataPoint[];
   latency_distribution: LatencyDataPoint[];
   liquidity_trends: LiquidityDataPoint[];
-  historical_volume: VolumeDataPoint[];
-  historical_slippage: SlippageDataPoint[];
+  historical_volume?: VolumeDataPoint[];
+  historical_slippage?: SlippageDataPoint[];
   related_corridors?: CorridorMetrics[];
 }
 

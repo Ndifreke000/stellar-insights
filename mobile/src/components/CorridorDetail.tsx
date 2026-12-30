@@ -269,10 +269,10 @@ export const CorridorDetail: React.FC<CorridorDetailProps> = ({
             accessibilityLabel={`Success rate ${corridor.success_rate.toFixed(1)} percent`}
           />
           <MetricCard
-            label="Avg Latency"
-            value={`${corridor.average_latency_ms.toFixed(0)} ms`}
-            subtitle={`Med ${corridor.median_latency_ms} ms · P99 ${corridor.p99_latency_ms} ms`}
-            accessibilityLabel={`Average latency ${corridor.average_latency_ms.toFixed(0)} milliseconds`}
+            label="Failed Payments"
+            value={corridor.failed_payments.toLocaleString()}
+            subtitle="in the recent sample"
+            accessibilityLabel={`${corridor.failed_payments} failed payments in the recent sample`}
           />
           <MetricCard
             label="Liquidity Depth"
@@ -297,9 +297,8 @@ export const CorridorDetail: React.FC<CorridorDetailProps> = ({
             Historical Summary
           </Text>
           <Text style={styles.sectionBody}>
-            Success samples: {data.historical_success_rate.length} · Latency
-            buckets: {data.latency_distribution.length} · Liquidity points:{' '}
-            {data.liquidity_trends.length}
+            Days of success data: {data.historical_success_rate.length} · Days of
+            volume data: {data.historical_volume?.length ?? 0}
           </Text>
         </View>
 
